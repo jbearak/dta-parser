@@ -69,22 +69,26 @@ fn handle(state: &mut State, h: u32) -> Result<&mut Handle, Fail> {
 }
 
 /// Open host file `file` of `len` bytes. `encoding` is 0 for
-/// Windows-1252, 1 for Latin-1, 2 for UTF-8 (files before 118 only).
+/// Windows-1252, 1 for Latin-1, 2 for UTF-8 (files before 118 only),
+/// 3 for auto, used for labels and string values alike; 4 for the
+/// defaults, auto for labels and Windows-1252 for string values.
 /// Returns a handle, or 0.
 #[no_mangle]
 pub extern "C" fn dta_open(file: u32, len: f64, encoding: u32) -> u32 {
     call(0, |state| {
-        let encoding = match encoding {
-            0 => Encoding::Windows1252,
-            1 => Encoding::Latin1,
-            2 => Encoding::Utf8,
+        let defaults = Options::default();
+        let (encoding, label_encoding) = match encoding {
+            0 => (Encoding::Windows1252, Encoding::Windows1252),
+            1 => (Encoding::Latin1, Encoding::Latin1),
+            2 => (Encoding::Utf8, Encoding::Utf8),
+            3 => (Encoding::Auto, Encoding::Auto),
+            4 => (defaults.encoding, defaults.label_encoding),
             _ => return Err("unknown encoding".into()),
         };
         let source = HostFile { id: file, len: len as u64 };
-        let defaults = Options::default();
         let chunk_bytes = if state.dta.chunk_bytes > 0 { state.dta.chunk_bytes } else { defaults.chunk_bytes };
         let max_text_units = Some(state.dta.string_limit);
-        let reader = Reader::open(source, Options { encoding, chunk_bytes, max_text_units, ..defaults })?;
+        let reader = Reader::open(source, Options { encoding, label_encoding, chunk_bytes, max_text_units, ..defaults })?;
         state.dta.handles.push(Some(Handle { reader, columns: Vec::new(), dicts: Vec::new(), strings: Vec::new() }));
         Ok(state.dta.handles.len() as u32)
     })

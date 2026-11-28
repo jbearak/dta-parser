@@ -36,6 +36,8 @@ pub fn metadata(m: &Metadata) -> String {
     field(&mut o, "timestamp", &m.timestamp);
     o.push(',');
     field(&mut o, "encoding", m.encoding.name());
+    o.push(',');
+    field(&mut o, "labelEncoding", m.label_encoding.name());
     o.push_str(",\"sortedBy\":[");
     for (i, v) in m.sort_order.iter().enumerate() {
         if i > 0 {

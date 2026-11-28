@@ -34,8 +34,13 @@ pub struct Metadata {
     pub variables: Vec<Variable>,
     /// Indices of the variables the data is sorted by, in order.
     pub sort_order: Vec<usize>,
-    /// How text was decoded: UTF-8 for 118 and later.
+    /// How names and string values were decoded: UTF-8 for 118 and
+    /// later unless `Auto` was asked for.
     pub encoding: Encoding,
+    /// How the data label, variable labels and value labels were
+    /// decoded: `Auto` unless an encoding was asked for, and then UTF-8
+    /// for 118 and later.
+    pub label_encoding: Encoding,
 }
 
 /// Field widths and other facts that differ between releases.
@@ -95,7 +100,7 @@ pub(crate) struct Parsed {
 }
 
 /// Parse a file of release 117, 118 or 119.
-pub(crate) fn parse_tagged<S: Source + ?Sized>(src: &mut S, encoding: Encoding) -> Result<Parsed> {
+pub(crate) fn parse_tagged<S: Source + ?Sized>(src: &mut S, encoding: Encoding, label_encoding: Encoding) -> Result<Parsed> {
     let len = src.len();
     // The header and map take well under 1 KiB.
     let prefix = read_vec(src, 0, len.min(2048))?;
@@ -109,7 +114,12 @@ pub(crate) fn parse_tagged<S: Source + ?Sized>(src: &mut S, encoding: Encoding) 
         _ => return Err(Error::at(at, "unsupported .dta release")),
     };
     let layout = Layout::tagged(release);
-    let enc = if release >= 118 { Encoding::Utf8 } else { encoding };
+    let (enc, label_enc) = if release >= 118 {
+        let utf8_unless_auto = |e| if e == Encoding::Auto { e } else { Encoding::Utf8 };
+        (utf8_unless_auto(encoding), utf8_unless_auto(label_encoding))
+    } else {
+        (encoding, label_encoding)
+    };
     c.tag("</release><byteorder>")?;
     let at = c.offset();
     c.order = match c.bytes(3)? {
@@ -123,7 +133,7 @@ pub(crate) fn parse_tagged<S: Source + ?Sized>(src: &mut S, encoding: Encoding) 
     let nobs = if release == 117 { c.u32()? as u64 } else { c.u64()? };
     c.tag("</N><label>")?;
     let label_len = if release == 117 { c.u8()? as usize } else { c.u16()? as usize };
-    let label = text(c.bytes(label_len)?, enc);
+    let label = text(c.bytes(label_len)?, label_enc);
     c.tag("</label><timestamp>")?;
     let stamp_len = c.u8()? as usize;
     let timestamp = text(c.bytes(stamp_len)?, enc);
@@ -179,7 +189,7 @@ pub(crate) fn parse_tagged<S: Source + ?Sized>(src: &mut S, encoding: Encoding) 
     c.tag("</formats><value_label_names>")?;
     let label_sets = fields(&mut c, nvar, layout.name_len, enc)?;
     c.tag("</value_label_names><variable_labels>")?;
-    let var_labels = fields(&mut c, nvar, layout.var_label_len, enc)?;
+    let var_labels = fields(&mut c, nvar, layout.var_label_len, label_enc)?;
     c.tag("</variable_labels>")?;
 
     let mut variables = Vec::with_capacity(nvar);
@@ -216,6 +226,7 @@ pub(crate) fn parse_tagged<S: Source + ?Sized>(src: &mut S, encoding: Encoding) 
             variables,
             sort_order,
             encoding: enc,
+            label_encoding: label_enc,
         },
         layout,
         sections,

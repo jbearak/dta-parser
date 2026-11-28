@@ -18,8 +18,13 @@ use crate::types::StorageType;
 /// hidden fields are for tests.
 #[derive(Debug, Clone, Copy)]
 pub struct Options {
-    /// How to decode text in files older than release 118.
+    /// How to decode names and string values in files older than
+    /// release 118. `Auto` decodes them, in any release, as labels are.
     pub encoding: Encoding,
+    /// How to decode the data label, variable labels and value labels:
+    /// `Auto` by default, in any release (ADR 0048). Another encoding
+    /// applies only before release 118, as `encoding` does.
+    pub label_encoding: Encoding,
     /// Worker threads for reads: 0 for the default (see
     /// [`crate::threads`]), 1 to read on the calling thread alone.
     pub threads: usize,
@@ -52,6 +57,7 @@ impl Default for Options {
         let small = crate::threads::small_for_tests();
         Options {
             encoding: Encoding::default(),
+            label_encoding: Encoding::Auto,
             threads: 0,
             chunk_bytes: if small { 4096 } else { 2 << 20 },
             parallel_bytes: if small { 0 } else { 16 << 20 },
@@ -205,8 +211,8 @@ impl<S: Source> Reader<S> {
         let mut first = [0u8; 1];
         source.read_at(0, &mut first)?;
         let parsed = match first[0] {
-            b'<' => header::parse_tagged(&mut source, options.encoding)?,
-            _ => legacy::parse_binary(&mut source, options.encoding)?,
+            b'<' => header::parse_tagged(&mut source, options.encoding, options.label_encoding)?,
+            _ => legacy::parse_binary(&mut source, options.encoding, options.label_encoding)?,
         };
         let mut offsets = Vec::with_capacity(parsed.meta.variables.len());
         let mut row_len = 0;
@@ -949,7 +955,7 @@ impl<S: Source> Reader<S> {
                     self.fetch(&mut batch, found, len, &mut payload)?;
                     let text = payload.strip_suffix(&[0]).unwrap_or(&payload);
                     stored_len = text.len();
-                    // Single-byte text: one UTF-16 unit a byte.
+                    // Single-byte (or `Auto`) text: at most one UTF-16 unit a byte.
                     if max_units.is_some_and(|max| text.len() > max) {
                         return Err(Error::new(format!("a strL of {len} bytes is longer than one string can be here")).of(ErrorKind::TooLarge));
                     }
@@ -1079,7 +1085,7 @@ impl<S: Source> Reader<S> {
         let values: Vec<i16> = (0..n).map(|_| c.i16()).collect::<Result<_>>()?;
         let mut labels = Vec::with_capacity(n);
         for v in values {
-            labels.push(ValueLabel { value: v as f64, missing: 0, text: text(c.bytes(8)?, self.meta.encoding) });
+            labels.push(ValueLabel { value: v as f64, missing: 0, text: text(c.bytes(8)?, self.meta.label_encoding) });
         }
         Ok(ValueLabelSet { name, labels })
     }
@@ -1109,7 +1115,7 @@ impl<S: Source> Reader<S> {
             labels.push(ValueLabel {
                 value: if code == 0 { val as f64 } else { f64::NAN },
                 missing: code,
-                text: text(rest, self.meta.encoding),
+                text: text(rest, self.meta.label_encoding),
             });
         }
         Ok(labels)
@@ -1460,9 +1466,10 @@ fn preview_cut(raw: &[u8], cap: usize, enc: Encoding) -> &[u8] {
 /// that starts with a lead byte and has fewer continuation bytes after it
 /// than it needs. Invalid bytes are kept, to decode as a full read
 /// decodes them, so the cut decodes to a prefix of the whole value.
-/// Single-byte encodings never split a character.
+/// Single-byte encodings never split a character; `Auto` may be
+/// reading UTF-8, so is cut as UTF-8 is.
 fn back_up(cut: &[u8], enc: Encoding) -> &[u8] {
-    if enc != Encoding::Utf8 {
+    if !matches!(enc, Encoding::Utf8 | Encoding::Auto) {
         return cut;
     }
     for back in 1..=cut.len().min(3) {

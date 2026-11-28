@@ -8,3 +8,5 @@ characters that hardly ever appear in real text, whereas Windows-1252 maps
 them to curly quotes, dashes and the euro sign. Release 118 and later are
 always UTF-8. Invalid UTF-8 there is replaced with U+FFFD rather than being
 an error.
+
+Amended by [ADR 0048](0048-labels-detect-their-encoding.md): labels work out their own encoding.

@@ -203,15 +203,19 @@ unsafe fn c_str(s: *const c_char) -> Option<String> {
     (!s.is_null()).then(|| CStr::from_ptr(s).to_string_lossy().into_owned())
 }
 
+/// With no `encoding`, labels are read with `Auto` and string values
+/// as Windows-1252 (the core's defaults); an encoding given is used for both.
 fn open(path: &str, encoding: Option<String>, threads: usize) -> Res<Reader<FileSource>> {
-    let encoding = match encoding {
+    let defaults = Options { threads, ..Options::default() };
+    let options = match encoding {
         Some(name) => {
-            Encoding::from_name(&name).ok_or_else(|| Fail::Message(format!("unknown encoding \"{name}\"")))?
+            let e = Encoding::from_name(&name).ok_or_else(|| Fail::Message(format!("unknown encoding \"{name}\"")))?;
+            Options { encoding: e, label_encoding: e, ..defaults }
         }
-        None => Encoding::default(),
+        None => defaults,
     };
     let source = FileSource::open(path).map_err(|e| Fail::Message(format!("{path}: {e}")))?;
-    Reader::open(source, Options { encoding, threads, ..Options::default() }).map_err(|e| Fail::Message(format!("{path}: {e}")))
+    Reader::open(source, options).map_err(|e| Fail::Message(format!("{path}: {e}")))
 }
 
 /// Run `f`; 0 if it succeeded, 1 with a message in `err`, 2 if an R

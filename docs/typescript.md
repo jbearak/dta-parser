@@ -310,7 +310,7 @@ import { openDtaFile } from "@jbearak/dta-parser/node";
 const r = openDtaFile("survey.dta");
 console.log(r.info);
 // { release: 118, byteOrder: 'little', nobs: 6, label: 'Household survey (example)',
-//   timestamp: '...', encoding: 'utf-8', sortedBy: [] }
+//   timestamp: '...', encoding: 'utf-8', labelEncoding: 'auto', sortedBy: [] }
 console.log(r.variables[3]);
 // { name: 'income', type: 'double', format: '%10.0g', label: 'Monthly income', valueLabels: 'nonresponse' }
 console.log(r.notes());              // [ 'Made up for the dta-parser documentation.' ]
@@ -326,7 +326,8 @@ r.close();
 | `info.nobs` | the number of rows |
 | `info.label` | the data label (`""` if none) |
 | `info.timestamp` | the time stamp text, such as `"01 Mar 2024 14:05"` |
-| `info.encoding` | how text was decoded: `"utf-8"` from release 118 |
+| `info.encoding` | how names and string values were decoded: `"utf-8"` from release 118 unless `"auto"` was asked for |
+| `info.labelEncoding` | how labels were decoded: `"auto"` unless an encoding was asked for |
 | `info.sortedBy` | names of the variables the data is sorted by |
 | `variables[i].name`, `.type` | name; storage type: `byte`, `int`, `long`, `float`, `double`, `str1` to `str2045`, `strL` |
 | `variables[i].format`, `.label`, `.valueLabels` | display format; variable label; name of its value label set (`""` if none) |
@@ -647,10 +648,10 @@ again.close();
 
 ### A file older than Stata 14 with accented text
 
-Files before release 118 do not record their encoding. The default is
-Windows-1252; pass `{ encoding: "latin1" }` or `{ encoding: "utf-8" }`
-to `openDtaFile` or `openDta` if text looks wrong (see the
-[guide](guide/encodings.md)).
+Files before release 118 do not record their encoding. Labels work out
+their own; string values are read as Windows-1252. Pass
+`{ encoding: "auto" }` to `openDtaFile` or `openDta` if values look
+wrong, or `"latin1"` or `"utf-8"` (see the [guide](guide/encodings.md)).
 
 ## Coming from @irbisadm/statfmt
 
@@ -758,8 +759,9 @@ sink".** A `ReadAt` function passed to `new DtaReader`, or a sink
 passed to `writeDtaTo`, may not call the package while it runs; do that
 work after the outer call returns.
 
-**Accented letters are wrong.** The file is older than release 118;
-pass `{ encoding: "latin1" }` or `{ encoding: "utf-8" }`.
+**Accented letters are wrong.** In string values: pass
+`{ encoding: "auto" }`. In labels, `"auto"` is already the default; see
+the [guide](guide/encodings.md) for what it cannot tell apart.
 
 **"... mixes strings and numbers" or "holds strings" when writing.** A
 variable's `values` must be all numbers (with `null` or `MISSING`
@@ -808,7 +810,7 @@ From `@jbearak/dta-parser`:
   under [Errors](#errors)), `Missing`, `MissingName` (`"."` and `".a"` to `".z"`), `Cell`, `Variable`, `Info`, `NumberColumn`,
   `StringColumn`, `Column`, `DictionaryColumn`, `PreviewColumn`, `ReadRange`, `ValueLabels`, `Characteristic`, `Options`
   (`encoding`, `strlIndex`), `EncodingName` (`"windows-1252"`, `"latin1"`,
-  `"utf-8"`), `ReadAt`, `WriteVariable`, `WriteDataset`.
+  `"utf-8"`, `"auto"`), `ReadAt`, `WriteVariable`, `WriteDataset`.
 
 From `@jbearak/dta-parser/format` (no WebAssembly, no Node built-ins):
 

@@ -71,8 +71,10 @@ export interface Info extends TableInfo {
   /** Data label; empty when there is none. */
   label: string;
   timestamp: string;
-  /** How text was decoded: always utf-8 from release 118. */
+  /** How names and string values were decoded: utf-8 from release 118 unless auto was asked for. */
   encoding: EncodingName;
+  /** How the data label, variable labels and value labels were decoded: auto unless an encoding was asked for. */
+  labelEncoding: EncodingName;
   /** Names of the variables the data is sorted by. */
   sortedBy: string[];
 }
@@ -190,7 +192,12 @@ export interface Characteristic {
 
 /** Options for opening a file. */
 export interface Options {
-  /** Encoding of text in files before release 118; default windows-1252. */
+  /**
+   * How to decode text. By default labels are read with `"auto"`, which
+   * works out each word's encoding from its bytes, and string values in
+   * files before release 118 as windows-1252. An encoding given is used
+   * for both; `"auto"` also applies to string values in any release.
+   */
   encoding?: EncodingName;
   /**
    * A strL index another reader of this same file made with
@@ -294,7 +301,7 @@ export class DtaReader implements TableReader {
   constructor(read: ReadAt, length: number, options: Options = {}, onClose?: () => void) {
     this.read = read;
     this.onClose = onClose;
-    this.handle = wasm.open(read, length, options.encoding ?? "windows-1252");
+    this.handle = wasm.open(read, length, options.encoding);
     this.generation = wasm.currentGeneration();
     let meta;
     try {
@@ -315,6 +322,7 @@ export class DtaReader implements TableReader {
       label: meta.label,
       timestamp: meta.timestamp,
       encoding: meta.encoding,
+      labelEncoding: meta.labelEncoding,
       sortedBy: meta.sortedBy.map((i: number) => this.variables[i].name),
     });
   }

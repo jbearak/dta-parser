@@ -180,3 +180,20 @@ test_that("a legacy file's text is read in the encoding given", {
   expect_identical(read_dta(path, col_select = "text", encoding = "windows-1252")$text, text)
   expect_error(read_dta(path, encoding = "nope"), "unknown encoding")
 })
+
+test_that("labels work out their encoding; string values do when asked", {
+  path <- file.path(fixture_dir, "haven_114.dta")
+  skip_if_not(file.exists(path))
+  # The label of `count` as DOS code page 850 bytes for "niñez años".
+  bytes <- readBin(path, "raw", file.size(path))
+  old <- charToRaw("An integer")
+  at <- which(vapply(seq_len(length(bytes) - length(old)), function(i) all(bytes[i:(i + length(old) - 1)] == old), TRUE))[1]
+  bytes[at:(at + 9)] <- as.raw(c(0x6e, 0x69, 0xa4, 0x65, 0x7a, 0x20, 0x61, 0xa4, 0x6f, 0x73))
+  patched <- tempfile(fileext = ".dta")
+  writeBin(bytes, patched)
+  expect_identical(read_meta(patched)$variables$label[4], "ni\u00f1ez a\u00f1os")
+  expect_identical(read_meta(patched, encoding = "windows-1252")$variables$label[4], "ni\u00a4ez a\u00a4os")
+  # haven puts UTF-8 into old releases.
+  expect_identical(read_dta(path, col_select = "text")$text[2], "caf\u00c3\u00a9")
+  expect_identical(read_dta(path, col_select = "text", encoding = "auto")$text[2], "caf\u00e9")
+})
