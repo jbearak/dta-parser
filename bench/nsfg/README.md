@@ -26,7 +26,8 @@ pyreadstat. Options:
   is rewritten.
 
 Beside each `.dta` it writes `<stem>.json`: the CDC files it was made
-from, with their SHA-256 and MD5, the pandas version, and the notes.
+from, with their SHA-256 and MD5, the `.dta`'s own MD5, the pandas
+version, and the notes.
 
 A full run downloads about 920 MB once, then takes under two minutes and
 writes about 490 MB of `.dta` files. It exits non-zero if any file fails.

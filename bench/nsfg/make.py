@@ -169,10 +169,10 @@ def md5(path):
 def provenance(src, raw, path, rows, notes):
     """Write <stem>.json beside the .dta: the CDC files it was made from, with
     their SHA-256 (as in inventory.json) and MD5 (which base R can compute),
-    and the writer. Not committed, like the .dta."""
+    the .dta's own MD5, and the writer. Not committed, like the .dta."""
     files = {k: dict(file=src[k], sha256=sha256(raw / src[k]), md5=md5(raw / src[k]))
              for k in ("data", "dct", "do", "sas", "csv_zip") if k in src}
-    info = dict(stem=src["stem"], cycle=src["cycle"], rows=rows, sources=files,
+    info = dict(stem=src["stem"], cycle=src["cycle"], rows=rows, dta_md5=md5(path), sources=files,
                 writer=f"pandas {pd.__version__} DataFrame.to_stata(version=118)",
                 made_by="bench/nsfg/make.py", notes=notes)
     path.with_suffix(".json").write_text(json.dumps(info, indent=1, ensure_ascii=False) + "\n")
