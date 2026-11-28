@@ -77,3 +77,24 @@ fn an_encoding_given_is_used_for_labels() {
     let (_, count, _, _) = read(&bytes, w1252);
     assert_eq!(count, "ni\u{fffd}ez a\u{fffd}os");
 }
+
+#[test]
+fn an_auto_preview_never_reads_a_cut_word_another_way() {
+    // DOS code page 850 "étude" in a strN and a strL. Alone, its first
+    // byte reads as Windows-1252 "‚", so a preview cut there drops it.
+    let mut bytes = fixture("haven_117.dta");
+    patch(&mut bytes, b"plain", b"\x82tude");
+    patch(&mut bytes, b"short", b"\x82tude");
+    let auto = Options { encoding: Encoding::Auto, ..Options::default() };
+    let mut reader = Reader::open(Bytes(bytes), auto).unwrap();
+    let names: Vec<String> = reader.metadata().variables.iter().map(|v| v.name.clone()).collect();
+    let cols = [names.iter().position(|n| n == "text").unwrap(), names.iter().position(|n| n == "big").unwrap()];
+    let row = |reader: &mut Reader<Bytes<Vec<u8>>>, k: usize, r: u64| reader.read(&cols[k..=k], r, 1).unwrap()[0].bytes(0).to_vec();
+    assert_eq!(row(&mut reader, 0, 0), "étude".as_bytes());
+    assert_eq!(row(&mut reader, 1, 1), "étude".as_bytes());
+    reader.set_preview(Some(1));
+    assert_eq!(row(&mut reader, 0, 0), b"");
+    assert_eq!(row(&mut reader, 1, 1), b"");
+    reader.set_preview(Some(20));
+    assert_eq!(row(&mut reader, 1, 0)[..20], b"long text long text "[..]);
+}

@@ -1466,10 +1466,18 @@ fn preview_cut(raw: &[u8], cap: usize, enc: Encoding) -> &[u8] {
 /// that starts with a lead byte and has fewer continuation bytes after it
 /// than it needs. Invalid bytes are kept, to decode as a full read
 /// decodes them, so the cut decodes to a prefix of the whole value.
-/// Single-byte encodings never split a character; `Auto` may be
-/// reading UTF-8, so is cut as UTF-8 is.
+/// Single-byte encodings never split a character. `Auto` decides a
+/// word's encoding from the whole word, so the cut word keeps only its
+/// ASCII start, which every reading decodes alike.
 fn back_up(cut: &[u8], enc: Encoding) -> &[u8] {
-    if !matches!(enc, Encoding::Utf8 | Encoding::Auto) {
+    if enc == Encoding::Auto {
+        let start = cut.iter().rposition(|b| b.is_ascii() && !b.is_ascii_alphanumeric()).map_or(0, |i| i + 1);
+        return match cut[start..].iter().position(|b| !b.is_ascii()) {
+            Some(i) => &cut[..start + i],
+            None => cut,
+        };
+    }
+    if enc != Encoding::Utf8 {
         return cut;
     }
     for back in 1..=cut.len().min(3) {

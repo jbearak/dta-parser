@@ -222,9 +222,9 @@ fn word_score(word: &[u8], decode: fn(u8) -> char) -> i32 {
             } else if c.is_uppercase() && prev.is_some_and(char::is_lowercase) && next.is_some_and(char::is_lowercase) {
                 score -= 1;
             }
-        } else if quote && before.is_some_and(char::is_alphanumeric) != after.is_some_and(char::is_alphanumeric) {
-            score += 1;
-        } else if c == '\u{2019}' && prev.is_some() && next.is_some() {
+        } else if (quote && before.is_some_and(char::is_alphanumeric) != after.is_some_and(char::is_alphanumeric))
+            || (c == '\u{2019}' && prev.is_some() && next.is_some())
+        {
             score += 1;
         } else if c == '\u{a0}' && before.is_none() && after.is_some() {
             // Padding, outweighing a letter that starts a word.
