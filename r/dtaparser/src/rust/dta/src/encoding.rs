@@ -189,7 +189,8 @@ fn undo_double_utf8(text: &str) -> String {
 /// How much `word` decoded by `decode` reads like a word. For it: a
 /// non-ASCII letter next to a letter, unless a rare one (`ı`, `ƒ`, `ð`,
 /// `þ`); a quotation mark with a letter or
-/// digit on one side only, or an apostrophe between letters; and, more,
+/// digit on one side only, an apostrophe between letters, or an inverted
+/// `¡` or `¿` that opens it; and, more,
 /// a no-break space that starts it. Against it: a control character, a box-drawing
 /// character, a symbol between two letters, an uppercase letter from
 /// outside Latin-1 after a lowercase one (`problŠme`), and a lowercase
@@ -224,6 +225,7 @@ fn word_score(word: &[u8], decode: fn(u8) -> char) -> i32 {
             }
         } else if (quote && before.is_some_and(char::is_alphanumeric) != after.is_some_and(char::is_alphanumeric))
             || (c == '\u{2019}' && prev.is_some() && next.is_some())
+            || (matches!(c, '\u{a1}' | '\u{bf}') && !before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric))
         {
             score += 1;
         } else if c == '\u{a0}' && before.is_none() && after.is_some() {
@@ -261,6 +263,7 @@ mod tests {
         assert_eq!(auto(b"\xabcase de sant\xe9\xbb \x96 20\x80 n\xba"), "«case de santé» – 20€ nº");
         assert_eq!(auto(b"\x93i\x94, \xa0piped krati\xc9 profiss\xd5es"), "“i”, \u{a0}piped kratiÉ profissÕes");
         assert_eq!(auto(b"am\xe9lior\xe9\xa0"), "amélioré\u{a0}");
+        assert_eq!(auto(b"\xa1Hola! \xbfS\xed?"), "¡Hola! ¿Sí?");
     }
 
     #[test]
@@ -270,6 +273,7 @@ mod tests {
         assert_eq!(auto(b"probl\x8ame est\xa0 h\x93pital"), "problème está hôpital");
         assert_eq!(auto(b"\x83ge"), "âge");
         assert_eq!(auto(b"\xffpublic"), "\u{a0}public");
+        assert_eq!(auto(b"\xadHola! \xa8Cu\xa0l? potos\xa1"), "¡Hola! ¿Cuál? potosí");
     }
 
     #[test]

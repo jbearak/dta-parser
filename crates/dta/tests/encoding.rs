@@ -64,6 +64,9 @@ fn string_values_are_read_with_auto_only_when_asked() {
     let auto = Options { encoding: Encoding::Auto, ..Options::default() };
     let (_, _, _, values) = read(&bytes, auto);
     assert_eq!(values[1..3], ["café", "中文"]);
+    // From 118 too, where values are otherwise read as UTF-8.
+    let (_, _, _, values) = read(&fixture("haven_118.dta"), auto);
+    assert_eq!(values[1..3], ["café", "中文"]);
 }
 
 #[test]
