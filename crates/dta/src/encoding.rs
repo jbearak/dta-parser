@@ -198,7 +198,8 @@ struct Closers {
 /// non-ASCII letter next to a letter, unless a rare one (`ı`, `ƒ`, `ð`,
 /// `þ`); a quotation mark with a letter or
 /// digit on one side only, an apostrophe between letters, or an inverted
-/// `¡` or `¿` that opens it when the text has a `!` or `?` to close it; and, more,
+/// `¡` or `¿` that opens it when the text has a `!` or `?` to close it
+/// (and `¡` a capital after it, as code page 850 `í` starts `índice`); and, more,
 /// a no-break space that starts it. Against it: a control character, a box-drawing
 /// character, a symbol between two letters, an uppercase letter from
 /// outside Latin-1 after a lowercase one (`problŠme`), and a lowercase
@@ -233,9 +234,9 @@ fn word_score(word: &[u8], decode: fn(u8) -> char, closers: Closers) -> i32 {
             }
         } else if (quote && before.is_some_and(char::is_alphanumeric) != after.is_some_and(char::is_alphanumeric))
             || (c == '\u{2019}' && prev.is_some() && next.is_some())
-            || (((c == '\u{a1}' && closers.bang) || (c == '\u{bf}' && closers.question))
-                && !before.is_some_and(char::is_alphanumeric)
-                && after.is_some_and(char::is_alphanumeric))
+            || (((c == '\u{a1}' && closers.bang && after.is_some_and(char::is_uppercase))
+                || (c == '\u{bf}' && closers.question && after.is_some_and(char::is_alphanumeric)))
+                && !before.is_some_and(char::is_alphanumeric))
         {
             score += 1;
         } else if c == '\u{a0}' && before.is_none() && after.is_some() {
@@ -285,6 +286,7 @@ mod tests {
         assert_eq!(auto(b"\xffpublic"), "\u{a0}public");
         assert_eq!(auto(b"\xadHola! \xa8Cu\xa0l? potos\xa1"), "¡Hola! ¿Cuál? potosí");
         assert_eq!(auto(b"\xa1ndice"), "índice");
+        assert_eq!(auto(b"\xadMira el \xa1ndice!"), "¡Mira el índice!");
     }
 
     #[test]

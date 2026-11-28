@@ -28,8 +28,14 @@ On the DHS labels this changes about 2,000 labels and cuts the labels
 that hold a misread character from 1,318 to 28; the 28 were garbled
 before they were saved (UTF-8 lowercased byte by byte, or text whose
 ASCII alone was lowercased). Words too short to tell apart can still
-be misread: code page 850 `nø` for `n°` stays `nø`, and a word starting
-with code page 850 `á` reads as a no-break space.
+be misread: code page 850 `nø` for `n°` stays `nø`, a word starting
+with code page 850 `á` reads as a no-break space, and a word whose own
+bytes double-encode part of it beside correct UTF-8 (`“cafÃ©”`) is
+left as it is, since repairing part of a word would also break correct
+text such as `«ÉTÉ»`. A preview of a value read with `auto` keeps only
+the ASCII start of the word it cuts, so it never reads that word
+another way; a `!` or `?` past the cut can still decide a word before
+it differently.
 
 **Labels use `auto` by default; string values do not.** Labels are
 few, cheap to score, and where the misreading shows. Data values are
