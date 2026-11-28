@@ -4,8 +4,13 @@
 #' @param col_select Columns to read: a character vector of names, or a
 #'   tidyselect expression such as `tidyselect::all_of(names)`. All
 #'   columns when `NULL`. Columns come back in the order selected.
-#' @param encoding Text encoding of files older than release 118:
-#'   `"windows-1252"` (the default), `"latin1"` or `"utf-8"`.
+#' @param encoding How to decode text. With `NULL` (the default), labels
+#'   (the data label, variable labels and value labels) are read with
+#'   `"auto"`, which works out each word's encoding from its bytes (UTF-8,
+#'   Windows-1252 or DOS code page 850), and string values in files older
+#'   than release 118 as Windows-1252. An encoding given is used for both:
+#'   `"auto"` (string values too, in any release), or, for files older
+#'   than release 118, `"windows-1252"`, `"latin1"` or `"utf-8"`.
 #' @param skip Rows to skip at the start.
 #' @param n_max The most rows to read; `Inf` for all.
 #' @param factors Whether columns with value labels become factors. A

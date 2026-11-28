@@ -63,7 +63,7 @@ fn type_old(code: u8) -> Option<StorageType> {
     })
 }
 
-pub(crate) fn parse_binary<S: Source + ?Sized>(src: &mut S, encoding: Encoding) -> Result<Parsed> {
+pub(crate) fn parse_binary<S: Source + ?Sized>(src: &mut S, encoding: Encoding, label_encoding: Encoding) -> Result<Parsed> {
     let len = src.len();
     let head = read_vec(src, 0, len.min(4))?;
     let release = head[0] as u16;
@@ -85,7 +85,7 @@ pub(crate) fn parse_binary<S: Source + ?Sized>(src: &mut S, encoding: Encoding) 
     c.skip(4)?;
     let nvar = c.u16()? as usize;
     let nobs = c.u32()? as u64;
-    let label = text(c.bytes(data_label_len)?, encoding);
+    let label = text(c.bytes(data_label_len)?, label_encoding);
     let timestamp = text(c.bytes(stamp_len)?, encoding);
 
     let k = nvar as u64;
@@ -123,7 +123,9 @@ pub(crate) fn parse_binary<S: Source + ?Sized>(src: &mut S, encoding: Encoding) 
     }
     let formats = (0..nvar).map(|_| field(&mut c, layout.format_len)).collect::<Result<Vec<_>>>()?;
     let label_sets = (0..nvar).map(|_| field(&mut c, layout.name_len)).collect::<Result<Vec<_>>>()?;
-    let var_labels = (0..nvar).map(|_| field(&mut c, layout.var_label_len)).collect::<Result<Vec<_>>>()?;
+    let var_labels = (0..nvar)
+        .map(|_| Ok(text(c.bytes(layout.var_label_len)?, label_encoding)))
+        .collect::<Result<Vec<_>>>()?;
 
     // Characteristics: records of (type, length, body) ending with a
     // record of type 0. Their length field is an i16 before 110.
@@ -178,6 +180,7 @@ pub(crate) fn parse_binary<S: Source + ?Sized>(src: &mut S, encoding: Encoding) 
             variables,
             sort_order,
             encoding,
+            label_encoding,
         },
         layout,
         sections: Sections {

@@ -574,9 +574,10 @@ tab(df$income, missing = TRUE)
 ```
 
 **Read a file from an old Stata in another encoding.** Files before
-release 118 do not record their encoding. The default is Windows-1252;
-pass `encoding = "latin1"` or `encoding = "utf-8"` if text looks wrong
-(see the [guide](guide/encodings.md)).
+release 118 do not record their encoding. Labels work out their own;
+string values are read as Windows-1252. Pass `encoding = "auto"` if
+values look wrong, or `"latin1"` or `"utf-8"` (see the
+[guide](guide/encodings.md)).
 
 **Hand a column to code that expects plain numbers.**
 `as.double(unclass(x))` drops the class; missing values stay `NA`, and
@@ -1384,8 +1385,9 @@ read the file with the TypeScript package.
 release is older than 104 or newer than 119. See
 [Releases](guide/releases.md).
 
-**Accented letters are wrong.** The file is older than release 118;
-pass `encoding = "latin1"` or `encoding = "utf-8"`.
+**Accented letters are wrong.** In string values: pass
+`encoding = "auto"`. In labels, `"auto"` is already the default; see
+the [guide](guide/encodings.md) for what it cannot tell apart.
 
 **`x > 0` is `TRUE` where `x` is missing.** That is Stata's rule, which
 dtatools follows on `dta_num` columns. Add `& !is_missing(x)`.

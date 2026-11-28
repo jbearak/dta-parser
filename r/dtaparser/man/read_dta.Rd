@@ -22,8 +22,13 @@ read_dta(
 tidyselect expression such as \code{tidyselect::all_of(names)}. All
 columns when \code{NULL}. Columns come back in the order selected.}
 
-\item{encoding}{Text encoding of files older than release 118:
-\code{"windows-1252"} (the default), \code{"latin1"} or \code{"utf-8"}.}
+\item{encoding}{How to decode text. With \code{NULL} (the default), labels
+(the data label, variable labels and value labels) are read with
+\code{"auto"}, which works out each word's encoding from its bytes (UTF-8,
+Windows-1252 or DOS code page 850), and string values in files older
+than release 118 as Windows-1252. An encoding given is used for both:
+\code{"auto"} (string values too, in any release), or, for files older
+than release 118, \code{"windows-1252"}, \code{"latin1"} or \code{"utf-8"}.}
 
 \item{skip}{Rows to skip at the start.}
 

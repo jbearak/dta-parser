@@ -49,17 +49,19 @@ export function currentGeneration(): number {
 
 const { guard, check, resultText, put, alloc } = core;
 
-export const ENCODINGS = { "windows-1252": 0, latin1: 1, "utf-8": 2 } as const;
+export const ENCODINGS = { "windows-1252": 0, latin1: 1, "utf-8": 2, auto: 3 } as const;
 export type EncodingName = keyof typeof ENCODINGS;
+/** dta_open's code for the defaults: auto for labels, windows-1252 for string values. */
+const DEFAULT_ENCODINGS = 4;
 
-export function open(read: ReadAt, length: number, encoding: EncodingName): number {
-  if (!Object.hasOwn(ENCODINGS, encoding)) {
+export function open(read: ReadAt, length: number, encoding: EncodingName | undefined): number {
+  if (encoding !== undefined && !Object.hasOwn(ENCODINGS, encoding)) {
     throw dtaError("DTA_INVALID", `unknown encoding ${JSON.stringify(encoding)}; use ${Object.keys(ENCODINGS).join(", ")}`, undefined, TypeError);
   }
   const file = core.nextFile();
   core.files.set(file, read);
   try {
-    const handle = guard(() => check(core.exports.dta_open(file, length, ENCODINGS[encoding])));
+    const handle = guard(() => check(core.exports.dta_open(file, length, encoding === undefined ? DEFAULT_ENCODINGS : ENCODINGS[encoding])));
     core.opened();
     return handle;
   } catch (e) {
