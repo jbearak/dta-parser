@@ -146,6 +146,7 @@ fn windows_1252_byte(c: char) -> Option<u8> {
 /// character holds) decoded on its own.
 fn auto_into(bytes: &[u8], out: &mut Vec<u8>) {
     let gap = |b: &u8| b.is_ascii() && !b.is_ascii_alphanumeric();
+    let closers = Closers { bang: bytes.contains(&b'!'), question: bytes.contains(&b'?') };
     for word in bytes.split_inclusive(gap) {
         let (body, space) = match word.last() {
             Some(b) if gap(b) => word.split_at(word.len() - 1),
@@ -158,7 +159,7 @@ fn auto_into(bytes: &[u8], out: &mut Vec<u8>) {
         } else {
             let mut tmp = [0u8; 4];
             let pick: fn(u8) -> char =
-                if word_score(body, cp850) > word_score(body, windows_1252) { cp850 } else { windows_1252 };
+                if word_score(body, cp850, closers) > word_score(body, windows_1252, closers) { cp850 } else { windows_1252 };
             for &b in body {
                 out.extend_from_slice(pick(b).encode_utf8(&mut tmp).as_bytes());
             }
@@ -186,18 +187,25 @@ fn undo_double_utf8(text: &str) -> String {
     text
 }
 
+/// Whether the text a word is in holds `!` and `?`.
+#[derive(Clone, Copy)]
+struct Closers {
+    bang: bool,
+    question: bool,
+}
+
 /// How much `word` decoded by `decode` reads like a word. For it: a
 /// non-ASCII letter next to a letter, unless a rare one (`ı`, `ƒ`, `ð`,
 /// `þ`); a quotation mark with a letter or
 /// digit on one side only, an apostrophe between letters, or an inverted
-/// `¡` or `¿` that opens it; and, more,
+/// `¡` or `¿` that opens it when the text has a `!` or `?` to close it; and, more,
 /// a no-break space that starts it. Against it: a control character, a box-drawing
 /// character, a symbol between two letters, an uppercase letter from
 /// outside Latin-1 after a lowercase one (`problŠme`), and a lowercase
 /// letter between uppercase ones (`ACCIàN`); and, less, an uppercase
 /// Latin-1 letter between lowercase ones (`amÚliorÚ`), less because
 /// text whose ASCII alone was lowercased has them (`profissÕes`).
-fn word_score(word: &[u8], decode: fn(u8) -> char) -> i32 {
+fn word_score(word: &[u8], decode: fn(u8) -> char, closers: Closers) -> i32 {
     let chars: Vec<char> = word.iter().map(|&b| decode(b)).collect();
     let mut score = 0;
     for (i, &c) in chars.iter().enumerate() {
@@ -225,7 +233,9 @@ fn word_score(word: &[u8], decode: fn(u8) -> char) -> i32 {
             }
         } else if (quote && before.is_some_and(char::is_alphanumeric) != after.is_some_and(char::is_alphanumeric))
             || (c == '\u{2019}' && prev.is_some() && next.is_some())
-            || (matches!(c, '\u{a1}' | '\u{bf}') && !before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric))
+            || (((c == '\u{a1}' && closers.bang) || (c == '\u{bf}' && closers.question))
+                && !before.is_some_and(char::is_alphanumeric)
+                && after.is_some_and(char::is_alphanumeric))
         {
             score += 1;
         } else if c == '\u{a0}' && before.is_none() && after.is_some() {
@@ -274,6 +284,7 @@ mod tests {
         assert_eq!(auto(b"\x83ge"), "âge");
         assert_eq!(auto(b"\xffpublic"), "\u{a0}public");
         assert_eq!(auto(b"\xadHola! \xa8Cu\xa0l? potos\xa1"), "¡Hola! ¿Cuál? potosí");
+        assert_eq!(auto(b"\xa1ndice"), "índice");
     }
 
     #[test]
