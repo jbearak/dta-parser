@@ -19,6 +19,15 @@ pyreadstat. Options:
   listed size are not fetched again.
 - `--out DIR`: where the `.dta` files go (default
   `/private/tmp/claude-501/nsfg-dta`).
+- `--offline`: list and download nothing. Each file the chosen sources
+  need must already be in `--raw` at its CDC path (such as
+  `Datasets/NSFG/stata/2017_2019_FemPregSetup.do`) and match the
+  SHA-256 in `inventory.json`; neither `inventory.json` nor `REPORT.md`
+  is rewritten.
+
+Beside each `.dta` it writes `<stem>.json`: the CDC files it was made
+from, with their SHA-256 and MD5, the `.dta`'s own MD5, the pandas
+version, and the notes.
 
 A full run downloads about 920 MB once, then takes under two minutes and
 writes about 490 MB of `.dta` files. It exits non-zero if any file fails.
@@ -70,7 +79,13 @@ The NSFG public-use files are published by the National Center for
 Health Statistics (CDC) and are in the public domain. Neither the
 downloaded files nor the `.dta` files are committed; only
 `inventory.json` and `REPORT.md` are. The `.dta` files are benchmark
-inputs, never test oracles.
+inputs and one side of the NSFG cross-format test
+(`r/dtaparser/tests/testthat/test-nsfg-cross-format.R`), which reads
+them with `read_dta()` and the `.dat` files with datparser's
+`read_fixed_width()`. Neither side is an oracle there: the test checks
+that two readers of two formats agree, and every difference must be
+explained by CDC's own programs. haven reads each file too, and
+asciiSetupReader stays the oracle for the fixed-width side.
 
 ## Release variants
 

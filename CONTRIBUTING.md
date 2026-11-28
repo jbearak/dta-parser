@@ -92,6 +92,14 @@ Rscript -e 'testthat::test_dir("r/datakit/tests/testthat", package = "datakit", 
 Rscript -e 'testthat::test_dir("r/dtatools/tests/testthat", package = "dtatools", load_package = "installed")'
 ```
 
+`r/dtaparser/tests/testthat/test-nsfg-cross-format.R` compares
+`read_dta()` with datparser's `read_fixed_width()` on CDC's NSFG files.
+It is skipped unless `NSFG_DIR`, `NSFG_SETUP_DIR`, `NSFG_STATA_DIR` and
+`NSFG_DTA_DIR` are set (the file says what each holds; the `.dta` files
+come from `bench/nsfg/make.py`), and it runs against the datparser
+commit pinned in `nsfg-counterpart.dcf` beside it. datparser carries
+the same file; keep the two identical.
+
 `scripts/build-r-package.sh` makes the source tarballs that CI
 installs. dtaparser carries a committed copy of the Rust core in
 `r/dtaparser/src/rust/dta` and `r/dtaparser/src/rust/parquet`, so it installs from GitHub without the

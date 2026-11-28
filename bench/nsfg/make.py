@@ -1,7 +1,7 @@
 """Build the NSFG benchmark files: inventory CDC's public-use NSFG files,
 download them, and convert each data file to a release-118 .dta with pandas.
 
-    python bench/nsfg/make.py [--raw DIR] [--out DIR] [--only STEM ...]
+    python bench/nsfg/make.py [--raw DIR] [--out DIR] [--only STEM ...] [--offline]
 
 Writes bench/nsfg/inventory.json and bench/nsfg/REPORT.md. See README.md.
 The dictionary (.dct), label (.do) and SAS program grammars handled here
@@ -158,6 +158,26 @@ def download(url, dest, size):
     raise RuntimeError(f"{url}: could not download {size} bytes after 5 tries")
 
 
+def md5(path):
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def provenance(src, raw, path, rows, notes):
+    """Write <stem>.json beside the .dta: the CDC files it was made from, with
+    their SHA-256 (as in inventory.json) and MD5 (which base R can compute),
+    the .dta's own MD5, and the writer. Not committed, like the .dta."""
+    files = {k: dict(file=src[k], sha256=sha256(raw / src[k]), md5=md5(raw / src[k]))
+             for k in ("data", "dct", "do", "sas", "csv_zip") if k in src}
+    info = dict(stem=src["stem"], cycle=src["cycle"], rows=rows, dta_md5=md5(path), sources=files,
+                writer=f"pandas {pd.__version__} DataFrame.to_stata(version=118)",
+                made_by="bench/nsfg/make.py", notes=notes)
+    path.with_suffix(".json").write_text(json.dumps(info, indent=1, ensure_ascii=False) + "\n")
+
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -214,6 +234,27 @@ def inventory(raw):
         for k in ("data", "dct", "do", "sas", "csv_zip"):
             if k in s and s[k] not in listed:
                 raise RuntimeError(f"{s['stem']}: {s[k]} is not in CDC's listing")
+    return items
+
+
+def verify_local(raw, sources):
+    """--offline: the inventory entries of these sources' files, each checked
+    against the SHA-256 that inventory.json records for CDC's copy."""
+    inv = {i["file"]: i for i in json.loads((HERE / "inventory.json").read_text())}
+    items = []
+    for s in sources:
+        for k in ("data", "dct", "do", "sas", "csv_zip"):
+            if k not in s:
+                continue
+            item, path = inv.get(s[k]), raw / s[k]
+            if item is None:
+                raise RuntimeError(f"{s['stem']}: {s[k]} is not in inventory.json")
+            if not path.exists():
+                raise RuntimeError(f"{s['stem']}: {path} is missing")
+            if sha256(path) != item["sha256"]:
+                raise RuntimeError(f"{s['stem']}: {path} is not CDC's file (SHA-256 differs "
+                                   "from inventory.json)")
+            items.append(item)
     return items
 
 
@@ -661,11 +702,20 @@ def main():
     ap.add_argument("--raw", default="/private/tmp/claude-501/nsfg-raw", type=Path)
     ap.add_argument("--out", default="/private/tmp/claude-501/nsfg-dta", type=Path)
     ap.add_argument("--only", nargs="*", help="convert only these stems (no report)")
+    ap.add_argument("--offline", action="store_true",
+                    help="list and download nothing: use the files already in --raw, each "
+                         "checked against inventory.json's SHA-256 (no report)")
     args = ap.parse_args()
     t0 = time.time()
-    items = inventory(args.raw)
-    (HERE / "inventory.json").write_text(json.dumps(items, indent=1, ensure_ascii=False) + "\n")
-    print(f"inventory: {len(items)} files, {time.time() - t0:.0f} s")
+    if args.offline:
+        items = verify_local(args.raw, [s for s in SOURCES
+                                        if not args.only or s["stem"] in args.only])
+        print(f"offline: {len(items)} files match inventory.json")
+    else:
+        items = inventory(args.raw)
+        (HERE / "inventory.json").write_text(json.dumps(items, indent=1, ensure_ascii=False)
+                                             + "\n")
+        print(f"inventory: {len(items)} files, {time.time() - t0:.0f} s")
     args.out.mkdir(parents=True, exist_ok=True)
     results = []
     for src in SOURCES:
@@ -681,13 +731,14 @@ def main():
             write(df, varlab, vallab, label or f"NSFG {src['cycle']} {src['stem']}", path, notes)
             r.update(status="converted", rows=len(df), vars=df.shape[1],
                      dta_size=path.stat().st_size)
+            provenance(src, args.raw, path, len(df), notes)
         except Exception as e:  # report every failure and carry on
             r["status"] = "failed"
             r["notes"].append(f"error: {type(e).__name__}: {e}")
         print(f"{src['stem']}: {r['status']} {r.get('rows', '')}x{r.get('vars', '')} "
               f"{time.time() - t1:.0f} s", flush=True)
         results.append(r)
-    if not args.only:
+    if not args.only and not args.offline:
         report(items, results, time.time() - t0, args.out)
     print(f"done in {time.time() - t0:.0f} s")
     return any(r["status"] != "converted" for r in results)
