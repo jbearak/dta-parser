@@ -175,6 +175,15 @@ read_dta <- function(file, col_select = NULL, encoding = NULL, skip = 0, n_max =
     }
     if (length(lost)) warn_lost(lost)
   }
+  # The bridge puts .a to .z in alphabetical order; a locale that
+  # collates letters otherwise gets in_code_order()'s order, as before.
+  if (!identical(order(letters), seq_along(letters))) {
+    for (i in seq_along(values)) {
+      if (inherits(values[[i]], "dtaparser_labelled")) {
+        attr(values[[i]], "labels") <- in_code_order(attr(values[[i]], "labels", exact = TRUE))
+      }
+    }
+  }
   rows <- min(max(meta$nobs - floor(skip), 0), floor(n_max))
   out <- tibble::new_tibble(values, nrow = rows)
   attr(out, "label") <- nonempty(meta$label)

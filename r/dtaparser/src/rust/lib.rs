@@ -362,9 +362,12 @@ struct Doubles(*mut f64);
 struct Ints(*mut c_int);
 
 // SAFETY: workers write disjoint rows (one chunk each) of a vector that
-// stays alive and in place for the read: it is reachable from `holder`,
-// R runs no code meanwhile, and an integer column a chunk promotes stays
-// in `holder` until the read has ended (see `promote`).
+// stays alive and in place for the read. It is reachable from `holder`,
+// R moves no vector's data, and an integer column a chunk promotes stays
+// reachable (as the attribute holding its doubles) until the read has
+// ended and the workers have joined (see `promote`). R's thread may
+// allocate meanwhile (promoting, making strings), but reads only rows
+// whose chunks are done.
 unsafe impl Send for Doubles {}
 unsafe impl Sync for Doubles {}
 unsafe impl Send for Ints {}

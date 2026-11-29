@@ -126,9 +126,7 @@ in_code_order <- function(labels) {
   tags <- na_tag(labels)
   numbers <- labels[is.na(tags)]
   tagged <- labels[!is.na(tags)]
-  # Letters in alphabetical order whatever the locale (radix sorts by
-  # bytes), as read_dta's bridge orders them.
-  c(numbers[order(numbers)], tagged[order(tags[!is.na(tags)], method = "radix")])
+  c(numbers[order(numbers)], tagged[order(tags[!is.na(tags)])])
 }
 
 # Each code as text, ".r" for a tagged NA, to match codes by: match()

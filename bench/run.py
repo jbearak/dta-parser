@@ -516,7 +516,9 @@ def family_summary(fam_files, out, measure):
         for reader, name in spec["readers"].items():
             cells = []
             for task in TASKS:
-                if reader == "ours":
+                if task not in tasks_of(lang):
+                    cells.append("–")
+                elif reader == "ours":
                     g = geomean([stats(load(out, f, lang, "ours", task))[i] for f in fam_files])
                     cells.append("–" if not g else f"{fmt_mb(g)} MB" if measure == "rss" else f"{fmt_s(g)} s")
                 else:
@@ -597,7 +599,7 @@ def detail_tables(fam_files, out, private):
     for f in fam_files:
         for lang, spec in LANGS.items():
             for r in spec["readers"]:
-                for task in TASKS:
+                for task in tasks_of(lang):
                     m = load(out, f, lang, r, task)
                     if m and "error" in m and not m.get("skipped"):
                         msg = m["error"]
