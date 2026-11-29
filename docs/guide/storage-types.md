@@ -37,7 +37,7 @@ strL. See [strLs](strls.md).
 
 Every number converts exactly, with one exception: dtaparser's default
 conversion of dates to `Date` and `POSIXct` can move a value by a tiny
-fraction when written back. Whole `%td` days come back exact, but a
+fraction when written back. Whole `%td` days within a long's range come back exact, but a
 `%tc` value of 1 ms comes back as 0.999987, and a fractional `%td` day
 can move too. Read with `dates = FALSE`, or with dtatools, when the stored
 numbers must stay exact. In dtatools every numeric column is a
