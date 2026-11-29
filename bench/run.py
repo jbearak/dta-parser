@@ -440,7 +440,7 @@ def versions(out, files):
     for f in files:
         for lang, spec in LANGS.items():
             for reader in spec["readers"]:
-                for task in TASKS:
+                for task in tasks_of(lang):
                     m = load(out, f, lang, reader, task)
                     if m and m.get("version"):
                         found[(lang, reader)] = m["version"]
