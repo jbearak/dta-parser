@@ -3,11 +3,14 @@
 Read and write Stata `.dta` files from R and TypeScript, with one
 implementation of the format underneath both.
 
-- **Reads every release from 104 to 119**, from either byte order, and
+- **Reads releases 104 to 119** (the eleven in
+  [releases](docs/guide/releases.md)), from either byte order, and
   **writes release 118**, which Stata 14 and later, haven, pandas and
   ReadStat read.
 - **Keeps Stata's missing values `.a` to `.z`** per value, through
-  filtering, sorting and merging, and writes them back. Of the other
+  filtering, sorting and merging, and writes them back (to join on
+  them in R, make the letter part of the key, as
+  [the R page](docs/r.md#plain-r-types-dtaparser) shows). Of the other
   readers, haven keeps them too (as tagged NAs); readstata13, pandas and
   pyreadstat return one `NA`/`NaN` unless asked (`missing.type = TRUE`,
   `convert_missing=True`, `user_missing=True`), and then in a separate or
@@ -72,13 +75,16 @@ uses them, so that its `:=` is the one R finds. datakit re-exports
 dtaparser's functions; dtatools has its own `read_dta`, `save_dta`, and
 label functions for dibbles, so a script uses one of the two.
 
-None of them is on a package registry (CRAN or npm). Install them from
-this repository:
+The versions these pages describe are on no package registry: none of
+the R packages is on CRAN, and npm has only older releases of
+`@jbearak/dta-parser` (see [Install](docs/typescript.md#install)).
+Install them from this repository:
 
 - **R**: [Install](docs/r.md#install). The project's own R package
-  repository has binaries for macOS, Windows and Ubuntu, which need no
-  Rust:
-  `install.packages("dtatools", repos = c("https://jbearak.github.io/dta-parser", "https://cloud.r-project.org"))`.
+  repository has binaries for macOS, Windows and Ubuntu 24.04, which
+  need no Rust. On macOS and Windows:
+  `install.packages("dtatools", repos = c("https://jbearak.github.io/dta-parser", "https://cloud.r-project.org"))`;
+  Ubuntu uses its own repository URL, given there.
 - **TypeScript**: [Install](docs/typescript.md#install), built from a
   checkout.
 
@@ -155,6 +161,8 @@ the table says how.
 **Round trips.** In both languages, reading a file and writing what was
 read gives the same values, missing codes, numeric storage types,
 labels, value labels, display formats and notes, within the table above.
+In R that holds for dtatools; dtaparser's plain columns keep no storage
+type, so integers come back long and doubles double.
 String columns come back as narrow as their values allow (and a short
 strL as a fixed-width string). Text from a file older
 than release 118 comes back as UTF-8.

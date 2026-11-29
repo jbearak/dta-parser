@@ -1,7 +1,8 @@
 # TypeScript and JavaScript: @jbearak/dta-parser
 
 `@jbearak/dta-parser` reads Stata `.dta` files and writes them, in
-Node and browsers, synchronously. It reads every release from 104 to 119 and writes
+Node and browsers, synchronously. It reads releases 104 to 119
+(the eleven in [releases](guide/releases.md)) and writes
 release 118. The format code is the Rust core compiled to WebAssembly
 and embedded in the package, so there is no `.wasm` file to ship and no
 native build. It reads only what you ask for: opening a file reads the
@@ -24,6 +25,7 @@ Contents:
 [Value labels](#value-labels) ·
 [Dates and display formats](#dates-and-display-formats) ·
 [Write a file](#write-a-file) ·
+[Write labels](#write-variable-labels-value-labels-and-a-data-label) ·
 [Recipes](#recipes) ·
 [Coming from @irbisadm/statfmt](#coming-from-irbisadmstatfmt) ·
 [Coming from @jbearak/dta-parser 0.x](#coming-from-jbearakdta-parser-0x) ·
@@ -58,7 +60,7 @@ cd /path/to/your/project && npm install /path/to/dta-parser/js
 If the build fails, see [Troubleshooting](#troubleshooting): most often
 the `cargo` first on your `PATH` is not rustup's.
 
-The package has two entry points:
+The package has three entry points:
 
 - `@jbearak/dta-parser`: reading from bytes in memory (`openDta`),
   writing to bytes (`writeDta`, `writeDtaTo`), missing values, keys and
@@ -69,7 +71,11 @@ The package has two entry points:
   `dtaKey`, with no WebAssembly and no Node built-ins, for webviews.
 
 It is a CommonJS package with TypeScript types; `import` and `require`
-both work.
+both work. Its type declarations name WebAssembly types, which
+TypeScript keeps in its `dom` library: in a Node project whose
+`tsconfig.json` sets `lib` without `"dom"`, the check fails with
+"Cannot find namespace 'WebAssembly'" until you add `"dom"` to `lib`
+or set `"skipLibCheck": true`.
 
 ## The example file
 
@@ -141,7 +147,7 @@ import { openDtaFile } from "@jbearak/dta-parser/node";
 
 {
   using r = openDtaFile("survey.dta");
-  console.log(r.info.nobs);   // 3
+  console.log(r.info.nobs);   // 6
 }
 ```
 
@@ -149,7 +155,7 @@ TypeScript has no standard table type, so the package has none either:
 you get columns of typed arrays, or rows of cells, and can hand either
 to the table library you use.
 
-There are two ways to get data:
+There are three ways to get data:
 
 - **`readColumns(columns, { start, count })`** returns one column object
   per variable: fast, and the shape you want for analysis.
@@ -158,7 +164,8 @@ There are two ways to get data:
   missing value. Convenient for display.
 - **`readRowsAt(rows, columns?)`** returns the rows listed, in their
   order, as `readRows` does: a sorted or filtered page in one read
-  rather than one per row. `r.readRowsAt([42, 7, 7, 1000])`.
+  rather than one per row: `r.readRowsAt([4, 1, 1, 5])` gives rows 4, 1,
+  1 and 5 (0-based), in that order.
 
 ```ts
 import { openDtaFile } from "@jbearak/dta-parser/node";
@@ -213,7 +220,9 @@ for (let start = 0; start < r.info.nobs; start += 4) {
 r.close();
 ```
 
-`start` defaults to 0 and `count` to the rest of the file. Unlike the
+`start` is 0-based, so rows 3 to 5 are `{ start: 2, count: 3 }`, as
+in `readRows(2, 3)`. In `readColumns`, `start` defaults to 0 and
+`count` to the rest of the file; `readRows` needs both. Unlike the
 R packages, a range that runs past the last row throws a
 `RangeError`; compute `count` from `r.info.nobs`. The reader seeks to
 `start`, so reading the last rows of a large file costs the same as the
@@ -244,7 +253,8 @@ codes mean nothing outside the one `readColumns` call that returned
 them. A variable with too many distinct values (more than half of at
 least 65,536 rows) or a binary strL comes back as an ordinary string
 column instead, so check `kind`. Without the option, string variables
-are always `string[]`; reading them that way is fast too, since the
+are always ordinary string columns (`string[]`, with a `Uint8Array`
+for each binary strL value); reading them that way is fast too, since the
 package makes each repeated value once.
 
 ## Previews of long strings
@@ -309,7 +319,7 @@ import { openDtaFile } from "@jbearak/dta-parser/node";
 
 const r = openDtaFile("survey.dta");
 console.log(r.info);
-// { release: 118, byteOrder: 'little', nobs: 6, label: 'Household survey (example)',
+// { format: 'dta', release: 118, byteOrder: 'little', nobs: 6, label: 'Household survey (example)',
 //   timestamp: '...', encoding: 'utf-8', labelEncoding: 'auto', sortedBy: [] }
 console.log(r.variables[3]);
 // { name: 'income', type: 'double', format: '%10.0g', label: 'Monthly income', valueLabels: 'nonresponse' }
@@ -414,14 +424,15 @@ larger than any number Stata stores. The same keys come out of the R
 packages.
 
 **Keep the letters in a `Float64Array`.** Its bytes keep a NaN's bits
-on every engine. `slice()`, `subarray()`, `set()` from another
-Float64Array, and `new Float64Array(column.values)` copy the bytes.
+on every engine. `slice()`, `set()` from another Float64Array, and
+`new Float64Array(column.values)` copy the bytes, and `subarray()`
+gives a view of the same bytes.
 Copying value by value, with `map`, a loop, or `Array.from`, loads each
 value into a number. V8 keeps the letter, quieted. JavaScriptCore loses
 it, and `writeDta` then refuses the NaN rather than write it as `.`.
-`Float64Array.prototype.sort()` makes every NaN the same and loses the
-letters, and `JSON.stringify` writes `null`: sort by `dtaKeys`, as
-above, and convert to cells (`readRows`) or codes (`missingCodes`)
+`Float64Array.prototype.sort()` puts every NaN last in the order they
+came (Stata puts `.` before `.a`), and an engine may make them all the
+same NaN; `JSON.stringify` writes `null`. Sort by `dtaKeys`, as above, and convert to cells (`readRows`) or codes (`missingCodes`)
 before serializing.
 
 ## Value labels
@@ -447,6 +458,30 @@ r.close();
 
 `formatValue(cell, format, labels)` does the lookup too and falls back
 to the formatted number; see the next section.
+
+JavaScript has no categorical type, so the package returns codes and
+the set, never a factor. A table library that wants levels and 0-based
+codes (Arrow's dictionary columns, for example) can get them from both:
+
+```ts
+import { openDtaFile } from "@jbearak/dta-parser/node";
+
+const r = openDtaFile("survey.dta");
+const labels = r.valueLabels(r.variables[1].valueLabels)!;   // the "region" set
+const [region] = r.readColumns(["region"]);
+const codes = [...labels.keys()].filter((k): k is number => typeof k === "number").sort((a, b) => a - b);
+const levels = codes.map((k) => labels.get(k)!);   // [ 'North', 'South', 'East', 'West' ]
+if (region.kind !== "number") throw new Error("region is not numeric");
+const index = Array.from(region.values, (v) => codes.indexOf(v));   // [ 0, 1, 1, 2, 3, 0 ]
+r.close();
+```
+
+A value with no label, or a missing value, gets index -1 here; decide
+what your table should do with those.
+
+A `Map` literal of numbers and `MISSING` values needs its type written,
+`new Map<number | Missing, string>([...])`; without it the literal
+does not type-check.
 
 ## Dates and display formats
 
@@ -523,7 +558,16 @@ const fromTc = (ms: number) => new Date(EPOCH + ms);
 console.log(fromTd(23436).toISOString());   // 2024-03-01T00:00:00.000Z
 ```
 
+A JavaScript `Date` holds times up to 8.64 × 10^15 ms either side of
+1970 (about 273,000 years); a value beyond that gives an Invalid Date,
+whose `getTime()` is `NaN`. A missing value would give one too, so check
+`missingCodes(column)` (or `isMissing(cell)` on a row) before converting.
+
 ## Write a file
+
+### Write variable labels, value labels and a data label
+
+This writes all three and reads them back:
 
 ```ts
 import { MISSING, type Missing } from "@jbearak/dta-parser";
@@ -544,6 +588,8 @@ console.log(back.info.label, back.variables[1].label);   // Smoking Smokes daily
 console.log(back.valueLabels("yesno"));                  // Map(3) { 0 => 'No', 1 => 'Yes', { missing: '.d' } => "Don't know" }
 back.close();
 ```
+
+### The dataset and its variables
 
 `writeDtaFile(path, dataset)` streams a release 118 file to disk;
 `writeDta(dataset)` returns its bytes as a `Uint8Array`, and
@@ -606,10 +652,7 @@ const variables: WriteVariable[] = r.variables.map((v, i) => {
     : { ...meta, values: c.values };
 });
 const valueLabels: Record<string, ValueLabels> = {};
-for (const v of r.variables) {
-  const set = v.valueLabels && r.valueLabels(v.valueLabels);
-  if (set) valueLabels[v.valueLabels] = set;
-}
+for (const name of r.valueLabelNames()) valueLabels[name] = r.valueLabels(name)!;
 writeDtaFile("copy.dta", { label: r.info.label, notes: r.notes(), valueLabels, variables });
 r.close();
 ```
@@ -743,11 +786,11 @@ default (or `RUSTUP_TOOLCHAIN`) the script uses, then rerun it.
 
 **"can't find crate for `core`" or "for `std`" during the build.** The
 `cargo` first on your `PATH` is not rustup's (Homebrew's Rust, for
-example) and has no WebAssembly target. Point the script at rustup's:
-`CARGO=~/.cargo/bin/cargo scripts/build-wasm.sh`, or, if rustup keeps its
-toolchains elsewhere, put the toolchain's `bin` first on `PATH`
-(`PATH="$(dirname "$(rustup which cargo)"):$PATH" scripts/build-wasm.sh`),
-so that its `rustc` is used too.
+example) and has no WebAssembly target. Put rustup's toolchain first
+on `PATH`, so that its `rustc` is used too:
+`PATH="$(dirname "$(rustup which cargo)"):$PATH" scripts/build-wasm.sh`.
+`CARGO=~/.cargo/bin/cargo scripts/build-wasm.sh` also works when
+rustup lives in `~/.cargo`.
 
 `npm run build` embeds the existing `js/build/dta.wasm` and does not
 rebuild it, so run the script again after changing Rust code.

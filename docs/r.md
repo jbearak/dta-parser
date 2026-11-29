@@ -1,7 +1,7 @@
 # R: dtatools
 
 dtatools reads Stata `.dta` files into tibbles and writes data frames as
-`.dta` files. It reads every release from 104 to 119 and writes release
+`.dta` files. It reads releases 104 to 119 (the eleven in [releases](guide/releases.md)) and writes release
 118. Numeric columns keep Stata's missing values `.a` to `.z` and follow
 Stata's rules when you compare, sort, group or tabulate them, so code
 ported from a Stata do-file gives the same answers.
@@ -18,6 +18,7 @@ Contents:
 [Dates](#dates) ·
 [Make and change columns](#make-and-change-columns) ·
 [Write a file](#write-a-file) ·
+[Write labels](#write-variable-labels-value-labels-and-a-data-label) ·
 [Sets, groups and tabulations](#sets-groups-and-tabulations) ·
 [egen in R](#egen-in-r) ·
 [Recipes](#recipes) ·
@@ -70,6 +71,11 @@ options(repos = c(dta = "https://jbearak.github.io/dta-parser", getOption("repos
 pak::local_install_deps()
 ```
 
+If the repository has no binary for your R version (a new R release
+can take a while to get one), `install.packages()` builds from source,
+which needs Rust as below; pass `type = "source"` if it does not try.
+On Ubuntu, the source packages are in the macOS and Windows repository,
+`https://jbearak.github.io/dta-parser`, not the Ubuntu binary one.
 Elsewhere, and for the code on `main`, build from source, which needs a
 Rust toolchain (`cargo` and `rustc`, from
 [rustup.rs](https://rustup.rs)):
@@ -234,7 +240,14 @@ attr(df$comment, "format")     # "%-18s"
 
 To get the metadata without the data, read no rows:
 `read_dta("survey.dta", n_max = 0)` gives a zero-row dibble with every
-attribute above.
+attribute above. With dtaparser, whose columns carry no `storage`
+attribute, `dtaparser::read_meta()` gives every variable's storage
+type, display format and labels without reading the rows (see
+[Plain R types](#plain-r-types-dtaparser)).
+
+A display format says how Stata shows a value: `%10.0g` is a general
+number up to 10 characters wide, `%9.2f` two decimals, `%-18s` a string
+18 wide and left-aligned, `%td` a date (see [Dates](#dates)).
 
 The file's timestamp, characteristics and sort order are attributes of
 the data frame too:
@@ -327,7 +340,7 @@ To get a factor with the labels as levels, in code order:
 
 ```r
 labels <- val_labels(df$region)
-region <- factor(val_label(df$region, df$region), levels = names(labels)[order(labels)])
+region <- factor(val_label(df$region, df$region), levels = unique(names(labels)[order(labels)]))
 levels(region)                      # "North" "South" "East" "West"
 ```
 
@@ -442,7 +455,7 @@ How columns map to storage types:
 | R column | Stata storage |
 |---|---|
 | numeric with a `storage` attribute | that type; a value that does not fit is an error |
-| integer | long |
+| integer | long; double if a value is past a long's range (above 2,147,483,620) |
 | double | double |
 | logical | byte |
 | character | strN up to 2045 bytes, else strL; `NA` becomes `""` (Stata strings have no missing value) |
@@ -453,6 +466,8 @@ How columns map to storage types:
 
 `NA` in a numeric column is `.`; tagged `NA`s (dtatools' or haven's) are
 `.a` to `.z`. Strings must be UTF-8; `enc2utf8()` converts others.
+
+### Write variable labels, value labels and a data label
 
 Labels are attributes: `label` for a variable label, `labels` (a named
 numeric vector) for value labels, `label_set` to name the set (default:
@@ -473,6 +488,24 @@ back <- read_dta("smokers.dta")
 attr(back, "label")                  # "Smoking"
 attr(back$smoker, "label")           # "Smokes daily"
 val_label(back$smoker, back$smoker)  # "Yes" "No" "Don't know"
+```
+
+With dtaparser's plain columns, `with_labels()` attaches the value
+labels and, through `label =`, the variable label:
+
+```r
+out <- data.frame(id = 1:3)
+out$smoker <- dtaparser::with_labels(c(1, 0, dtaparser::tagged_na("d")),
+                                     c(No = 0, Yes = 1, dtaparser::tagged_na(c("Don't know" = "d"))),
+                                     label = "Smokes daily")
+attr(out, "label") <- "Smoking"
+dtaparser::save_dta(out, "smokers.dta")
+
+back <- dtaparser::read_dta("smokers.dta")
+attr(back, "label")                       # "Smoking"
+dtaparser::var_label(back$smoker)         # "Smokes daily"
+dtaparser::val_label(back$smoker)         # "Yes" "No" "Don't know"
+dtaparser::read_meta("smokers.dta")$variables$label_set  # "" "smoker"
 ```
 
 `dibble()` builds a dibble from plain columns, like `tibble()`:
@@ -636,7 +669,7 @@ dtaparser, which dtatools installs alongside:
 ```r
 df <- dtaparser::read_dta("survey.dta")
 df$region             # 1 [North] 2 [South] 2 [South] 3 [East] 4 [West] 1 [North]
-df$income             # 2100 NA 1850 NA NA 3200
+df$income             # 2100 NA(d) [Don't know] 1850 NA NA(r) [Refused] 3200
 df$income > 2000      # TRUE NA FALSE NA NA TRUE
 class(df$interviewed) # "Date"
 ```
@@ -646,13 +679,15 @@ class(df$interviewed) # "Date"
 | byte, int, long | integer; double if the rows read hold `.a` to `.z` |
 | float, double | double |
 | `.` and `.a` to `.z` | `NA`; in doubles `.a` to `.z` keep their letter as haven's tagged NAs (`na_tag()`) |
-| value labels | a `dtaparser_labelled`: the numbers, with a `labels` attribute that keeps through dplyr, labels on `.a` to `.z` included (see [Labelled columns](#labelled-columns)). `factors = TRUE` makes a factor: levels in order of value, unlabelled values as their number; missing values are `NA`, with a warning when `.a` to `.z` lose their letter (`warn_extended_missing = FALSE` silences it) |
+| value labels | a `dtaparser_labelled`: the numbers, with a `labels` attribute that keeps through dplyr, labels on `.a` to `.z` included (see [Labelled columns](#labelled-columns)). `factors = TRUE` makes a factor of a column with a label on a nonmissing code (one labelled only on missing values stays labelled, unless its format makes it a date): levels in order of value, unlabelled values as their number; missing values are `NA`, with a warning when `.a` to `.z` lose their letter (`warn_extended_missing = FALSE` silences it) |
 | `%td`, `%d...` | `Date` (`dates = FALSE` keeps numbers) |
 | `%tc` | `POSIXct` in UTC; `%tC`, which counts leap seconds, stays numbers |
 | strN, strL text | character, packed as in dtatools; `""` stays `""` |
 
 `read_dta()` takes the same `col_select`, `encoding`, `skip` and
-`n_max` arguments. Columns keep their variable label in `label`; the
+`n_max` arguments, and treats them the same way: columns come in the
+order selected, an unknown name is an error, and rows past the end give
+fewer rows or none. Columns keep their variable label in `label`; the
 tibble keeps `label` and `notes`. `save_dta()` writes the tibble back:
 `Date` as `%td`, `POSIXct` as `%tc`, labelled columns with their labels,
 and `.a` to `.z` with their letters. A display format other than the
@@ -717,8 +752,11 @@ The list also holds `release`, `label`, `timestamp`, `value_labels`
 `label` and `label_set`. Text fields hold `""` when the file has none.
 
 Code that compares with labels, as in `region == "South"`, reads more
-clearly than code that compares with codes. For that, read with
-`factors = TRUE`, at the cost of `.a` to `.z` in labelled columns:
+clearly than code that compares with codes. A labelled column already
+compares with its label text (`df$region == "South"` is
+`df$region == 2`; see [Labelled columns](#labelled-columns)). Reading
+with `factors = TRUE` makes factors instead, which compare the same
+way, at the cost of `.a` to `.z` in labelled columns:
 
 ```r
 labelled <- dtaparser::read_dta("survey.dta", factors = TRUE)
@@ -785,6 +823,16 @@ plain integer vector, never `NA`, so Stata's `x > .a` is one line:
 x <- c(5, NA, dtaparser::tagged_na(c("a", "d")))
 dtaparser::missing_rank(x)                                         # 0 1 2 5
 dtaparser::missing_rank(x) > dtaparser::missing_rank(dtaparser::tagged_na("a"))  # FALSE FALSE FALSE TRUE
+```
+
+It also sorts in Stata's order. dplyr's `arrange(x)` puts every
+missing value last in the order the rows had, so `.z` can come before
+`.a`; sort by the rank first:
+
+```r
+d <- tibble::tibble(id = 1:6, x = c(dtaparser::tagged_na("z"), 4, dtaparser::tagged_na("a"), NA, 2, 7))
+dplyr::arrange(d, x)$id                               # 5 2 6 1 3 4
+dplyr::arrange(d, dtaparser::missing_rank(x), x)$id   # 5 2 6 4 3 1: 2, 4, 7, ., .a, .z
 ```
 
 It takes doubles, integers, logicals, `Date`, `POSIXct` and labelled
@@ -889,7 +937,8 @@ script starts with `library(datakit)`, which also gives dtaparser's
 uses them: attached last, datakit's `:=` masks rlang's,
 which dplyr re-exports. It is the same `:=` as dtatools' (dtatools
 re-exports it), but on a data frame it follows R's rules: missing values compare as `NA`, and `NA` in `i`
-selects no row. Compare with labels, which needs `factors = TRUE`:
+selects no row. Compare with labels; with `factors = TRUE` the columns
+are factors, and labelled columns compare with their text too:
 
 ```r
 df <- dtaparser::read_dta("survey.dta", factors = TRUE)

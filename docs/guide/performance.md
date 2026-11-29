@@ -47,7 +47,8 @@ distinct value. [ADR 0010](../adr/0010-packed-strings-in-r.md) and
 call into it decodes at most 64 MiB, so a large read is a loop of
 bounded calls, and `openDtaFile` reads the file through `fs.readSync`
 only as far as asked. Numeric columns are `Float64Array`s (8 bytes per
-row whatever the storage type) plus a `Uint8Array` of codes.
+row whatever the storage type); the missing codes are in the NaNs'
+bits, and `missingCodes(column)` gives them as a `Uint8Array`.
 
 ## Writing
 

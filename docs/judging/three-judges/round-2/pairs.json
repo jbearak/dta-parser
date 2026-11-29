@@ -1,0 +1,27 @@
+{
+  "seed": 20261129,
+  "commit": "a8bbf19ae2defb35db670e68ed36fcee4dde7b85",
+  "pairs": [
+    {
+      "language": "R",
+      "other": "haven",
+      "ours": "A",
+      "prompt": "r-haven.md",
+      "chars": 215203
+    },
+    {
+      "language": "R",
+      "other": "readstata13",
+      "ours": "B",
+      "prompt": "r-readstata13.md",
+      "chars": 226608
+    },
+    {
+      "language": "TypeScript",
+      "other": "statfmt",
+      "ours": "A",
+      "prompt": "typescript-statfmt.md",
+      "chars": 159417
+    }
+  ]
+}

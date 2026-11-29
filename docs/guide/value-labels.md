@@ -32,8 +32,13 @@ How a labelled missing value appears as a key:
 
 Each language page has a recipe: R `val_label(x, x)` and
 `factor(...)`; TypeScript `formatValue(cell, format, labels)`.
-Converting is a choice you make: a factor cannot keep codes that have
-no label.
+Converting is a choice you make. A factor cannot keep `.a` to `.z`,
+and the R recipe makes a code with no label `NA` unless you keep it as
+text. dtaparser's `read_dta(factors = TRUE)` makes a factor of a column
+with a label on a nonmissing code and keeps its unlabelled codes as
+levels named by their number; a column labelled only on missing values
+stays a labelled number, unless it is a date column, which becomes a
+`Date` or `POSIXct` and drops those labels ([dates](dates.md)).
 
 ## Writing them
 
@@ -46,6 +51,7 @@ Both languages write value label sets with release 118:
 - **TypeScript:** pass `valueLabels: { set: new Map(...) }` in the
   dataset and `valueLabels: "set"` on each variable.
 
-A set that no column uses is still written. A column that names a set
+In TypeScript, a set that no column uses is still written; R writes
+the sets its columns carry. A column that names a set
 that does not exist is written with that name; Stata shows its codes as
 numbers.

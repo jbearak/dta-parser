@@ -1,6 +1,8 @@
 """Score tables for one judging round, from the judges' JSON blocks.
 
-    python docs/judging/scores.py docs/judging/round-N
+    python docs/judging/scores.py docs/judging/round-N [JUDGE ...]
+
+The judges default to sonnet and terra, round 1's.
 """
 
 import json
@@ -17,12 +19,12 @@ def scores(path):
     return json.loads(re.search(r"```json\s*(\{.*?\})\s*```", text, re.S).group(1))
 
 
-def main(round_dir):
+def main(round_dir, judges=("sonnet", "terra")):
     pairs = json.load(open(os.path.join(round_dir, "pairs.json")))["pairs"]
     passed = True
     print("| judge | pair | ours | other library | lowest common task of ours | pass |")
     print("|---|---|---|---|---|---|")
-    for judge in ("sonnet", "terra"):
+    for judge in judges:
         for p in pairs:
             s = scores(os.path.join(round_dir, "responses", f"{judge}-{p['prompt']}"))
             ours, theirs = s[p["ours"]], s["B" if p["ours"] == "A" else "A"]
@@ -39,4 +41,4 @@ def main(round_dir):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2:] or ("sonnet", "terra"))

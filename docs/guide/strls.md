@@ -36,4 +36,6 @@ Binary values are written as binary strLs in TypeScript (`Uint8Array`
 values). The R writer takes text only.
 
 A text strL does not keep its strL storage on a round trip when every
-value is short: short text is written as `strN`.
+value is short: short text is written as `strN`. In TypeScript,
+`type: "strL"` on the variable writes strL whatever the length; the R
+writer has no such option.
