@@ -474,7 +474,7 @@ def ratio(fam_files, out, lang, reader, task, measure):
     for f in fam_files:
         m = load(out, f, lang, reader, task)
         theirs, ours = stats(m)[i], stats(load(out, f, lang, "ours", task))[i]
-        if measure == "cpu" and (theirs == 0 or ours == 0):
+        if measure == "cpu" and lang == "R" and any(x is not None and x < 0.001 for x in (theirs, ours)):
             # R's proc.time() counts whole milliseconds.
             missing["under 1 ms"] = missing.get("under 1 ms", 0) + 1
             continue
@@ -659,7 +659,7 @@ def write_report(files, out):
               "statfmt also reading the file into memory, which `readDta()` needs, and for five columns "
               "picking them from its rows (writing: the write alone, after an untimed read). CPU time is every "
               "thread's, user and system, from `proc.time()` in R, which counts whole milliseconds, and "
-              "`process.cpuUsage()` in Node; a ratio leaves out files where either reader's CPU time was under "
+              "`process.cpuUsage()` in Node; an R ratio leaves out files where either reader's CPU time was under "
               "1 ms, and says how many. Peak RSS "
               "is the whole process's, from `/usr/bin/time -l`, so it includes R or Node itself; "
               "[results/files.md](results/files.md) gives each process's RSS before its first read. Node "
