@@ -54,11 +54,6 @@ uses them, so that its `:=` is the one R finds. datakit re-exports
 dtaparser's functions; dtatools has its own `read_dta`, `save_dta`, and
 label functions for dibbles, so a script uses one of the two.
 
-[datparser](https://github.com/jbearak/datparser) is a sibling project
-in a repository of its own. It is an R package that reads fixed-width
-text through a SAS setup file, such as CDC's files for the National
-Survey of Family Growth.
-
 The versions these pages describe are on no package registry: none of
 the R packages is on CRAN, and npm has only older releases of
 `@jbearak/dta-parser` (see [Install](docs/typescript.md#install)).
@@ -80,6 +75,11 @@ The [guide](docs/guide/README.md) explains the parts of a `.dta` file
 that matter when you use it (releases, storage types, missing values,
 value labels, encodings, strLs, dates) and how each language represents
 them.
+
+[datparser](https://github.com/jbearak/datparser) is a sibling project
+in a repository of its own. It is an R package that reads fixed-width
+text through a SAS setup file, such as CDC's files for the National
+Survey of Family Growth.
 
 ## A first example in R and TypeScript
 
