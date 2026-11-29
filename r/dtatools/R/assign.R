@@ -175,8 +175,9 @@ NULL
   # goes on as (NULL).
   i <- if (!identical(lhs[[unnamed[[1]]]], quote(expr = ))) lhs[[unnamed[[1]]]] %||% quote((NULL))
   by <- if ("by" %in% arg_names) by_names(lhs[["by"]], env, names(x)) else character()
-  name <- assign_name(lhs[[unnamed[[2]]]], env)
+  # As before: by, then the rows, then the column's name.
   rows <- if (!is.null(i)) picked_rows(x, i, env)
+  name <- assign_name(lhs[[unnamed[[2]]]], env)
   new <- assign_columns(x, rows, list(list(name = name, value = substitute(rhs))), by, env)
   eval(call("<-", target, new), env)
   invisible(new)

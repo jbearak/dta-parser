@@ -416,3 +416,15 @@ test_that(":= is found when dtatools is attached last, and not when rlang is", {
   out <- out[!grepl("^OMP:", out)]
   expect_identical(out, "2,.;,2,4;TRUE")
 })
+
+test_that(":= evaluates i before the column name", {
+  d <- dibble(a = c(1, 2), b = c(1, 2))
+  nm <- "a"
+  pick <- function() {
+    nm <<- "b"
+    c(TRUE, FALSE)
+  }
+  d[pick(), (nm)] := 9
+  expect_identical(as.character(d$b), c("9", "2"))
+  expect_identical(as.character(d$a), c("1", "2"))
+})
