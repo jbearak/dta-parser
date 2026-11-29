@@ -63,7 +63,8 @@ as_stata <- function(x) {
   as.double(x)
 }
 
-# Task 2: one pass over every value.
+# One pass over every value: the sums the correctness checks compare (and
+# task 2, which bench/run.py no longer runs).
 checksum <- function(d) {
   total <- 0; missing <- 0; len <- 0
   for (x in d) {

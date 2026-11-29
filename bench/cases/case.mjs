@@ -128,7 +128,8 @@ const r = readers[reader];
 // many seconds.
 const BUDGET = 60;
 
-// Task 2: one pass over every value.
+// One pass over every value: the sums the correctness checks compare (and
+// task 2, which bench/run.py no longer runs).
 function checksum(result) {
   let sum = 0, missing = 0, length = 0;
   if (reader === "ours") {
