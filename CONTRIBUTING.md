@@ -121,14 +121,14 @@ same files.
 ## Documentation
 
 User documentation lives in `README.md`, `docs/guide/` (concepts, for
-both languages) and one page per language (`docs/r.md` and
-`docs/typescript.md`). The API reference is in the code: roxygen
-comments (R) and TSDoc (TypeScript).
+both languages) and one page per package: `docs/r.md` (dtatools and
+datakit), `docs/dtaparser.md` and `docs/typescript.md`. The API
+reference is in the code: roxygen comments (R) and TSDoc (TypeScript).
 
 ### Every example runs
 
 Each language's test suite runs that language's code blocks from
-`README.md`, `docs/guide/*.md` and its own page:
+`README.md`, `docs/guide/*.md` and its own pages:
 
 | language | test | blocks |
 |---|---|---|

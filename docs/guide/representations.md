@@ -3,7 +3,7 @@
 The same file read in R and TypeScript. Each row says where to find one
 part of the file. The R column is dtatools; dtaparser, which reads into
 plain R types, differs in the rows for numbers, missing values and
-dates (see [R's dtaparser section](../r.md#plain-r-types-dtaparser)),
+dates (see [R's dtaparser page](../dtaparser.md)),
 and keeps no storage type: `dtaparser::read_meta()` gives the storage
 types without reading the data.
 

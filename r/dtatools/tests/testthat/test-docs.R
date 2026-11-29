@@ -1,8 +1,9 @@
 # The documentation's R examples run, and every export is documented.
 #
-# Each ```r block of README.md, docs/guide/*.md and docs/r.md runs, in
-# order, in one environment per file, in a fresh temporary directory, and
-# the packages a file attaches are detached after it.
+# Each ```r block of README.md, docs/guide/*.md, docs/r.md and
+# docs/dtaparser.md runs, in order, in one environment per file, in a
+# fresh temporary directory, and the packages a file attaches are
+# detached after it.
 # Blocks whose info string says `norun` (installation) are skipped.
 # The docs live in the repository, not the package, so this skips when the package is
 # tested outside a checkout.
@@ -13,7 +14,12 @@ doc_files <- function() {
   testthat::skip_if_not(file.exists(file.path(repo_root, "docs", "r.md")), "docs/r.md is not here")
   c(file.path(repo_root, "README.md"),
     sort(Sys.glob(file.path(repo_root, "docs", "guide", "*.md"))),
-    file.path(repo_root, "docs", "r.md"))
+    file.path(repo_root, "docs", "r.md"),
+    file.path(repo_root, "docs", "dtaparser.md"))
+}
+
+doc_page <- function(name) {
+  paste(readLines(file.path(repo_root, "docs", name), encoding = "UTF-8", warn = FALSE), collapse = "\n")
 }
 
 # The code blocks of one language in a Markdown file: a list of
@@ -65,8 +71,13 @@ test_that("every R example in the docs runs", {
   }
 })
 
-test_that("every export has a help page and appears in docs/r.md", {
-  page <- paste(readLines(doc_files()[[length(doc_files())]], encoding = "UTF-8", warn = FALSE), collapse = "\n")
+# dtatools' exports are documented in docs/r.md, dtaparser's in
+# docs/dtaparser.md, and datakit's, which re-export dtaparser's, in either.
+test_that("every export has a help page and appears on its package's page", {
+  doc_files()  # skips outside a checkout
+  pages <- list(dtatools = doc_page("r.md"), dtaparser = doc_page("dtaparser.md"),
+                datakit = paste(doc_page("r.md"), doc_page("dtaparser.md")))
+  page <- pages$dtatools
   for (name in sort(getNamespaceExports("dtatools"))) {
     expect(length(utils::help(name, package = "dtatools")) > 0, paste("no help page for", name))
     if (grepl("^\\.[a-z]$", name)) next  # .a to .z: documented together
@@ -74,10 +85,11 @@ test_that("every export has a help page and appears in docs/r.md", {
            paste("docs/r.md does not mention", name))
   }
   for (pkg in c("dtaparser", "datakit")) {
+    page <- pages[[pkg]]
     for (name in sort(getNamespaceExports(pkg))) {
       expect(length(utils::help(name, package = (pkg))) > 0, paste0("no help page for ", pkg, "'s ", name))
       expect(grepl(paste0("`", name, "("), page, fixed = TRUE) || grepl(paste0("`", name, "`"), page, fixed = TRUE),
-             paste0("docs/r.md does not mention ", pkg, "'s ", name))
+             paste0("its page does not mention ", pkg, "'s ", name))
     }
   }
 })
