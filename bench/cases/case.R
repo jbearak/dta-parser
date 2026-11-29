@@ -109,10 +109,8 @@ sha <- function(x) substr(digest::digest(x, algo = "sha256", serialize = FALSE),
 hash_text <- function(x) if (is.null(x)) NULL else sha(enc2utf8(paste(x, collapse = "")))
 
 codes_of <- function(x) {
-  if (reader == "ours" && (inherits(x, "dtaparser_labelled") || is.double(x))) {
-    tag <- dtaparser::na_tag(x)
-    return(ifelse(is.na(x), ifelse(is.na(tag), 1L, match(tag, letters) + 1L), 0L))
-  }
+  # 0 for a number, 1 for `.`, 2 to 27 for `.a` to `.z`.
+  if (reader == "ours") return(dtaparser::missing_rank(x))
   if (inherits(x, "haven_labelled") || (reader == "haven" && is.double(x))) {
     tag <- haven::na_tag(x)
     return(ifelse(is.na(x), ifelse(is.na(tag), 1L, match(tag, letters) + 1L), 0L))

@@ -474,6 +474,10 @@ def ratio(fam_files, out, lang, reader, task, measure):
     for f in fam_files:
         m = load(out, f, lang, reader, task)
         theirs, ours = stats(m)[i], stats(load(out, f, lang, "ours", task))[i]
+        if measure == "cpu" and (theirs == 0 or ours == 0):
+            # R's proc.time() counts whole milliseconds.
+            missing["under 1 ms"] = missing.get("under 1 ms", 0) + 1
+            continue
         if theirs is None:
             if m is not None:
                 why = {"skipped": "not run", "no API": "no API"}.get(status(m), "failed")
@@ -650,10 +654,13 @@ def write_report(files, out):
             lines.append(f"| {lang} | {name} | {vers.get((lang, reader), '?')} | {options[(lang, reader)]} |")
     method = (__doc__.split("Method: ")[1].split("Every measurement")[0]).replace("\n", " ").strip()
     lines += ["", method[0].upper() + method[1:], "",
-              "Wall and CPU time are of the call alone: the clock starts when the process calls the reader "
-              "(`read_dta()`, `readColumns()` and so on) and stops when it returns, after R or Node and the "
-              "packages have loaded (writing: the write alone, after an untimed read). CPU time is every "
-              "thread's, user and system, from `proc.time()` in R and `process.cpuUsage()` in Node. Peak RSS "
+              "Wall and CPU time run from asking for the file to having the result, after R or Node and the "
+              "packages have loaded: the call to `read_dta()`, `read.dta13()` or `readColumns()`, and for "
+              "statfmt also reading the file into memory, which `readDta()` needs, and for five columns "
+              "picking them from its rows (writing: the write alone, after an untimed read). CPU time is every "
+              "thread's, user and system, from `proc.time()` in R, which counts whole milliseconds, and "
+              "`process.cpuUsage()` in Node; a ratio leaves out files where either reader's CPU time was under "
+              "1 ms, and says how many. Peak RSS "
               "is the whole process's, from `/usr/bin/time -l`, so it includes R or Node itself; "
               "[results/files.md](results/files.md) gives each process's RSS before its first read. Node "
               "runs with `--max-old-space-size=32768` so that its default heap limit is not what fails.", "",
@@ -662,8 +669,9 @@ def write_report(files, out):
               "and ours is compared with each open-source reader in its language, on everything both expose; "
               "metadata (names, storage types, formats, variable labels, value labels, data label) likewise. "
               "Each writer's file is re-read by the language's open-source reader (haven, "
-              "statfmt) and compared with that reader's read of the source. The sums of every column agree "
-              "within 1e-9 × Σ|x|; counts of missing values and string lengths exactly.", ""]
+              "statfmt) and compared with that reader's read of the source. Per file, the total of every number "
+              "agrees within 1e-9 × Σ|x|, and the count of missing values and the total length of the strings "
+              "agree exactly.", ""]
 
     hits, misses = targets(files, out)
     lines += ["## Targets", "",
@@ -710,7 +718,15 @@ def write_report(files, out):
     if surveys and README_START in text and README_END in text:
         head, rest = text.split(README_START, 1)
         _, tail = rest.split(README_END, 1)
-        readme.write_text(head + README_START + "\n" + readme_table(surveys, out) + "\n" + README_END + tail)
+        n_nsfg, n_dhs = len(by_family["nsfg"]), len(by_family["dhs"])
+        caption = (f"*Each other reader's number over ours: the geometric mean over the {n_nsfg} NSFG and "
+                   f"{n_dhs} DHS files, so 10× means ten times as long, or ten times the memory. Ours is "
+                   "dtaparser in R and @jbearak/dta-parser in TypeScript. Times are of the read call alone; "
+                   "peak RSS is the whole process's. R's CPU time counts whole milliseconds, so files under "
+                   "1 ms are left out and counted. Every file is in "
+                   "[bench/results/files.md](bench/results/files.md).*")
+        readme.write_text(head + README_START + "\n" + readme_table(surveys, out) + "\n\n" + caption + "\n"
+                          + README_END + tail)
 
 
 def correctness_section(files, out):
