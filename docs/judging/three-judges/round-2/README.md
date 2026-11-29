@@ -35,8 +35,8 @@ haven, R against readstata13, TypeScript).
 
 - **Dates (R, task 7).** Round 1's fix said a dtaparser `Date` cannot
   carry `.a` to `.z`. It can: `na_tag()` gives the letter back and
-  `save_dta()` writes it, as the reference pages say. All three R
-  judges from GPT caught the conflict; the guide now says so, checked
+  `save_dta()` writes it, as the reference pages say. Sol and
+  Astra caught the conflict in all four of their R pairs; the guide now says so, checked
   in R.
 - **Integer columns (R, task 8).** The write table gave integer as long
   without the case past a long's range, which is written as double.
