@@ -138,7 +138,9 @@ read_dta <- function(file, col_select = NULL, encoding = NULL, skip = 0, n_max =
   # the factors = TRUE pass leaves alone.
   keep <- logical(length(values))
   for (i in which(!is.na(marks$factor) | !is.na(marks$categorical))) {
-    x <- values[[i]]
+    # The bridge gives labelled columns their class; check and convert
+    # the plain numbers.
+    x <- unclass(values[[i]])
     integer <- meta$storage[cols[i]] %in% c("byte", "int", "long")
     if (!is.na(marks$factor[i]) && !is.na(marks$categorical[i])) {
       stale_categorical <- c(stale_categorical, names(values)[i])
@@ -169,14 +171,9 @@ read_dta <- function(file, col_select = NULL, encoding = NULL, skip = 0, n_max =
     for (i in seq_along(values)) {
       if (keep[i] || is.factor(values[[i]]) || !any(!is.na(attr(values[[i]], "labels", exact = TRUE)))) next
       if (warn_extended_missing && .Call(C_dta_has_letters, values[[i]])) lost <- c(lost, names(values)[i])
-      values[[i]] <- labelled_factor(values[[i]], meta$storage[cols[i]] %in% c("byte", "int", "long"))
+      values[[i]] <- labelled_factor(unclass(values[[i]]), meta$storage[cols[i]] %in% c("byte", "int", "long"))
     }
     if (length(lost)) warn_lost(lost)
-  }
-  # Labelled numbers, factors aside, as the class that keeps their labels.
-  for (i in seq_along(values)) {
-    x <- values[[i]]
-    if (is.numeric(x) && !is.object(x) && !is.null(attr(x, "labels", exact = TRUE))) values[[i]] <- as_labelled_column(x)
   }
   rows <- min(max(meta$nobs - floor(skip), 0), floor(n_max))
   out <- tibble::new_tibble(values, nrow = rows)

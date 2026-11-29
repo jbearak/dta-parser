@@ -31,6 +31,7 @@ extern "C" {
     // R functions that cannot raise an error.
     fn REAL(x: Sexp) -> *mut f64;
     fn VECTOR_ELT(x: Sexp, i: isize) -> Sexp;
+    fn SET_VECTOR_ELT(x: Sexp, i: isize, v: Sexp) -> Sexp;
     fn STRING_ELT(x: Sexp, i: isize) -> Sexp;
     fn R_CHAR(x: Sexp) -> *const c_char;
     fn Rf_xlength(x: Sexp) -> isize;
@@ -345,12 +346,7 @@ impl Kind {
 /// Fill rows `first..` of the R vector `x` of kind `kind`.
 fn fill(x: Sexp, kind: Kind, first: usize, values: &[f64], missing: &[u8]) {
     if let Kind::Integer = kind {
-        let dst = unsafe { std::slice::from_raw_parts_mut(INTEGER(x).add(first), values.len()) };
-        for ((d, &v), &m) in dst.iter_mut().zip(values).zip(missing) {
-            // Stata's integer types hold no value outside i32 that is not
-            // missing, and none equal to R's NA (i32::MIN).
-            *d = if m == 0 { v as i32 } else { i32::MIN };
-        }
+        fill_ints(Ints(unsafe { INTEGER(x) }), first, values, missing);
         return;
     }
     fill_doubles(Doubles(unsafe { REAL(x) }), kind, first, values, missing);
@@ -361,11 +357,36 @@ fn fill(x: Sexp, kind: Kind, first: usize, values: &[f64], missing: &[u8]) {
 #[derive(Clone, Copy)]
 struct Doubles(*mut f64);
 
+/// The data of an integer column, likewise.
+#[derive(Clone, Copy)]
+struct Ints(*mut c_int);
+
 // SAFETY: workers write disjoint rows (one chunk each) of a vector that
 // stays alive and in place for the read: it is reachable from `holder`,
-// R runs no code meanwhile, and only integer columns are ever replaced.
+// R runs no code meanwhile, and an integer column a chunk promotes stays
+// in `holder` until the read has ended (see `promote`).
 unsafe impl Send for Doubles {}
 unsafe impl Sync for Doubles {}
+unsafe impl Send for Ints {}
+unsafe impl Sync for Ints {}
+
+/// Where a worker may put a chunk's column.
+#[derive(Clone, Copy)]
+enum Fill {
+    Doubles(Doubles, Kind),
+    /// An integer column: chunks without `.a` to `.z`.
+    Ints(Ints),
+}
+
+/// Fill rows `first..` of the integer column at `x`.
+fn fill_ints(x: Ints, first: usize, values: &[f64], missing: &[u8]) {
+    let dst = unsafe { std::slice::from_raw_parts_mut(x.0.add(first), values.len()) };
+    for ((d, &v), &m) in dst.iter_mut().zip(values).zip(missing) {
+        // Stata's integer types hold no value outside i32 that is not
+        // missing, and none equal to R's NA (i32::MIN).
+        *d = if m == 0 { v as i32 } else { i32::MIN };
+    }
+}
 
 /// Fill rows `first..` of the double column at `x` of kind `kind`.
 fn fill_doubles(x: Doubles, kind: Kind, first: usize, values: &[f64], missing: &[u8]) {
@@ -386,21 +407,22 @@ fn has_letters(kind: Kind, missing: &[u8]) -> bool {
     matches!(kind, Kind::Integer) && missing.iter().any(|&m| m > missing::SYSTEM)
 }
 
-/// Replace the plain integer column at element `k` of `out`, whose rows
-/// `..first` are filled, by doubles with the same values, so later rows
-/// can keep `.a` to `.z`. Returns the new column.
+/// Doubles with the same values as the plain integer column `x`, whose
+/// rows `..first` are filled, so later rows can keep `.a` to `.z`.
+/// Returns the new column, an attribute of `x` until the read ends and
+/// it takes `x`'s place in `out`: workers may still be filling later
+/// chunks of `x`, which must stay alive till then.
 fn promote(
-    out: Sexp,
-    k: usize,
     x: Sexp,
     first: usize,
     nobs: usize,
     var: &Variable,
     set: Option<&ValueLabelSet>,
 ) -> Res<Sexp> {
-    // `x` stays in `out` until this allocation replaces it, and nothing
-    // allocates while it is copied.
-    let y = alloc_elt(out, k, REALSXP, nobs)?;
+    // Rows `..first` are done: `rest` sees chunks in row order, each
+    // after its worker has finished it. Nothing allocates while they
+    // are copied.
+    let y = alloc_attr(x, c"dtaparser_promoted", REALSXP, nobs)?;
     let src = unsafe { std::slice::from_raw_parts(INTEGER(x), first) };
     let dst = unsafe { std::slice::from_raw_parts_mut(REAL(y), first) };
     for (d, &v) in dst.iter_mut().zip(src) {
@@ -410,35 +432,57 @@ fn promote(
     Ok(y)
 }
 
-/// Plain mode's attributes: `label` when there is one, `format` when a
-/// numeric column's display format says more than the default
-/// (`plain_format`), `labels` (the codes, `.a` to `.z`
-/// tagged, named by their text) on a labelled column, and the class of a
-/// date or datetime.
+/// Plain mode's attributes, in the order `vctrs::new_vctr()` gives them:
+/// `labels` on a labelled column (the codes in code order, `.a` to `.z`
+/// tagged, named by their text; see `code_order`), `label` when there is
+/// one, `format` when a numeric column's display format says more than
+/// the default (`plain_format`), and the class: `dtaparser_labelled` on
+/// a labelled column, which R would otherwise copy the column to set,
+/// or that of a date or datetime.
 fn set_plain_attributes(x: Sexp, var: &Variable, kind: Kind, set: Option<&ValueLabelSet>) -> Res<()> {
+    if let Some(set) = set {
+        let labels = code_order(&set.labels);
+        let codes = alloc_attr(x, c"labels", REALSXP, labels.len())?;
+        let values: Vec<f64> = labels.iter().map(|l| r_double(l.value, l.missing)).collect();
+        unsafe { std::slice::from_raw_parts_mut(REAL(codes), values.len()) }.copy_from_slice(&values);
+        // An empty set's codes have no names, as R's subsetting leaves them.
+        if !labels.is_empty() {
+            let texts = alloc_attr(codes, c"names", STRSXP, labels.len())?;
+            set_strs(texts, &labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>())?;
+        }
+    }
     if !var.label.is_empty() {
         string_attr(x, c"label", &var.label)?;
     }
     if let Some(format) = plain_format(var, kind) {
         string_attr(x, c"format", format)?;
     }
-    if let Some(set) = set {
-        let codes = alloc_attr(x, c"labels", REALSXP, set.labels.len())?;
-        let values: Vec<f64> = set.labels.iter().map(|l| r_double(l.value, l.missing)).collect();
-        unsafe { std::slice::from_raw_parts_mut(REAL(codes), values.len()) }.copy_from_slice(&values);
-        let texts = alloc_attr(codes, c"names", STRSXP, set.labels.len())?;
-        set_strs(texts, &set.labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>())?;
-    }
-    match kind {
-        Kind::Date => string_attr(x, c"class", "Date")?,
-        Kind::DateTime => {
+    match (kind, set) {
+        (Kind::Date, _) => string_attr(x, c"class", "Date")?,
+        (Kind::DateTime, _) => {
             let class = alloc_attr(x, c"class", STRSXP, 2)?;
             set_strs(class, &["POSIXct", "POSIXt"])?;
             string_attr(x, c"tzone", "UTC")?;
         }
+        (_, Some(_)) => {
+            let class = alloc_attr(x, c"class", STRSXP, 2)?;
+            set_strs(class, &["dtaparser_labelled", "vctrs_vctr"])?;
+        }
         _ => {}
     }
     Ok(())
+}
+
+/// Value labels in code order, as R's `in_code_order()` puts them:
+/// numbers ascending, then `.`, then `.a` to `.z` by letter; ties keep
+/// the file's order.
+fn code_order(labels: &[ValueLabel]) -> Vec<&ValueLabel> {
+    let mut out: Vec<&ValueLabel> = labels.iter().collect();
+    out.sort_by(|a, b| match (a.missing, b.missing) {
+        (0, 0) => a.value.partial_cmp(&b.value).unwrap_or(std::cmp::Ordering::Equal),
+        (m, n) => m.cmp(&n),
+    });
+    out
 }
 
 /// A numeric column's display format, unless it says no more than the
@@ -535,13 +579,18 @@ pub unsafe extern "C" fn dtaparser_read(
         let nobs = usize::try_from(count).map_err(|_| Fail::Message("too many rows".into()))?;
         let out = alloc_elt(holder, 0, VECSXP, cols.len())?;
         let limits = DictLimits::from_env();
+        // Each set by name, the first of a name as a search would find.
+        let mut by_name: HashMap<&str, &ValueLabelSet> = HashMap::default();
+        for s in &sets {
+            by_name.entry(s.name.as_str()).or_insert(s);
+        }
         let mut targets = Vec::with_capacity(cols.len());
         for (k, &c) in cols.iter().enumerate() {
             let var = meta.variables.get(c).ok_or_else(|| Fail::Message(format!("there is no column {}", c + 1)))?;
             // Numeric columns are filled in place; string columns gather
             // their text here and become packed columns after the read.
             let target = if var.storage.is_numeric() {
-                let mut set = sets.iter().find(|s| s.name == var.value_labels);
+                let mut set = by_name.get(var.value_labels.as_str()).copied();
                 // A set that labels only missing values does not stop a
                 // date being a date in plain mode, and is dropped there.
                 let labelled = set.is_some_and(|s| s.labels.iter().any(|l| l.missing == 0));
@@ -563,29 +612,44 @@ pub unsafe extern "C" fn dtaparser_read(
         // Double columns are filled by the reader's workers; integer
         // columns (which may need promoting, an R allocation) and strings
         // on this thread.
-        let doubles: Vec<Option<(Doubles, Kind)>> = targets
+        let fills: Vec<Option<Fill>> = targets
             .iter()
             .map(|(t, _)| match t {
-                Target::Numbers(x, kind, _) if !matches!(kind, Kind::Integer) => Some((Doubles(unsafe { REAL(*x) }), *kind)),
+                Target::Numbers(x, Kind::Integer, _) => Some(Fill::Ints(Ints(unsafe { INTEGER(*x) }))),
+                Target::Numbers(x, kind, _) => Some(Fill::Doubles(Doubles(unsafe { REAL(*x) }), *kind)),
                 _ => None,
             })
             .collect();
-        // When workers fill them, touch each page of the double columns
+        // When workers fill them, touch each page of the numeric columns
         // here first: page faults taken by several threads at once cost
         // more CPU in the kernel than the same faults taken by one
         // (wide.dta at four threads: 1.24x the CPU of one thread without
         // this, 1.08x with it).
         let parallel = reader.threads_for(&cols, count, None) > 1;
-        for (x, _) in doubles.iter().flatten().filter(|_| parallel) {
-            let v = unsafe { std::slice::from_raw_parts_mut(x.0, nobs) };
-            for page in v.chunks_mut(512) {
-                page[0] = 0.0;
+        for fill in fills.iter().flatten().filter(|_| parallel) {
+            match *fill {
+                Fill::Doubles(x, _) => {
+                    for page in unsafe { std::slice::from_raw_parts_mut(x.0, nobs) }.chunks_mut(512) {
+                        page[0] = 0.0;
+                    }
+                }
+                Fill::Ints(x) => {
+                    for page in unsafe { std::slice::from_raw_parts_mut(x.0, nobs) }.chunks_mut(1024) {
+                        page[0] = 0;
+                    }
+                }
             }
         }
+        // A chunk of an integer column that holds `.a` to `.z` is left to
+        // `rest`, which promotes the column (an R allocation).
         let each = |k: usize, first: usize, column: &Column| {
-            Ok(match (doubles[k], column) {
-                (Some((x, kind)), Column::Numbers { values, missing }) => {
+            Ok(match (fills[k], column) {
+                (Some(Fill::Doubles(x, kind)), Column::Numbers { values, missing }) => {
                     fill_doubles(x, kind, first, values, missing);
+                    true
+                }
+                (Some(Fill::Ints(x)), Column::Numbers { values, missing }) if !has_letters(Kind::Integer, missing) => {
+                    fill_ints(x, first, values, missing);
                     true
                 }
                 _ => false,
@@ -602,12 +666,19 @@ pub unsafe extern "C" fn dtaparser_read(
         let result = reader.read_chunks_with(&cols, start, count, None, &each, |first, chunk, taken, upto| {
             for (k, ((target, var), column)) in targets.iter_mut().zip(chunk).enumerate().take(upto) {
                 if taken[k] {
+                    // A worker filled the integer column; once promoted,
+                    // the doubles that replace it need the rows too.
+                    if let (Target::Numbers(x, Kind::Double, _), Some(Fill::Ints(_)), Column::Numbers { values, missing }) =
+                        (target, fills[k], column)
+                    {
+                        fill(*x, Kind::Double, first, values, missing);
+                    }
                     continue;
                 }
                 let step = match (target, column) {
                     (Target::Numbers(x, kind, set), Column::Numbers { values, missing }) => {
                         let promoted = if has_letters(*kind, missing) {
-                            promote(out, k, *x, first, nobs, var, *set).map(|y| {
+                            promote(*x, first, nobs, var, *set).map(|y| {
                                 *x = y;
                                 *kind = Kind::Double;
                             })
@@ -634,6 +705,13 @@ pub unsafe extern "C" fn dtaparser_read(
             (Ok(_), None) => {}
         }
         for (k, (target, var)) in targets.into_iter().enumerate() {
+            // A promoted column takes its integers' place; nothing
+            // allocates between here and the read's end.
+            if let Target::Numbers(x, ..) = target {
+                if x != unsafe { VECTOR_ELT(out, k as isize) } {
+                    unsafe { SET_VECTOR_ELT(out, k as isize, x) };
+                }
+            }
             if let Target::Strings(mut s) = target {
                 if let Some(d) = &mut s.dict {
                     d.table = HashMap::default();

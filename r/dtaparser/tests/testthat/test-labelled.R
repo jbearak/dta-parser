@@ -276,3 +276,22 @@ test_that("%in% compares codes, so labels go through val_label", {
   expect_identical(as_user(x %in% "Yes", x = x), rep(FALSE, 6))
   expect_identical(val_label(x) %in% "Yes", c(TRUE, FALSE, FALSE, TRUE, FALSE, FALSE))
 })
+
+test_that("read_dta gives labels in code order (numbers, then .a to .z) and attributes in new_vctr's order", {
+  skip_if_not_installed("haven")
+  na <- haven::tagged_na
+  codes <- c(z = na("z"), three = 3, a = na("a"), one = 1, minus = -2)
+  path <- write_fixture(
+    x = col(c(1, 3, -2), "int", "%9.2f", labels = codes),
+    e = col(c(1, 2, 3), "byte", labels = stats::setNames(double(), character()))
+  )
+  d <- read_dta(path)
+  expect_identical(names(attr(d$x, "labels")), c("minus", "one", "three", "a", "z"))
+  expect_identical(haven::na_tag(unname(attr(d$x, "labels")))[3:5], c(NA, "a", "z"))
+  expect_identical(names(attributes(d$x)), c("labels", "format", "class"))
+  expect_identical(class(d$x), c("dtaparser_labelled", "vctrs_vctr"))
+  expect_identical(attributes(d$e), list(labels = double(), class = c("dtaparser_labelled", "vctrs_vctr")))
+  # The same as building the class in R.
+  expect_identical(d$x, dtaparser:::new_labelled(unclass(d$x), attr(d$x, "labels"), NULL, "%9.2f"),
+                   attrib.as.set = FALSE)
+})

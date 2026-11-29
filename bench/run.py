@@ -16,9 +16,14 @@ Files (never committed):
   dhs        <survey>/{wm,bh}.dta under DTA_DHS_DIR for the five surveys in
              DHS_SURVEYS, read only (ADR 0013)
 
-Tasks: 1 full read; 3 five named columns; 4 a 1,000-row window from the
-middle; 5 metadata only; 6 write what was read (timing the write alone).
-(Task 2, a full read and then a pass over every value, is no longer run.)
+Tasks: 1 full read; 2 a full read and then one pass over every value
+(R only); 3 five named columns; 4 a 1,000-row window from the middle; 5
+metadata only; 6 write what was read (timing the write alone).
+dtaparser's full read returns string columns whose R strings are made
+when first used (ADR 0010), so task 1 leaves that work out for it; task
+2 includes it. The pass counts each string's characters and sums the
+numbers and missing values. TypeScript's readers make every string
+inside the read, so task 2 is not run there.
 
 Method: each file is read once first (page cache warm). Files over
 100 MB: a fresh process per run under /usr/bin/time -l, median of five
@@ -63,10 +68,12 @@ LANGS = {
         "oracle": "statfmt",
     },
 }
-TASKS = {1: "full read", 3: "5 columns", 4: "1,000 rows", 5: "metadata", 6: "write"}
+TASKS = {1: "full read", 2: "read + every value", 3: "5 columns", 4: "1,000 rows", 5: "metadata", 6: "write"}
+# Tasks run in only one language.
+ONLY = {2: "R"}
 # Tasks that read the whole file whatever is asked, per reader: skipped
 # where that reader's full read timed out.
-FULL_READS = {"statfmt": {3, 6}}
+FULL_READS = {"statfmt": {2, 3, 6}}
 FAMILIES = {"synthetic": "Synthetic", "nsfg": "NSFG (public use)", "dhs": "DHS"}
 # One survey per DHS Program region, each near the median size of the
 # local copies (ADR 0013).
@@ -225,6 +232,10 @@ def measure(lang, reader, f, task, out):
     return m
 
 
+def tasks_of(lang):
+    return [t for t in TASKS if ONLY.get(t, lang) == lang]
+
+
 def run_all(files, out, chosen=None):
     """Measure and check every reader on `files`, or only the (language,
     reader) pairs in `chosen`."""
@@ -240,14 +251,14 @@ def run_all(files, out, chosen=None):
                     continue
                 base = out / "raw" / f["key"] / f"{lang}-{reader}"
                 if (f["family"], lang, reader) in slow:
-                    for task in TASKS:
+                    for task in tasks_of(lang):
                         cached(base / f"{task}.json", lambda: {"error": "not run: timed out on a smaller file",
                                                                "skipped": True})
                     continue
                 full_timed_out = False
-                for task in TASKS:
+                for task in tasks_of(lang):
                     def make():
-                        if full_timed_out and task in FULL_READS.get(reader, {6}):
+                        if full_timed_out and task in FULL_READS.get(reader, {2, 6}):
                             return {"error": "not run: the full read timed out", "skipped": True}
                         t = time.time()
                         m = measure(lang, reader, f, task, out)
@@ -517,16 +528,17 @@ def family_summary(fam_files, out, measure):
 
 def readme_table(files, out):
     """The README's table: each other reader's wall time, CPU time and peak
-    RSS over ours, for a full read and for five columns."""
-    head = ("| other reader | full read: wall | CPU | peak RSS | 5 columns: wall | CPU | peak RSS |\n"
-            "|---|---|---|---|---|---|---|")
+    RSS over ours, for a full read, a full read and a pass over every
+    value (R only), and five columns."""
+    head = ("| other reader | full read: wall | CPU | peak RSS | read + every value: wall | CPU | peak RSS "
+            "| 5 columns: wall | CPU | peak RSS |\n|---|---|---|---|---|---|---|---|---|---|")
     rows = []
     for lang, spec in LANGS.items():
         for reader, name in spec["readers"].items():
             if reader == "ours":
                 continue
-            cells = [fmt_ratio(*ratio(files, out, lang, reader, task, measure))
-                     for task in (1, 3) for measure in MEASURES]
+            cells = [fmt_ratio(*ratio(files, out, lang, reader, task, measure)) if task in tasks_of(lang) else "–"
+                     for task in (1, 2, 3) for measure in MEASURES]
             rows.append(f"| {name} ({lang}) | " + " | ".join(cells) + " |")
     return head + "\n" + "\n".join(rows)
 
@@ -570,7 +582,8 @@ def detail_tables(fam_files, out, private):
                 + " | ours: RSS loaded | ours: first call |")
         lines = [head, "|---|---|" + "---|---|---|" * len(readers) + "---|---|"]
         for f in fam_files:
-            for task, name in TASKS.items():
+            for task in tasks_of(lang):
+                name = TASKS[task]
                 cells = []
                 for r in readers:
                     m = load(out, f, lang, r, task)
@@ -597,14 +610,14 @@ def detail_tables(fam_files, out, private):
 
 
 def targets(files, out):
-    """The plan's targets: ours fastest at a full read on every NSFG and
-    DHS file and at five columns, 1,000 rows and metadata everywhere (5%
+    """The plan's targets: ours fastest at a full read, and at a read and
+    a pass over every value, on every NSFG and DHS file and at five columns, 1,000 rows and metadata everywhere (5%
     tie band); peak RSS within 1.5x of the lowest. Returns (hits, misses)."""
     hits, misses = 0, []
     for f in files:
         for lang, spec in LANGS.items():
-            for task in TASKS:
-                speed = task in (3, 4, 5) or (task == 1 and f["family"] in ("nsfg", "dhs"))
+            for task in tasks_of(lang):
+                speed = task in (3, 4, 5) or (task in (1, 2) and f["family"] in ("nsfg", "dhs"))
                 om = load(out, f, lang, "ours", task)
                 ot, _, orss = stats(om)
                 others = [stats(load(out, f, lang, r, task)) for r in spec["readers"] if r != "ours"]
@@ -658,7 +671,13 @@ def write_report(files, out):
               "Wall and CPU time run from asking for the file to having the result, after R or Node and the "
               "packages have loaded: the call to `read_dta()`, `read.dta13()` or `readColumns()`, and for "
               "statfmt also reading the file into memory, which `readDta()` needs, and for five columns "
-              "picking them from its rows (writing: the write alone, after an untimed read). CPU time is every "
+              "picking them from its rows (writing: the write alone, after an untimed read). Read + every value "
+              "(R only) times the read and then one pass over the result: the characters of every string "
+              "(`nchar()`), and the sum and missing count of every numeric column. dtaparser returns string "
+              "columns whose R strings are made when first used (ADR 0010), so its full read leaves that "
+              "work out and this task includes it; haven and readstata13 make every string inside the read. "
+              "TypeScript's readers make every string inside the read too, so the task is not run there. "
+              "CPU time is every "
               "thread's, user and system, from `proc.time()` in R, which counts whole milliseconds, and "
               "`process.cpuUsage()` in Node; an R ratio leaves out files where either reader's CPU time was under "
               "1 ms, and says how many. Peak RSS "
@@ -676,7 +695,8 @@ def write_report(files, out):
 
     hits, misses = targets(files, out)
     lines += ["## Targets", "",
-              "Ours fastest within its language at a full read on every NSFG and DHS file and at five columns, "
+              "Ours fastest within its language at a full read, and in R at a full read and a pass over every "
+              "value, on every NSFG and DHS file and at five columns, "
               "1,000 rows and metadata on every file (5% tie band), with peak RSS within 1.5× of the lowest.", "",
               f"{hits} checks met, {len(misses)} missed.", ""]
     if misses:
@@ -726,7 +746,10 @@ def write_report(files, out):
         n_nsfg, n_dhs = measured("nsfg"), measured("dhs")
         caption = (f"*Each other reader's number over ours: the geometric mean over the {n_nsfg} NSFG and "
                    f"{n_dhs} DHS files, so 10× means ten times as long, or ten times the memory. Ours is "
-                   "dtaparser in R and @jbearak/dta-parser in TypeScript. Times are of the read call alone; "
+                   "dtaparser in R and @jbearak/dta-parser in TypeScript. Times are of the read call alone, except "
+                   "for read + every value, which adds one pass over every value (R only). dtaparser makes a "
+                   "column's R strings when they are first used, so its full read leaves that work out and the "
+                   "second set of columns includes it. "
                    "peak RSS is the whole process's. R's CPU time counts whole milliseconds, so files under "
                    "1 ms are left out and counted. Every file is in "
                    "[bench/results/files.md](bench/results/files.md).*")

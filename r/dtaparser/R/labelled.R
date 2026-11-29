@@ -121,17 +121,14 @@ new_labelled <- function(x, labels, label, format = NULL) {
   vctrs::new_vctr(x, labels = in_code_order(labels), label = label, format = format, class = "dtaparser_labelled")
 }
 
-# A read column with a `labels` attribute as the class.
-as_labelled_column <- function(x) {
-  new_labelled(x, attr(x, "labels", exact = TRUE), attr(x, "label", exact = TRUE), attr(x, "format", exact = TRUE))
-}
-
 in_code_order <- function(labels) {
   if (is.null(labels)) return(stats::setNames(double(), character()))
   tags <- na_tag(labels)
   numbers <- labels[is.na(tags)]
   tagged <- labels[!is.na(tags)]
-  c(numbers[order(numbers)], tagged[order(tags[!is.na(tags)])])
+  # Letters in alphabetical order whatever the locale (radix sorts by
+  # bytes), as read_dta's bridge orders them.
+  c(numbers[order(numbers)], tagged[order(tags[!is.na(tags)], method = "radix")])
 }
 
 # Each code as text, ".r" for a tagged NA, to match codes by: match()
