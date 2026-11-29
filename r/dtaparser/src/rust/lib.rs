@@ -644,7 +644,13 @@ pub unsafe extern "C" fn dtaparser_read(
                     fill_doubles(x, kind, first, values, missing);
                     true
                 }
-                (Some(Fill::Ints(x)), Column::Numbers { values, missing }) if !has_letters(Kind::Integer, missing) => {
+                // Only when `parallel`, which is also when `rest` keeps a
+                // promoted column's integers alive: `threads_for` asks the
+                // system how many processors are free, so the reader's own
+                // call could differ from this one.
+                (Some(Fill::Ints(x)), Column::Numbers { values, missing })
+                    if parallel && !has_letters(Kind::Integer, missing) =>
+                {
                     fill_ints(x, first, values, missing);
                     true
                 }
@@ -675,9 +681,9 @@ pub unsafe extern "C" fn dtaparser_read(
                     (Target::Numbers(x, kind, set), Column::Numbers { values, missing }) => {
                         let promoted = if has_letters(*kind, missing) {
                             promote(*x, first, nobs, var, *set).map(|y| {
-                                // A read `threads_for` keeps to one thread
-                                // never calls `each`, so nothing writes `x`
-                                // again: let R free it now.
+                                // Without `parallel`, `each` never fills
+                                // integers, so nothing writes `x` again:
+                                // let R free it now.
                                 if !parallel {
                                     unsafe { SET_VECTOR_ELT(out, k as isize, y) };
                                 }
