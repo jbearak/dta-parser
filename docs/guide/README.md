@@ -2,8 +2,8 @@
 
 These pages explain the parts of a Stata `.dta` file that change how you
 read or write one, and what dta-parser turns each part into in R and
-TypeScript. The language pages ([R](../r.md) and
-[TypeScript](../typescript.md)) show the calls; these pages explain why
+TypeScript. The package pages ([dtatools](../r.md),
+[dtaparser](../dtaparser.md) and [TypeScript](../typescript.md)) show the calls; these pages explain why
 the results look the way they do.
 
 | page | read it when |
