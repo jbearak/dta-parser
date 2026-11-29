@@ -383,11 +383,11 @@ enum Fill {
 
 /// Fill rows `first..` of the integer column at `x`.
 fn fill_ints(x: Ints, first: usize, values: &[f64], missing: &[u8]) {
-    let dst = unsafe { std::slice::from_raw_parts_mut(x.0.add(first), values.len()) };
-    for ((d, &v), &m) in dst.iter_mut().zip(values).zip(missing) {
+    // Written through the pointer: the rows are not initialized yet.
+    for (i, (&v, &m)) in values.iter().zip(missing).enumerate() {
         // Stata's integer types hold no value outside i32 that is not
         // missing, and none equal to R's NA (i32::MIN).
-        *d = if m == 0 { v as i32 } else { i32::MIN };
+        unsafe { x.0.add(first + i).write(if m == 0 { v as i32 } else { i32::MIN }) };
     }
 }
 
@@ -631,16 +631,9 @@ pub unsafe extern "C" fn dtaparser_read(
         let parallel = reader.threads_for(&cols, count, None) > 1;
         for fill in fills.iter().flatten().filter(|_| parallel) {
             match *fill {
-                Fill::Doubles(x, _) => {
-                    for page in unsafe { std::slice::from_raw_parts_mut(x.0, nobs) }.chunks_mut(512) {
-                        page[0] = 0.0;
-                    }
-                }
-                Fill::Ints(x) => {
-                    for page in unsafe { std::slice::from_raw_parts_mut(x.0, nobs) }.chunks_mut(1024) {
-                        page[0] = 0;
-                    }
-                }
+                // Through the pointer: the vectors are not initialized yet.
+                Fill::Doubles(x, _) => (0..nobs).step_by(512).for_each(|i| unsafe { x.0.add(i).write(0.0) }),
+                Fill::Ints(x) => (0..nobs).step_by(1024).for_each(|i| unsafe { x.0.add(i).write(0) }),
             }
         }
         // A chunk of an integer column that holds `.a` to `.z` is left to
@@ -682,6 +675,12 @@ pub unsafe extern "C" fn dtaparser_read(
                     (Target::Numbers(x, kind, set), Column::Numbers { values, missing }) => {
                         let promoted = if has_letters(*kind, missing) {
                             promote(*x, first, nobs, var, *set).map(|y| {
+                                // A read `threads_for` keeps to one thread
+                                // never calls `each`, so nothing writes `x`
+                                // again: let R free it now.
+                                if !parallel {
+                                    unsafe { SET_VECTOR_ELT(out, k as isize, y) };
+                                }
                                 *x = y;
                                 *kind = Kind::Double;
                             })
