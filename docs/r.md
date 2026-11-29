@@ -338,7 +338,7 @@ To get a factor with the labels as levels, in code order:
 
 ```r
 labels <- val_labels(df$region)
-region <- factor(val_label(df$region, df$region), levels = names(labels)[order(labels)])
+region <- factor(val_label(df$region, df$region), levels = unique(names(labels)[order(labels)]))
 levels(region)                      # "North" "South" "East" "West"
 ```
 
@@ -667,7 +667,7 @@ dtaparser, which dtatools installs alongside:
 ```r
 df <- dtaparser::read_dta("survey.dta")
 df$region             # 1 [North] 2 [South] 2 [South] 3 [East] 4 [West] 1 [North]
-df$income             # 2100 NA 1850 NA NA 3200
+df$income             # 2100 NA(d) [Don't know] 1850 NA NA(r) [Refused] 3200
 df$income > 2000      # TRUE NA FALSE NA NA TRUE
 class(df$interviewed) # "Date"
 ```
@@ -683,7 +683,9 @@ class(df$interviewed) # "Date"
 | strN, strL text | character, packed as in dtatools; `""` stays `""` |
 
 `read_dta()` takes the same `col_select`, `encoding`, `skip` and
-`n_max` arguments. Columns keep their variable label in `label`; the
+`n_max` arguments, and treats them the same way: columns come in the
+order selected, an unknown name is an error, and rows past the end give
+fewer rows or none. Columns keep their variable label in `label`; the
 tibble keeps `label` and `notes`. `save_dta()` writes the tibble back:
 `Date` as `%td`, `POSIXct` as `%tc`, labelled columns with their labels,
 and `.a` to `.z` with their letters. A display format other than the

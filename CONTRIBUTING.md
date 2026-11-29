@@ -191,7 +191,9 @@ label set, display format). Sentence-case headings.
 
 The documentation is compared with that of other Stata readers on a
 rubric fixed in advance: [docs/judging/rubric.md](docs/judging/rubric.md).
-Rounds and their transcripts go in `docs/judging/`.
+Rounds and their transcripts go in `docs/judging/`; the latest
+campaign, with Sonnet, Sol and Astra as judges, is
+[docs/judging/three-judges](docs/judging/three-judges/protocol.md).
 
 ## Commits and pull requests
 

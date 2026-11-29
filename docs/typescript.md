@@ -71,7 +71,11 @@ The package has three entry points:
   `dtaKey`, with no WebAssembly and no Node built-ins, for webviews.
 
 It is a CommonJS package with TypeScript types; `import` and `require`
-both work.
+both work. Its type declarations name WebAssembly types, which
+TypeScript keeps in its `dom` library: in a Node project whose
+`tsconfig.json` sets `lib` without `"dom"`, the check fails with
+"Cannot find namespace 'WebAssembly'" until you add `"dom"` to `lib`
+or set `"skipLibCheck": true`.
 
 ## The example file
 
@@ -553,6 +557,11 @@ const fromTd = (days: number) => new Date(EPOCH + days * 86_400_000);
 const fromTc = (ms: number) => new Date(EPOCH + ms);
 console.log(fromTd(23436).toISOString());   // 2024-03-01T00:00:00.000Z
 ```
+
+A JavaScript `Date` holds times up to 8.64 × 10^15 ms either side of
+1970 (about 273,000 years); a value beyond that gives an Invalid Date,
+whose `getTime()` is `NaN`. A missing value would give one too, so check
+`missingCodes(column)` (or `isMissing(cell)` on a row) before converting.
 
 ## Write a file
 

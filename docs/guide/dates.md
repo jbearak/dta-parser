@@ -26,7 +26,9 @@ dates.
 **In R, dtaparser makes dates and dtatools keeps numbers.**
 `dtaparser::read_dta()` turns a column whose format starts with `%td`,
 `%-td` or `%d` into a `Date`, and one starting with `%tc` or `%-tc`
-into a `POSIXct` in UTC. `%tC`, which counts leap seconds, and the
+into a `POSIXct` in UTC. A column with a value label on a nonmissing
+code stays a labelled number instead; labels on missing values alone
+do not stop the conversion, and are dropped. `%tC`, which counts leap seconds, and the
 other `%t` formats (`%tw`, `%tm`, `%tq`, `%th`, `%ty`) stay numbers.
 `dates = FALSE` turns the conversion off. Every number converts, since
 a `Date` or `POSIXct` holds any day or time a `.dta` file can. Missing

@@ -32,8 +32,10 @@ How a labelled missing value appears as a key:
 
 Each language page has a recipe: R `val_label(x, x)` and
 `factor(...)`; TypeScript `formatValue(cell, format, labels)`.
-Converting is a choice you make: a factor cannot keep codes that have
-no label.
+Converting is a choice you make. A factor cannot keep `.a` to `.z`,
+and the R recipe makes a code with no label `NA` unless you keep it as
+text; dtaparser's `read_dta(factors = TRUE)` keeps such codes as levels
+named by their number.
 
 ## Writing them
 

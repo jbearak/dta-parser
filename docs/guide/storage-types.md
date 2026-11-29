@@ -78,5 +78,5 @@ floats already (or where 7 significant digits are enough).
 Fixed-width string columns are written as wide as their longest value
 needs, not as wide as they were read: a `str100` column whose values
 are all short comes back narrower. A text strL short
-enough for a fixed-width string is written as one (see
-[strLs](strls.md)).
+enough for a fixed-width string is written as one, unless you ask for
+strL (`type: "strL"` in TypeScript; see [strLs](strls.md)).
