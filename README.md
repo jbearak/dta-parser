@@ -29,35 +29,9 @@ in [bench/RESULTS.md](bench/RESULTS.md).*
 
 | language | package | docs | returns |
 |---|---|---|---|
-| R | `dtatools` | [docs/r.md](docs/r.md) | a tibble whose numeric columns keep `.a` to `.z` and compare as Stata does |
 | R | `dtaparser` | [docs/dtaparser.md](docs/dtaparser.md) | a tibble of standard R types (integers, doubles, `Date`; factors on request), every missing value `NA`, `.a` to `.z` as haven's tagged NAs, labelled columns as a class whose labels survive dplyr; `na_tag()`, `var_label()`, `val_labels()` and `val_label()` read them and the labels back, `tagged_na()` and `with_labels()` make them, and `save_dta()` writes them, dates included |
+| R | `dtatools` | [docs/r.md](docs/r.md) | a tibble whose numeric columns compare as Stata does (e.g., `.a` is greater than every number and less than `.b`) |
 | TypeScript, JavaScript | `@jbearak/dta-parser` | [docs/typescript.md](docs/typescript.md) | typed arrays per column, or rows |
-
-In R, `dtatools` is for testing Stata pipelines, where Stata's rules
-for missing values matter; `dtaparser` is for analysing data under R's
-rules. `datakit` is for data preparation:
-
-- `d[i, name, by = g] := value` makes or changes a column for some rows
-  within groups, as `generate`, `replace`, and `bysort` do. Python, Julia,
-  and Stata do this in a line; for a data frame, R has no ergonomic way
-  to otherwise.
-- It reads and writes Stata `.dta` files (`read_dta`, `read_meta`,
-  `save_dta`).
-- Columns keep value labels and the missing values `.a` to `.z`, read
-  and set with `var_label`, `val_labels`, `with_labels`, `tagged_na`,
-  and `na_tag`, so haven and labelled are not needed.
-- `read_parquet` and `save_parquet` read and write Parquet files that
-  keep them, which other Parquet tools read as plain Parquet.
-
-`library(datakit)` is all a script attaches, after dplyr and tidyr if it
-uses them, so that its `:=` is the one R finds. datakit re-exports
-dtaparser's functions; dtatools has its own `read_dta`, `save_dta`, and
-label functions for dibbles, so a script uses one of the two.
-
-The versions these pages describe are on no package registry: none of
-the R packages is on CRAN, and npm has only older releases of
-`@jbearak/dta-parser` (see [Install](docs/typescript.md#install)).
-Install them from this repository:
 
 - **R**: [Install](docs/r.md#install). The project's own R package
   repository has binaries for macOS, Windows and Ubuntu 24.04, which
@@ -156,8 +130,7 @@ than release 118 comes back as UTF-8.
 | `crates/dta` | the format, in Rust: reader and release 118 writer |
 | `crates/dta-ffi` | the WebAssembly interface (for TypeScript) |
 | `r/dtaparser` | the R package that reads into standard R types, and the R bridge to the core |
-| `r/datakit` | the R package for data preparation: `:=`, and Parquet's `read_parquet` and `save_parquet` |
-| `r/dtatools` | the R package with Stata's rules, built on dtaparser and datakit |
+| `r/dtatools` | the R package with Stata's rules, built on dtaparser |
 | `js` | the npm package `@jbearak/dta-parser` |
 | `compat` | test files from haven, pandas and ReadStat, and what those readers make of them |
 | `bench` | benchmarks against the other readers |
@@ -199,11 +172,6 @@ open-source projects:
   with that of each of them, of pandas and pyreadstat, and of
   [ReadStatTables.jl](https://github.com/junyuan-chen/ReadStatTables.jl)
   (Junyuan Chen).
-- **Parquet**: the reader and writer are our own code, written after
-  studying the Parquet format specification and the open-source
-  libraries in [docs/acknowledgements.md](docs/acknowledgements.md),
-  which lists each with its license and what we learned from it, and
-  the codec crates we use.
 
 ## License
 
