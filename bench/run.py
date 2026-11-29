@@ -613,8 +613,9 @@ def detail_tables(fam_files, out, private):
 
 def targets(files, out):
     """The plan's targets: ours fastest at a full read, and at a read and
-    a pass over every value, on every NSFG and DHS file and at five columns, 1,000 rows and metadata everywhere (5%
-    tie band); peak RSS within 1.5x of the lowest. Returns (hits, misses)."""
+    a pass over every value, on every NSFG and DHS file, and at five
+    columns, 1,000 rows and metadata everywhere (5% tie band); peak RSS
+    within 1.5x of the lowest. Returns (hits, misses)."""
     hits, misses = 0, []
     for f in files:
         for lang, spec in LANGS.items():
