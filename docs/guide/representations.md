@@ -1,7 +1,11 @@
 # How each language represents a file
 
 The same file read in R and TypeScript. Each row says where to find one
-part of the file.
+part of the file. The R column is dtatools; dtaparser, which reads into
+plain R types, differs in the rows for numbers, missing values and
+dates (see [R's dtaparser section](../r.md#plain-r-types-dtaparser)),
+and keeps no storage type: `dtaparser::read_meta()` gives the storage
+types without reading the data.
 
 | part of the file | R (dtatools) | TypeScript (@jbearak/dta-parser) |
 |---|---|---|
@@ -20,7 +24,7 @@ part of the file.
 | characteristics | `attr(df, "characteristics")` | `reader.characteristics()` |
 | sort order | `attr(df, "sort_order")` | `info.sortedBy` |
 | timestamp | `attr(df, "timestamp")` | `info.timestamp` |
-| release, byte order, encoding | not read | `info.release`, `info.byteOrder`, `info.encoding` |
+| release, byte order, encoding | release: `dtaparser::read_meta(path)$release`; byte order and encoding not read | `info.release`, `info.byteOrder`, `info.encoding` |
 | `%td`, `%tc` | numbers with the format | numbers; `formatValue` |
 | binary strL | an error | `Uint8Array` |
 

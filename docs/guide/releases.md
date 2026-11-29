@@ -6,7 +6,9 @@ release is not the Stata version, and several Stata versions share one
 release.
 
 dta-parser reads releases 104, 105, 108, 110, 111, 113, 114, 115, 117,
-118 and 119, written on big-endian or little-endian machines. It writes
+118 and 119, written on big-endian or little-endian machines: every
+release from 104 to 119 that Stata has written (the numbers missing
+from the list were never used). It writes
 release 118 only: every Stata from 14 on reads it, and so do haven,
 readstata13, pandas, pyreadstat and ReadStat. Files with releases
 outside that list (102, 103, or newer than 119) fail to open with

@@ -3,7 +3,8 @@
 Read and write Stata `.dta` files from R and TypeScript, with one
 implementation of the format underneath both.
 
-- **Reads every release from 104 to 119**, from either byte order, and
+- **Reads every release from 104 to 119** that Stata has written (the
+  list is in [releases](docs/guide/releases.md)), from either byte order, and
   **writes release 118**, which Stata 14 and later, haven, pandas and
   ReadStat read.
 - **Keeps Stata's missing values `.a` to `.z`** per value, through
@@ -72,13 +73,16 @@ uses them, so that its `:=` is the one R finds. datakit re-exports
 dtaparser's functions; dtatools has its own `read_dta`, `save_dta`, and
 label functions for dibbles, so a script uses one of the two.
 
-None of them is on a package registry (CRAN or npm). Install them from
-this repository:
+The versions these pages describe are on no package registry: none of
+the R packages is on CRAN, and npm has only older releases of
+`@jbearak/dta-parser` (see [Install](docs/typescript.md#install)).
+Install them from this repository:
 
 - **R**: [Install](docs/r.md#install). The project's own R package
-  repository has binaries for macOS, Windows and Ubuntu, which need no
-  Rust:
-  `install.packages("dtatools", repos = c("https://jbearak.github.io/dta-parser", "https://cloud.r-project.org"))`.
+  repository has binaries for macOS, Windows and Ubuntu 24.04, which
+  need no Rust. On macOS and Windows:
+  `install.packages("dtatools", repos = c("https://jbearak.github.io/dta-parser", "https://cloud.r-project.org"))`;
+  Ubuntu uses its own repository URL, given there.
 - **TypeScript**: [Install](docs/typescript.md#install), built from a
   checkout.
 

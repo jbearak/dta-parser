@@ -25,40 +25,50 @@ strL. See [strLs](strls.md).
 
 ## What each language reads them as
 
-| storage | R | TypeScript |
-|---|---|---|
-| byte | `dta_num` (double) | `Float64Array` |
-| int | `dta_num` | `Float64Array` |
-| long | `dta_num` | `Float64Array` |
-| float | `dta_num` | `Float64Array` |
-| double | `dta_num` | `Float64Array` |
-| strN, strL | character | `string[]` |
-| strL holding binary | an error | `Uint8Array` elements |
+| storage | R: dtatools | R: dtaparser | TypeScript |
+|---|---|---|---|
+| byte | `dta_num` (double) | integer | `Float64Array` |
+| int | `dta_num` | integer | `Float64Array` |
+| long | `dta_num` | integer | `Float64Array` |
+| float | `dta_num` | double | `Float64Array` |
+| double | `dta_num` | double | `Float64Array` |
+| strN, strL | character | character | `string[]` |
+| strL holding binary | an error | an error | `Uint8Array` elements |
 
-Every value converts exactly. In R every numeric column is a double vector (R
-integers have only one `NA`, so they could not hold `.a` to `.z`), and
-the column's `storage` attribute keeps the type from the file, so
-writing it back uses the same type.
+Every value converts exactly. In dtatools every numeric column is a
+double vector (R integers have only one `NA`, so they could not hold
+`.a` to `.z`), and the column's `storage` attribute keeps the type from
+the file, so writing it back uses the same type. dtaparser reads byte,
+int and long as integers, or as doubles when the rows read hold `.a`
+to `.z`, and keeps no storage type; `read_meta()` gives it.
 
 ## Which storage type a write uses
 
-When you write a column that came from a read, dta-parser keeps its
-storage type if every value still fits it. Otherwise it picks a type
-from the values:
+A column written with a type keeps it: a dtatools column through its
+`storage` attribute (which `:=` widens when new values need a larger
+type), a TypeScript column through the `type` you pass, such as the one
+`r.variables` gave. A value that does not fit that type is an error.
+A column written without one gets a type from its values:
 
 | values | storage |
 |---|---|
-| logicals / booleans | byte |
+| an R logical column | byte |
 | an R integer column | long |
 | an R double column; a TypeScript numeric column | double |
 | text | strN, with N the longest value in bytes, up to 2045; longer text makes the column a strL |
 | binary (a `Uint8Array` in TypeScript) | strL |
 
+TypeScript takes numbers, not booleans, for a numeric column: write
+`1` and `0`.
+
 Neither language shrinks integers. In R an integer column is long and
 a double column is double unless its `storage` attribute says
 otherwise; in TypeScript a numeric column is double unless you set
-`type`. A value outside the chosen type's range is an error in both
-languages, and integer types never truncate. Float storage is the
+`type`. A value outside the type you chose (a `storage` attribute in
+R, `type` in TypeScript) is an error in both languages, and integer
+types never truncate. With no type chosen, an R integer column holding
+a value past a long's range is written as double, which holds every
+integer exactly. Float storage is the
 exception: a double written as float
 (`storage = "float"` in R, `type: "float"` in TypeScript) is rounded to
 the nearest float, as any 4-byte float would hold it, so `0.1` reads
