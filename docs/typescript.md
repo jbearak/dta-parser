@@ -25,6 +25,7 @@ Contents:
 [Value labels](#value-labels) ·
 [Dates and display formats](#dates-and-display-formats) ·
 [Write a file](#write-a-file) ·
+[Write labels](#write-variable-labels-value-labels-and-a-data-label) ·
 [Recipes](#recipes) ·
 [Coming from @irbisadm/statfmt](#coming-from-irbisadmstatfmt) ·
 [Coming from @jbearak/dta-parser 0.x](#coming-from-jbearakdta-parser-0x) ·
@@ -555,6 +556,10 @@ console.log(fromTd(23436).toISOString());   // 2024-03-01T00:00:00.000Z
 
 ## Write a file
 
+### Write variable labels, value labels and a data label
+
+This writes all three and reads them back:
+
 ```ts
 import { MISSING, type Missing } from "@jbearak/dta-parser";
 import { writeDtaFile } from "@jbearak/dta-parser/node";
@@ -574,6 +579,8 @@ console.log(back.info.label, back.variables[1].label);   // Smoking Smokes daily
 console.log(back.valueLabels("yesno"));                  // Map(3) { 0 => 'No', 1 => 'Yes', { missing: '.d' } => "Don't know" }
 back.close();
 ```
+
+### The dataset and its variables
 
 `writeDtaFile(path, dataset)` streams a release 118 file to disk;
 `writeDta(dataset)` returns its bytes as a `Uint8Array`, and
@@ -636,10 +643,7 @@ const variables: WriteVariable[] = r.variables.map((v, i) => {
     : { ...meta, values: c.values };
 });
 const valueLabels: Record<string, ValueLabels> = {};
-for (const v of r.variables) {
-  const set = v.valueLabels && r.valueLabels(v.valueLabels);
-  if (set) valueLabels[v.valueLabels] = set;
-}
+for (const name of r.valueLabelNames()) valueLabels[name] = r.valueLabels(name)!;
 writeDtaFile("copy.dta", { label: r.info.label, notes: r.notes(), valueLabels, variables });
 r.close();
 ```

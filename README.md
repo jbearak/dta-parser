@@ -8,7 +8,9 @@ implementation of the format underneath both.
   **writes release 118**, which Stata 14 and later, haven, pandas and
   ReadStat read.
 - **Keeps Stata's missing values `.a` to `.z`** per value, through
-  filtering, sorting and merging, and writes them back. Of the other
+  filtering, sorting and merging, and writes them back (to join on
+  them in R, make the letter part of the key, as
+  [the R page](docs/r.md#plain-r-types-dtaparser) shows). Of the other
   readers, haven keeps them too (as tagged NAs); readstata13, pandas and
   pyreadstat return one `NA`/`NaN` unless asked (`missing.type = TRUE`,
   `convert_missing=True`, `user_missing=True`), and then in a separate or
@@ -159,6 +161,8 @@ the table says how.
 **Round trips.** In both languages, reading a file and writing what was
 read gives the same values, missing codes, numeric storage types,
 labels, value labels, display formats and notes, within the table above.
+In R that holds for dtatools; dtaparser's plain columns keep no storage
+type, so integers come back long and doubles double.
 String columns come back as narrow as their values allow (and a short
 strL as a fixed-width string). Text from a file older
 than release 118 comes back as UTF-8.

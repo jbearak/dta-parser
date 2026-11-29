@@ -94,7 +94,7 @@ alone; their reports are in [fresh/](fresh/).
   letters on Node 26, in no set order, where the docs said it loses
   them. And `[true, false, true]` in a numeric column was written as
   doubles that read back as 0: the docs now say TypeScript takes
-  numbers, and the writer's behaviour is reported as a separate issue.
+  numbers, and the writer's behaviour is [issue 112](https://github.com/jbearak/dta-parser/issues/112).
 
 ## Changed after the round
 

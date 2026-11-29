@@ -18,6 +18,7 @@ Contents:
 [Dates](#dates) ·
 [Make and change columns](#make-and-change-columns) ·
 [Write a file](#write-a-file) ·
+[Write labels](#write-variable-labels-value-labels-and-a-data-label) ·
 [Sets, groups and tabulations](#sets-groups-and-tabulations) ·
 [egen in R](#egen-in-r) ·
 [Recipes](#recipes) ·
@@ -452,7 +453,7 @@ How columns map to storage types:
 | R column | Stata storage |
 |---|---|
 | numeric with a `storage` attribute | that type; a value that does not fit is an error |
-| integer | long |
+| integer | long; double if a value is past a long's range (above 2,147,483,620) |
 | double | double |
 | logical | byte |
 | character | strN up to 2045 bytes, else strL; `NA` becomes `""` (Stata strings have no missing value) |

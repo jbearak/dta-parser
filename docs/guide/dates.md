@@ -29,9 +29,9 @@ dates.
 into a `POSIXct` in UTC. `%tC`, which counts leap seconds, and the
 other `%t` formats (`%tw`, `%tm`, `%tq`, `%th`, `%ty`) stay numbers.
 `dates = FALSE` turns the conversion off. Every number converts, since
-a `Date` or `POSIXct` holds any day or time a `.dta` file can; missing
-values, `.a` to `.z` included, become `NA` (a `Date` cannot carry the
-letter).
+a `Date` or `POSIXct` holds any day or time a `.dta` file can. Missing
+values become `NA`, and `.a` to `.z` keep their letter inside it, as in
+doubles: `na_tag()` gives it back and `save_dta()` writes it.
 
 dtatools keeps every date as a number with its `format` attribute, so
 that a column read and written comes back with the same numbers and
