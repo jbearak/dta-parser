@@ -172,11 +172,6 @@ open-source projects:
   with that of each of them, of pandas and pyreadstat, and of
   [ReadStatTables.jl](https://github.com/junyuan-chen/ReadStatTables.jl)
   (Junyuan Chen).
-- **Parquet**: the reader and writer are our own code, written after
-  studying the Parquet format specification and the open-source
-  libraries in [docs/acknowledgements.md](docs/acknowledgements.md),
-  which lists each with its license and what we learned from it, and
-  the codec crates we use.
 
 ## License
 
