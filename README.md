@@ -22,8 +22,10 @@ implementation of the format underneath both.
 ![Time of the other readers over ours on the NSFG and DHS files](bench/charts/headline.svg)
 
 *The other readers' time over ours, per language, on the 36 NSFG and 10
-DHS files (geometric mean; right of 1× means ours is faster). Details
-in [bench/RESULTS.md](bench/RESULTS.md).*
+DHS files (geometric mean; right of 1× means ours is faster). "Read and
+sum" reads the file, then sums every number and string length, so that
+every value has been made. R's bars measure dtatools; dtaparser was not
+in these runs. Details in [bench/RESULTS.md](bench/RESULTS.md).*
 
 ## Packages
 

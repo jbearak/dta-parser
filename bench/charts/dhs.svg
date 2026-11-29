@@ -36,7 +36,7 @@ svg { font-family: -apple-system, system-ui, sans-serif; }
 <text class="t" x="485.1" y="81" font-size="10" text-anchor="start">41×</text>
 <rect class="s1" x="320.0" y="83" width="166.1" height="7" rx="2"><title>R, readstata13, task 1: 45.8× ours</title></rect>
 <text class="t" x="490.1" y="90" font-size="10" text-anchor="start">46×</text>
-<text class="t2" x="112" y="111" font-size="12" text-anchor="end">2. read + pass</text>
+<text class="t2" x="112" y="111" font-size="12" text-anchor="end">2. read and sum</text>
 <rect class="s0" x="320.0" y="100" width="117.4" height="7" rx="2"><title>R, haven, task 2: 14.9× ours</title></rect>
 <text class="t" x="441.4" y="107" font-size="10" text-anchor="start">15×</text>
 <rect class="s1" x="320.0" y="109" width="120.9" height="7" rx="2"><title>R, readstata13, task 2: 16.2× ours</title></rect>
@@ -81,7 +81,7 @@ svg { font-family: -apple-system, system-ui, sans-serif; }
 <text class="t2" x="112" y="297" font-size="12" text-anchor="end">1. full read</text>
 <rect class="s0" x="320.0" y="286" width="115.7" height="7" rx="2"><title>TypeScript, @irbisadm/statfmt, task 1: 14.3× ours</title></rect>
 <text class="t" x="439.7" y="293" font-size="10" text-anchor="start">14×</text>
-<text class="t2" x="112" y="323" font-size="12" text-anchor="end">2. read + pass</text>
+<text class="t2" x="112" y="323" font-size="12" text-anchor="end">2. read and sum</text>
 <rect class="s0" x="320.0" y="312" width="99.1" height="7" rx="2"><title>TypeScript, @irbisadm/statfmt, task 2: 9.79× ours</title></rect>
 <text class="t" x="423.1" y="319" font-size="10" text-anchor="start">9.8×</text>
 <text class="t2" x="112" y="349" font-size="12" text-anchor="end">3. 5 columns</text>

@@ -6,7 +6,7 @@ of 1× mean ours is faster."""
 import math
 from html import escape
 
-TASK_NAMES = {1: "full read", 2: "read + pass", 3: "5 columns", 4: "1,000 rows", 5: "metadata", 6: "write"}
+TASK_NAMES = {1: "full read", 2: "read and sum", 3: "5 columns", 4: "1,000 rows", 5: "metadata", 6: "write"}
 # Categorical slots 1 and 2 of the reference palette, light and dark.
 SERIES = [("#2a78d6", "#3987e5"), ("#eb6834", "#d95926")]
 LO, HI = 0.01, 10000.0

@@ -63,7 +63,7 @@ LANGS = {
         "oracle": "statfmt",
     },
 }
-TASKS = {1: "full read", 2: "read + pass", 3: "5 columns", 4: "1,000 rows", 5: "metadata", 6: "write"}
+TASKS = {1: "full read", 2: "read and sum", 3: "5 columns", 4: "1,000 rows", 5: "metadata", 6: "write"}
 # Tasks that read the whole file whatever is asked, per reader: skipped
 # where that reader's full read timed out.
 FULL_READS = {"statfmt": {2, 3, 6}}
@@ -615,7 +615,7 @@ def write_report(files, out):
               "Ours are this repository's packages as of the commit that adds these results.", "",
               "| language | reader | version | options |", "|---|---|---|---|"]
     options = {
-        ("R", "ours"): "`read_dta()`; strings come back packed, so task 2 pays for making them",
+        ("R", "ours"): "`dtatools::read_dta()`; strings come back packed, so task 2 pays for making them",
         ("R", "haven"): "`read_dta()`; converts `%td`/`%tc` (no option not to); converted back for checks",
         ("R", "readstata13"): "`read.dta13(convert.factors = FALSE, convert.dates = FALSE)`; task 5 reads one row (no metadata-only read)",
         ("TypeScript", "ours"): "`openDtaFile().readColumns()`; task 6 gives `writeDtaFile` the columns as read",
