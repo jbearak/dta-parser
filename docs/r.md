@@ -1,7 +1,7 @@
 # R: dtatools
 
 dtatools reads Stata `.dta` files into tibbles and writes data frames as
-`.dta` files. It reads every release from 104 to 119 ([releases](guide/releases.md)) and writes release
+`.dta` files. It reads releases 104 to 119 (the eleven in [releases](guide/releases.md)) and writes release
 118. Numeric columns keep Stata's missing values `.a` to `.z` and follow
 Stata's rules when you compare, sort, group or tabulate them, so code
 ported from a Stata do-file gives the same answers.
@@ -74,6 +74,8 @@ pak::local_install_deps()
 If the repository has no binary for your R version (a new R release
 can take a while to get one), `install.packages()` builds from source,
 which needs Rust as below; pass `type = "source"` if it does not try.
+On Ubuntu, the source packages are in the macOS and Windows repository,
+`https://jbearak.github.io/dta-parser`, not the Ubuntu binary one.
 Elsewhere, and for the code on `main`, build from source, which needs a
 Rust toolchain (`cargo` and `rustc`, from
 [rustup.rs](https://rustup.rs)):
@@ -677,7 +679,7 @@ class(df$interviewed) # "Date"
 | byte, int, long | integer; double if the rows read hold `.a` to `.z` |
 | float, double | double |
 | `.` and `.a` to `.z` | `NA`; in doubles `.a` to `.z` keep their letter as haven's tagged NAs (`na_tag()`) |
-| value labels | a `dtaparser_labelled`: the numbers, with a `labels` attribute that keeps through dplyr, labels on `.a` to `.z` included (see [Labelled columns](#labelled-columns)). `factors = TRUE` makes a factor: levels in order of value, unlabelled values as their number; missing values are `NA`, with a warning when `.a` to `.z` lose their letter (`warn_extended_missing = FALSE` silences it) |
+| value labels | a `dtaparser_labelled`: the numbers, with a `labels` attribute that keeps through dplyr, labels on `.a` to `.z` included (see [Labelled columns](#labelled-columns)). `factors = TRUE` makes a factor of a column with a label on a nonmissing code (one labelled only on missing values stays labelled): levels in order of value, unlabelled values as their number; missing values are `NA`, with a warning when `.a` to `.z` lose their letter (`warn_extended_missing = FALSE` silences it) |
 | `%td`, `%d...` | `Date` (`dates = FALSE` keeps numbers) |
 | `%tc` | `POSIXct` in UTC; `%tC`, which counts leap seconds, stays numbers |
 | strN, strL text | character, packed as in dtatools; `""` stays `""` |

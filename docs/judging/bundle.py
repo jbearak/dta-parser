@@ -29,7 +29,7 @@ OURS = {
     "TypeScript": ("docs/typescript.md", "tsdoc:js/src"),
 }
 OUR_NAMES = ["@jbearak/dta-parser", "jbearak/dta-parser", "DtaParser.jl", "DtaParser", "dta-parser",
-             "dta_parser", "dtatools", "dtaparser", "datakit", "datparser"]
+             "dta_parser", "dtatools", "dtaparser", "datakit"]
 
 # Rubric's common/ours-only table, as task lists: the table itself names
 # the libraries, so the judges get only the list.

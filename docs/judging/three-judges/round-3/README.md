@@ -78,3 +78,9 @@ The points the judges or agents raised that held up when checked:
   fresh agents).
 
 Both languages' doc tests pass after these changes.
+
+After the campaign, Sol's review of this change pointed out that
+blinding `datparser` (a separate project the docs link to) made it read
+as the library under judgment and broke its links in the prompts, so
+[bundle.py](../../bundle.py) no longer blinds it. The three rounds above
+were judged with it blinded, as the protocol says.

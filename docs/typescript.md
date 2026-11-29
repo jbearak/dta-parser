@@ -1,8 +1,8 @@
 # TypeScript and JavaScript: @jbearak/dta-parser
 
 `@jbearak/dta-parser` reads Stata `.dta` files and writes them, in
-Node and browsers, synchronously. It reads every release from 104 to 119
-([releases](guide/releases.md)) and writes
+Node and browsers, synchronously. It reads releases 104 to 119
+(the eleven in [releases](guide/releases.md)) and writes
 release 118. The format code is the Rust core compiled to WebAssembly
 and embedded in the package, so there is no `.wasm` file to ship and no
 native build. It reads only what you ask for: opening a file reads the
@@ -430,9 +430,9 @@ gives a view of the same bytes.
 Copying value by value, with `map`, a loop, or `Array.from`, loads each
 value into a number. V8 keeps the letter, quieted. JavaScriptCore loses
 it, and `writeDta` then refuses the NaN rather than write it as `.`.
-`Float64Array.prototype.sort()` puts every NaN last, in no set order
-(Stata puts `.` before `.a`), and an engine may make them all the same
-NaN; `JSON.stringify` writes `null`. Sort by `dtaKeys`, as above, and convert to cells (`readRows`) or codes (`missingCodes`)
+`Float64Array.prototype.sort()` puts every NaN last in the order they
+came (Stata puts `.` before `.a`), and an engine may make them all the
+same NaN; `JSON.stringify` writes `null`. Sort by `dtaKeys`, as above, and convert to cells (`readRows`) or codes (`missingCodes`)
 before serializing.
 
 ## Value labels
@@ -467,7 +467,7 @@ codes (Arrow's dictionary columns, for example) can get them from both:
 import { openDtaFile } from "@jbearak/dta-parser/node";
 
 const r = openDtaFile("survey.dta");
-const labels = r.valueLabels("region")!;
+const labels = r.valueLabels(r.variables[1].valueLabels)!;   // the "region" set
 const [region] = r.readColumns(["region"]);
 const codes = [...labels.keys()].filter((k): k is number => typeof k === "number").sort((a, b) => a - b);
 const levels = codes.map((k) => labels.get(k)!);   // [ 'North', 'South', 'East', 'West' ]
