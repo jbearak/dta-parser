@@ -12,13 +12,13 @@ On the 36 public-use NSFG files and the 10 DHS files, ours is the
 fastest reader in its language at reading whole files, five columns
 and a 1,000-row window, on every file. Each other reader's number over
 ours, as a geometric mean over the 46 files (R's CPU time counts whole
-milliseconds, so the five files where a read took under 1 ms of CPU
+milliseconds, so the six files where a read took under 1 ms of CPU
 are left out of those ratios):
 
 | other reader | full read: wall | CPU | peak RSS | 5 columns: wall | CPU | peak RSS |
 |---|---|---|---|---|---|---|
-| haven (R) | 15× | 14× (5 under 1 ms) | 1.3× | 10× | 11× (5 under 1 ms) | 1.3× |
-| readstata13 (R) | 17× | 16× (5 under 1 ms) | 1× | 6.4× | 6.1× (5 under 1 ms) | 1.2× |
+| haven (R) | 15× | 14× (6 under 1 ms) | 1.3× | 10× | 11× (6 under 1 ms) | 1.3× |
+| readstata13 (R) | 17× | 16× (6 under 1 ms) | 1× | 6.4× | 6.1× (6 under 1 ms) | 1.2× |
 | @irbisadm/statfmt (TypeScript) | 16× | 15× | 1.2× | 209× | 154× | 3.7× |
 
 On the larger synthetic files (270 MB to 4.8 GB) the gap is wider in R:
