@@ -19,11 +19,15 @@ implementation of the format underneath both.
   each language calls directly; [bench/RESULTS.md](bench/RESULTS.md)
   compares it with haven, readstata13, and @irbisadm/statfmt.
 
-![Time of the other readers over ours on the NSFG and DHS files](bench/charts/headline.svg)
+<!-- bench table: start -->
+| other reader | full read: wall | CPU | peak RSS | 5 columns: wall | CPU | peak RSS |
+|---|---|---|---|---|---|---|
+| haven (R) | 15× | 14× (6 under 1 ms) | 1.3× | 10× | 11× (6 under 1 ms) | 1.3× |
+| readstata13 (R) | 17× | 16× (6 under 1 ms) | 1× | 6.4× | 6.1× (6 under 1 ms) | 1.2× |
+| @irbisadm/statfmt (TypeScript) | 16× | 15× | 1.2× | 209× | 154× | 3.7× |
 
-*The other readers' time over ours, per language, on the 36 NSFG and 10
-DHS files (geometric mean; right of 1× means ours is faster). Details
-in [bench/RESULTS.md](bench/RESULTS.md).*
+*Each other reader's number over ours: the geometric mean over the 36 NSFG and 10 DHS files, so 10× means ten times as long, or ten times the memory. Ours is dtaparser in R and @jbearak/dta-parser in TypeScript. Times are of the read call alone; peak RSS is the whole process's. R's CPU time counts whole milliseconds, so files under 1 ms are left out and counted. Every file is in [bench/results/files.md](bench/results/files.md).*
+<!-- bench table: end -->
 
 ## Packages
 

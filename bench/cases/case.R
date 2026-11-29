@@ -1,6 +1,6 @@
 # Benchmark tasks for R's .dta readers; bench/run.py drives this.
 #   Rscript bench/cases/case.R READER FILE OUT TASKS RUNS COLS SKIP N
-# READER is ours (dtatools), haven or readstata13. TASKS is a comma list
+# READER is ours (dtaparser), haven or readstata13. TASKS is a comma list
 # of 1 to 6 (see bench/run.py) or "check". RUNS 1 times one run; more
 # times a warm-up call, then RUNS calls. COLS (comma list), SKIP and N
 # are task 3's columns and task 4's window. OUT gets a JSON report.
@@ -10,25 +10,28 @@ runs <- as.integer(args[[5]]); cols <- strsplit(args[[6]], ",")[[1]]
 skip <- as.numeric(args[[7]]); n <- as.numeric(args[[8]])
 tmp <- dirname(normalizePath(out_path, mustWork = FALSE))
 
-pkg <- c(ours = "dtatools", haven = "haven", readstata13 = "readstata13")[[reader]]
+pkg <- c(ours = "dtaparser", haven = "haven", readstata13 = "readstata13")[[reader]]
 invisible(loadNamespace(pkg))
-# haven loads tibble and vctrs with itself; dtatools loads them on its
-# first read. Load them before the clock for both, and tidyselect, which
-# both use to select columns.
+# Load tibble, vctrs and tidyselect before the clock, so that neither
+# reader's first call pays for loading them.
 if (reader %in% c("ours", "haven")) for (ns in c("tibble", "vctrs", "tidyselect")) invisible(loadNamespace(ns))
 loaded <- as.numeric(Sys.time())
+# The process's resident memory once its packages are loaded, in MB.
+rss_loaded <- as.numeric(system(sprintf("ps -o rss= -p %d", Sys.getpid()), intern = TRUE)) * 1024 / 1e6
 
 # Seconds, to the microsecond (proc.time() counts milliseconds).
 now <- function() as.numeric(Sys.time())
+# CPU seconds of every thread in the process, user and system.
+cpu <- function() { p <- proc.time(); p[["user.self"]] + p[["sys.self"]] }
 
 r13 <- function(...) readstata13::read.dta13(..., convert.factors = FALSE, convert.dates = FALSE)
 readers <- list(
   ours = list(
-    read = function(p) dtatools::read_dta(p),
-    five = function(p, cols) dtatools::read_dta(p, col_select = cols),
-    window = function(p, skip, n) dtatools::read_dta(p, skip = skip, n_max = n),
-    meta = function(p) dtatools::read_dta(p, n_max = 0),
-    write = function(d, dst) dtatools::save_dta(d, dst)
+    read = function(p) dtaparser::read_dta(p),
+    five = function(p, cols) dtaparser::read_dta(p, col_select = tidyselect::all_of(cols)),
+    window = function(p, skip, n) dtaparser::read_dta(p, skip = skip, n_max = n),
+    meta = function(p) dtaparser::read_meta(p),
+    write = function(d, dst) dtaparser::save_dta(d, dst)
   ),
   haven = list(
     read = function(p) haven::read_dta(p),
@@ -60,7 +63,8 @@ as_stata <- function(x) {
   as.double(x)
 }
 
-# Task 2: one pass over every value.
+# One pass over every value: the sums the correctness checks compare (and
+# task 2, which bench/run.py no longer runs).
 checksum <- function(d) {
   total <- 0; missing <- 0; len <- 0
   for (x in d) {
@@ -81,14 +85,14 @@ run_task <- function(task) {
     d <- r$read(path)
     dst <- file.path(tmp, sprintf("w%d.dta", Sys.getpid()))
     gc()
-    t <- now()
+    t <- now(); c0 <- cpu()
     r$write(d, dst)
-    elapsed <- now() - t
+    elapsed <- now() - t; used <- cpu() - c0
     unlink(dst)
-    return(list(elapsed, NULL))
+    return(list(elapsed, NULL, used))
   }
   gc()
-  t <- now()
+  t <- now(); c0 <- cpu()
   out <- NULL
   switch(task,
     r$read(path),
@@ -96,7 +100,8 @@ run_task <- function(task) {
     r$five(path, cols),
     r$window(path, skip, n),
     r$meta(path))
-  list(now() - t, out)
+  elapsed <- now() - t
+  list(elapsed, out, cpu() - c0)
 }
 
 # Correctness: each column as a hash of its canonical cells.
@@ -104,7 +109,8 @@ sha <- function(x) substr(digest::digest(x, algo = "sha256", serialize = FALSE),
 hash_text <- function(x) if (is.null(x)) NULL else sha(enc2utf8(paste(x, collapse = "")))
 
 codes_of <- function(x) {
-  if (inherits(x, "dta_num")) return(dtatools:::dta_codes(x))
+  # 0 for a number, 1 for `.`, 2 to 27 for `.a` to `.z`.
+  if (reader == "ours") return(dtaparser::missing_rank(x))
   if (inherits(x, "haven_labelled") || (reader == "haven" && is.double(x))) {
     tag <- haven::na_tag(x)
     return(ifelse(is.na(x), ifelse(is.na(tag), 1L, match(tag, letters) + 1L), 0L))
@@ -128,8 +134,8 @@ canon_column <- function(x) {
 canon_frame <- function(d) list(nrows = nrow(d), columns = unname(lapply(d, canon_column)))
 
 key_of <- function(v) {
-  tag <- if (reader == "haven") haven::na_tag(v) else NA
-  codes <- if (inherits(v, "dta_num")) dtatools:::dta_codes(v) else ifelse(is.na(v), ifelse(is.na(tag), 1L, match(tag, letters) + 1L), 0L)
+  tag <- if (reader == "haven") haven::na_tag(v) else if (reader == "ours") dtaparser::na_tag(v) else NA
+  codes <- ifelse(is.na(v), ifelse(is.na(tag), 1L, match(tag, letters) + 1L), 0L)
   ifelse(codes == 0, sprintf("%.17g", as.double(v)), ifelse(codes == 1, ".", paste0(".", letters[pmax(codes - 1, 1)])))
 }
 
@@ -152,6 +158,16 @@ canon_meta <- function(p) {
            value_labels = label_text(if (nzchar(vl[[i]])) sets[[vl[[i]]]]))
     })
     return(list(label = hash_text(attr(d, "datalabel")), columns = columns))
+  }
+  if (reader == "ours") {
+    m <- dtaparser::read_meta(p)
+    v <- m$variables
+    columns <- lapply(seq_len(nrow(v)), function(i) {
+      list(name = hash_text(v$name[[i]]), storage = v$storage[[i]], format = v$format[[i]],
+           label = hash_text(v$label[[i]]),
+           value_labels = label_text(if (nzchar(v$label_set[[i]])) m$value_labels[[v$label_set[[i]]]]))
+    })
+    return(list(label = hash_text(m$label %||% ""), columns = columns))
   }
   d <- r$meta(p)
   columns <- lapply(names(d), function(nm) {
@@ -194,7 +210,7 @@ check <- function() {
   out
 }
 
-report <- list(loaded = loaded, version = as.character(packageVersion(pkg)))
+report <- list(loaded = loaded, rss_loaded = rss_loaded, version = as.character(packageVersion(pkg)))
 if (tasks == "check") {
   report$check <- check()
 } else {
@@ -202,21 +218,22 @@ if (tasks == "check") {
   for (task in as.integer(strsplit(tasks, ",")[[1]])) {
     entry <- tryCatch({
       e <- list()
-      times <- numeric()
+      times <- numeric(); cpus <- numeric()
       n_runs <- runs
       if (runs > 1) {
         res <- run_task(task)
         e$first <- res[[1]]; e$checksum <- res[[2]]
         # Too slow to repeat: the one run counts.
-        if (e$first > budget) { times <- e$first; n_runs <- 0 }
+        if (e$first > budget) { times <- e$first; cpus <- res[[3]]; n_runs <- 0 }
       }
       for (i in seq_len(n_runs)) {
         res <- run_task(task)
-        times <- c(times, res[[1]])
+        times <- c(times, res[[1]]); cpus <- c(cpus, res[[3]])
         e$checksum <- res[[2]]
         if (length(times) >= 3 && sum(times) > budget) break
       }
       e$times <- I(times)  # a JSON array even with one run
+      e$cpu <- I(cpus)
       e
     }, error = function(e) list(error = substr(conditionMessage(e), 1, 500)))
     report$tasks[[as.character(task)]] <- entry

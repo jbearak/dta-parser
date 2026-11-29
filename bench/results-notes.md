@@ -1,91 +1,72 @@
 ## Findings
 
-On the 36 public-use NSFG files and the 10 DHS files, ours is faster than
-every other reader in its language at reading whole files, at the pass
-over every value, at five columns and at a 1,000-row window, taking the
-geometric mean over the files (the exceptions on single files are under
-"Targets missed"). The other readers' time over ours:
+Measured on 2026-11-29 on a quiet machine (see Method), with R's
+dtaparser and TypeScript's @jbearak/dta-parser from this repository's
+latest commit.
 
-| language | full read (NSFG, DHS) | read + pass (NSFG, DHS) |
-|---|---|---|
-| R | haven 13×, 22×; readstata13 14×, 25× | haven 6.8×, 12×; readstata13 7.5×, 13× |
-| TypeScript | statfmt 14×, 13× | statfmt 8.1×, 8.9× |
+On the 36 public-use NSFG files and the 10 DHS files, ours is the
+fastest reader in its language at reading whole files, five columns
+and a 1,000-row window, on every file. Each other reader's number over
+ours, as a geometric mean over the 46 files (R's CPU time counts whole
+milliseconds, so the six files where a read took under 1 ms of CPU
+are left out of those ratios):
 
-The margin is narrowest in R's pass over every value, where dtatools
-makes its packed strings into R strings (ADR 0010). Metadata alone is
-where the others come closest: readstata13 (which here reads one row)
-is as fast or faster on the smaller files, by fractions of a
-millisecond.
+| other reader | full read: wall | CPU | peak RSS | 5 columns: wall | CPU | peak RSS |
+|---|---|---|---|---|---|---|
+| haven (R) | 15× | 14× (6 under 1 ms) | 1.3× | 10× | 11× (6 under 1 ms) | 1.3× |
+| readstata13 (R) | 17× | 16× (6 under 1 ms) | 1× | 6.4× | 6.1× (6 under 1 ms) | 1.2× |
+| @irbisadm/statfmt (TypeScript) | 16× | 15× | 1.2× | 209× | 154× | 3.7× |
 
-The project once had Python and Julia packages too, measured in the
-same runs. They were removed on 2026-11-09, and their rows, sections,
-and reports with them; where a number below was taken through one of
-them, the text says so.
+On the larger synthetic files (270 MB to 4.8 GB) the gap is wider in R:
+haven and readstata13 take 73 to 74 times as long as dtaparser to read
+a whole file, and about 1.6 times its peak memory.
 
-### Fixed because of these runs
+Memory is close in R. readstata13's peak RSS matches dtaparser's on a
+full read of the survey files (1.0×). Writing, haven and readstata13
+use less: 0.8 to 0.9 times dtaparser's peak on the NSFG and DHS files.
 
-Each fix is its own commit, with a test where the behaviour can be
-tested (1 and 2). Ours was then measured again with `--readers ours`;
-the other readers' results were not re-run.
+Times are of the call alone, so they leave out starting R or Node and
+loading the packages. dtaparser decodes on more than one thread, so its
+CPU time is about twice its wall time (0.024 s against 0.012 s on the
+NSFG files, 0.51 s against 0.22 s on the synthetic ones); the others'
+CPU time is close to their wall time. Ours still uses less CPU than
+every other reader to read whole files or five columns.
 
-1. **TypeScript, writing** (`js/src/index.ts`). Writing what
-   `readColumns` returned meant an array of numbers and `Missing` values
-   per column, and a `Uint8Array` per string. A variable may now give its
-   `Float64Array` and missing codes, and strings are encoded into one
-   buffer. long.dta: 10.2 s and 9.3 GB → 3.5 s and 3.4 GB (statfmt
-   18.8 s); 2002_FemPreg: 289 MB → 195 MB (statfmt 187 MB).
-2. **Core, chunk size** (`crates/dta/src/reader.rs`). Chunks were 8 MiB
-   of rows, but a byte decodes to 9 bytes, so files of byte variables
-   held 72 MiB decoded per chunk. Chunks are now 8 MiB decoded. Peak
-   memory of a full read of 2015_2017_Male: R 365 MB → 255 MB
-   (readstata13 229 MB), TypeScript 573 MB → 418 MB with fix 4 (statfmt
-   325 MB).
-3. **Core, column room** (`crates/dta/src/reader.rs`). Decoded columns
-   grew by doubling; they now reserve a chunk's rows. The native read,
-   timed through the Python binding (since removed): 1976_Preg
-   7.0 → 4.8 ms, 2015_2017_Male 42.5 → 33.8 ms.
-4. **wasm, read buffers** (`crates/dta-ffi/src/wasm.rs`). Appending
-   chunks regrew the columns in module memory, which never shrinks; a
-   read now reserves its rows.
-5. **The harness, not the package**: haven loads tibble and vctrs with
-   itself, dtatools on its first read, so 0.08 s fell inside dtatools'
-   timed tasks only. Both now load them before the clock.
+Earlier runs used dtatools as R's reader and timed a full read followed
+by a pass over every value. This run replaces them; they and the fixes
+they led to are in this file's git history.
 
 ### Targets missed, and why
 
-- **R metadata and windows on small files** (by 0.02 to 0.2 ms).
-  dtatools builds a tibble with per-column attributes; readstata13's
-  "metadata" here is a one-row read without them.
-- **R memory** on the pass over every value (6 files) and one full read:
-  dtatools keeps the packed text while R makes its strings (ADR 0010),
-  and stores every number as a double (ADR 0003) where readstata13 keeps
-  R integers.
-- **TypeScript memory** reading one 3,000-variable NSFG file
-  (2013_2015_Male, 1.6×) and writing three files: ours holds a
-  `Float64Array` and a byte of missing code per value (9 bytes), statfmt
-  small integers in plain arrays. Writing copies every column into
-  module memory before streaming the file, so writing costs more memory
-  than reading, and **wide.dta (4.8 GB) cannot be written** from
-  TypeScript: wasm32 memory stops at 4 GiB. Writing row blocks as they
-  come would lift that; not done here.
+- **R metadata** (14 files). dtaparser's `read_meta()` takes 0.5 ms on
+  the small NSFG files and 1.8 ms on the synthetic ones; haven's
+  `read_dta(n_max = 0)` and readstata13's one-row read take 0.1 to
+  1.4 ms. `read_meta()` returns every part of the metadata, value
+  labels, notes and characteristics included.
+- **TypeScript, writing wide.dta (4.8 GB)**: ours fails, because
+  writing copies every column into wasm memory, which stops at 4 GiB.
 
 ### What the correctness checks found
 
-- **Values agree everywhere**: every full read, five-column read, window
-  and checksum of every reader equals ours, on every file where both
-  ran (missing codes too, where haven keeps `.a`–`.z`).
+- **Values agree everywhere.** Every full read, five-column read and
+  window of every reader hashes the same as ours, column by column, on
+  every file (missing codes too, where haven keeps `.a` to `.z`), and
+  so do each file's totals: the sum of every number, the count of
+  missing values and the total length of the strings.
 - **Labels with trailing spaces**: haven and statfmt (both
   ReadStat-based) drop trailing spaces from variable and value labels;
-  ours and readstata13 keep the file's text. This is every metadata
-  "difference" on NSFG and most on DHS.
-- **Writers**: ours writes back values and metadata that the
-  open-source readers read as they read the source, in both languages.
-  readstata13's writer drops the data label and display formats.
-- **Readers that could not finish**: statfmt's write of wide.dta failed
-  in the harness, not in statfmt: it wrote the 4.8 GB result with one
-  `fs.writeFileSync`, which Node limits to 2 GiB. The harness now
-  writes it in pieces; the measurement was not repeated, since the
-  other readers' results are not re-run.
+  ours and readstata13 keep the file's text. This is most of the
+  metadata differences on NSFG and DHS.
+- **dtaparser's writer** writes its own default formats: R columns do
+  not record the file's storage type or default format, so an R integer
+  becomes a `long` with `%12.0g`, for example. That is every "format"
+  difference in its write rows; the values agree.
+- **Labels in Windows-1252**: a few NSFG variable labels (1982_FemResp,
+  1988_FemResp) hold the byte 0x96. Ours reads it as an en dash (ADR
+  0048) and writes UTF-8; haven reads the source's byte as U+0096. Both
+  of our writers show this as a label difference.
+- **readstata13's writer** drops the data label, display formats and
+  some value labels.
 
 The earlier R-only measurements (writing from R, survey-shaped string
 columns, grouping) are in [results/r-only.md](results/r-only.md).
