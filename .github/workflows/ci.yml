@@ -35,39 +35,6 @@ jobs:
         with:
           command: check licenses
 
-  # Parquet (plan 0018): pyarrow's reading of the committed fixtures and
-  # of the legacy fixtures is still what their expected/ holds, and
-  # pyarrow, pandas, polars, and DuckDB read back the files dta-parquet
-  # writes.
-  parquet-python:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - run: pip install pyarrow pandas polars duckdb
-      - run: python compat/parquet/expected.py
-      - run: python compat/parquet/legacy/expected.py
-      - name: Committed expected values match pyarrow's reading
-        run: git diff --exit-code -- compat/parquet/expected compat/parquet/legacy/expected
-      - run: cargo run -p dta-parquet --example samples -- "$RUNNER_TEMP/parquet"
-      - run: python compat/parquet/readback.py "$RUNNER_TEMP/parquet"
-
-  # arrow (R) and nanoparquet read back the files dta-parquet writes.
-  parquet-r:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: r-lib/actions/setup-r@v2
-        with:
-          use-public-rspm: true
-      - run: Rscript -e 'install.packages(c("arrow", "nanoparquet", "haven", "jsonlite", "rlang", "tibble", "tidyselect", "vctrs"))'
-      - run: cargo run -p dta-parquet --example samples -- "$RUNNER_TEMP/parquet"
-      - run: Rscript compat/parquet/readback.R "$RUNNER_TEMP/parquet"
-
   # Relative links and anchors in the Markdown docs. The docs' code
   # examples run in each language's own job (test-docs.R,
   # docs.test.mjs).
@@ -131,22 +98,21 @@ jobs:
       - uses: r-lib/actions/setup-r@v2
         with:
           use-public-rspm: true
-      # datakit and dtatools import dtaparser, which is on
-      # no registry, so resolve dtaparser's dependencies and add the
-      # others' by hand.
+      # dtatools imports dtaparser, which is on no registry, so
+      # resolve dtaparser's dependencies and add dtatools' by hand.
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           working-directory: r/dtaparser
-          extra-packages: any::vctrs, any::haven, any::testthat, any::dplyr, any::readstata13, any::RcppTOML, any::bit64, any::jsonlite, any::arrow, any::nanoparquet
+          extra-packages: any::vctrs, any::haven, any::testthat, any::dplyr, any::readstata13, any::RcppTOML, any::bit64, any::jsonlite
       # Build the source packages, then install them from outside the
       # checkout, as a user without the repository would.
       - run: scripts/build-r-package.sh
       # Installs from GitHub build r/dtaparser alone, from
       # its committed copy of the Rust core; configure just refreshed
-      # them from crates/dta and crates/parquet.
-      - name: Committed Rust core matches crates/dta and crates/parquet
-        run: test -z "$(git status --porcelain -- r/dtaparser/src/rust/dta r/dtaparser/src/rust/parquet)"
-      # The source package carries its crates.io crates (plan 0018): it
+      # it from crates/dta.
+      - name: Committed Rust core matches crates/dta
+        run: test -z "$(git status --porcelain -- r/dtaparser/src/rust/dta)"
+      # The core uses no crates from crates.io: the source package
       # builds with cargo offline and an empty cargo home, so nothing can
       # come from the network or a cache.
       - name: dtaparser's source package builds offline
@@ -159,18 +125,15 @@ jobs:
       - run: |
           cd "$RUNNER_TEMP"
           R CMD INSTALL "$GITHUB_WORKSPACE"/r/dtaparser_*.tar.gz
-          R CMD INSTALL "$GITHUB_WORKSPACE"/r/datakit_*.tar.gz
           R CMD INSTALL "$GITHUB_WORKSPACE"/r/dtatools_*.tar.gz
       - run: Rscript -e 'testthat::test_dir("r/dtaparser/tests/testthat", package = "dtaparser", load_package = "installed")'
-      - run: Rscript -e 'testthat::test_dir("r/datakit/tests/testthat", package = "datakit", load_package = "installed")'
       - run: Rscript -e 'testthat::test_dir("r/dtatools/tests/testthat", package = "dtatools", load_package = "installed")'
-      # The Raven sidecars (ADR 0032) are TOML; Raven itself is not run.
-      - run: python3 -c 'import sys, tomllib; [tomllib.load(open(p, "rb")) for p in sys.argv[1:]]' r/datakit/inst/raven/nse.toml r/dtatools/inst/raven/nse.toml
+      # The Raven sidecar (ADR 0032) is TOML; Raven itself is not run.
+      - run: python3 -c 'import sys, tomllib; [tomllib.load(open(p, "rb")) for p in sys.argv[1:]]' r/dtatools/inst/raven/nse.toml
       # Again with tiny chunks and four threads, so small files take the
       # parallel read and write paths.
       - run: |
           Rscript -e 'testthat::test_dir("r/dtaparser/tests/testthat", package = "dtaparser", load_package = "installed")'
-          Rscript -e 'testthat::test_dir("r/datakit/tests/testthat", package = "datakit", load_package = "installed")'
           Rscript -e 'testthat::test_dir("r/dtatools/tests/testthat", package = "dtatools", load_package = "installed")'
         env:
           DTA_TEST_SMALL_CHUNKS: "1"
@@ -203,6 +166,6 @@ jobs:
           working-directory: r/dtaparser
           extra-packages: any::vctrs, any::haven, any::readstata13, any::jsonlite
       - run: pip install pandas pyreadstat
-      - run: R CMD INSTALL r/dtaparser && R CMD INSTALL r/datakit && R CMD INSTALL r/dtatools
+      - run: R CMD INSTALL r/dtaparser && R CMD INSTALL r/dtatools
       - run: scripts/build-wasm.sh && cd js && npm ci && npm run build
       - run: sh compat/readback/run.sh "$RUNNER_TEMP/readback"

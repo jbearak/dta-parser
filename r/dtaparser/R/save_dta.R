@@ -38,7 +38,7 @@
 #' so that [read_dta()] reads it back as the same factor. Stata keeps
 #' the characteristic, and other readers do not act on it. Markers already in
 #' the `characteristics` attribute, `dtaparser_factor` and the
-#' `dtaparser_categorical` that datakit writes for a categorical,
+#' `dtaparser_categorical` that datakit wrote for a categorical,
 #' are dropped and written afresh, so a column that is no longer a factor
 #' loses its marker.
 #'

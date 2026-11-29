@@ -14,8 +14,8 @@
 //   so R makes one string per distinct value, not per row. data2 is
 //   R_NilValue or a cache, a character vector with a slot per value in
 //   bytes holding the strings made so far, and NA_STRING where none is
-//   made yet. A row whose code is NA_INTEGER is NA (Parquet's nulls;
-//   Stata strings are never NA), and data1's fourth element, a logical,
+//   made yet. A row whose code is NA_INTEGER is NA (Stata
+//   strings are never NA, but the format allows it), and data1's fourth element, a logical,
 //   says whether any code is.
 // - made: data1 is R_NilValue and data2 holds every string; the column is
 //   an ordinary character vector behind one indirection. It may hold NAs

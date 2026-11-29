@@ -1,7 +1,7 @@
 # dta-parser
 
 Reads and writes Stata `.dta` files for TypeScript tools (npm) and for R
-(dtaparser, with datakit and dtatools on top of it).
+(dtaparser, with dtatools on top of it).
 
 ## Language
 
@@ -57,29 +57,27 @@ _Avoid_: factor (a different R type), categorical
 The R package that reads files into standard R types (integers,
 doubles, `Date`, factors on request; every missing value `NA`, with
 `.a` to `.z` keeping their letter in doubles), writes data frames back
-with `save_dta`, and holds the Rust bridge that dtatools and datakit
-reach the core through.
+with `save_dta`, and holds the Rust bridge that dtatools reaches the
+core through.
 
 **datparser**:
 The R package that reads fixed-width text through a SAS setup file,
-`read_fixed_width`, and nothing else: it needs neither dtaparser nor
-datakit, and builds its columns in memory (ADR 0039). Labelled columns
+`read_fixed_width`, and nothing else: it does not need dtaparser,
+and builds its columns in memory (ADR 0039). Labelled columns
 are plain vectors with a `labels` attribute. It lives in its own
 repository, github.com/jbearak/datparser, since 2026-11-10.
 
 **datakit**:
-The R package for data preparation: `d[i, name, by = g] := value` on
-data frames under R's rules, and `read_parquet`, `read_parquet_info`
-and `save_parquet`; it imports dtaparser, reaching the Rust bridge
-through it. The npm package of the same name, `@jbearak/datakit`, was
-removed unpublished on 2026-11-10 (ADR 0044).
-_Avoid_: using datakit for `.dta` reading or labels (those are
-dtaparser's)
+A separate project for data preparation, `:=` on any data frame and
+Parquet files, in its own repository, github.com/jbearak/datakit. Its R
+package lived here under `r/datakit` until 2026-11-29 (ADR 0049);
+dtatools now owns its `:=`, for dibbles only. The npm package
+`@jbearak/datakit` was removed unpublished on 2026-11-10 (ADR 0044).
 
 **Tagged NaN**:
 How `.a` to `.z` are held in a double: R's `NA_real_` (a NaN whose low
 word is 1954) with the letter's ASCII code in bits 32 to 39, as haven,
-R's dtaparser, the Parquet files' DOUBLE columns, and the npm package's
+R's dtaparser and the npm package's
 `NumberColumn` hold them. In TypeScript `.` is `NA_real_` itself (ADR 0037), and
 `missingCodes` reads either from a column's bytes; `missingCode` reads a
 number, on V8 only (ADR 0047).
@@ -103,14 +101,6 @@ and which codes are missing values. CDC publishes one for each NSFG
 file from 1973 to 2017-2019 (in 2002, split into three files).
 datparser's `read_fixed_width` reads the data through it.
 _Avoid_: dictionary (Stata's own `.dct` format), codebook
-
-**dta profile**:
-The JSON entry, under the key `dta` in a Parquet file's metadata, that
-holds what Parquet cannot say about a table: variable and value labels,
-display formats, notes, characteristics, factor levels, time zones, and
-the storage type of a column written as DOUBLE because it holds `.a` to
-`.z`. Other Parquet tools ignore it.
-_Avoid_: schema (Parquet's own), metadata (unqualified)
 
 **Missing-value recode**:
 A setup file statement that turns a code into a missing value, such as
