@@ -3,39 +3,18 @@
 Read and write Stata `.dta` files from R and TypeScript, with one
 implementation of the format underneath both.
 
-- **Reads releases 104 to 119** (the eleven in
-  [releases](docs/guide/releases.md)), from either byte order, and
-  **writes release 118**, which Stata 14 and later, haven, pandas and
-  ReadStat read.
-- **Keeps Stata's missing values `.a` to `.z`** per value, through
-  filtering, sorting and merging, and writes them back (to join on
-  them in R, make the letter part of the key, as
-  [the R page](docs/r.md#plain-r-types-dtaparser) shows). Of the other
-  readers, haven keeps them too (as tagged NAs); readstata13, pandas and
-  pyreadstat return one `NA`/`NaN` unless asked (`missing.type = TRUE`,
-  `convert_missing=True`, `user_missing=True`), and then in a separate or
-  slower form; ReadStatTables.jl and statfmt keep only one missing value. One missing
-  value loses the reason an answer is missing (`.d` "don't know", `.r`
-  "refused"). See [missing values](docs/guide/missing-values.md).
+- **Reads `.dta` files from old versions of Stata and recent ones.** A
+  file's *release* is the version of the format it is in, and several
+  versions of Stata share one. dta-parser reads the eleven
+  [releases](docs/guide/releases.md) from 104 to 119, in either byte
+  order.
+- **Writes files that Stata 14 and later open.** They are release 118,
+  which haven, pandas, and ReadStat read too.
 - **Keeps the metadata**: variable labels, value labels (including labels
   on `.a` to `.z`), display formats, storage types, the data label and
   notes, characteristics, the sort order and the timestamp.
-- **Fixed-width text through a SAS setup file**, such as the National
-  Survey of Family Growth from 1973 to 2017-2019, is read by
-  [datparser](https://github.com/jbearak/datparser)'s
-  `read_fixed_width` (R), in a repository of its own, with the setup's
-  missing-value recodes kept as `.a`, `.b`, ... on request.
-- **Reads and writes Parquet that keeps all of this**, in R, through
-  datakit's `read_parquet()` and `save_parquet()`: labels, formats and
-  notes travel in the file's metadata and `.a` to `.z` in its values
-  (as NaNs that carry the letter), and the file is plain Parquet that
-  pyarrow, polars, DuckDB, arrow and nanoparquet read. A tibble read
-  from a `.dta` file comes back the same. See
-  [docs/parquet.md](docs/parquet.md), whose headings are the tasks
-  (install, read, columns, rows, metadata, labels, dates, write, `.a`
-  to `.z`, other tools' files), or [R's Parquet section](docs/r.md#parquet-files).
 - **Reads only what you ask for**: a few columns, a window of rows, or
-  the metadata alone, from files of any size, including over 4 GiB.
+  the metadata alone, from files of any size.
 - **Fast.** The format is parsed by a Rust core (`crates/dta`) that
   each language calls directly; [bench/RESULTS.md](bench/RESULTS.md)
   compares it with haven, readstata13, and @irbisadm/statfmt.
@@ -74,6 +53,11 @@ rules. `datakit` is for data preparation:
 uses them, so that its `:=` is the one R finds. datakit re-exports
 dtaparser's functions; dtatools has its own `read_dta`, `save_dta`, and
 label functions for dibbles, so a script uses one of the two.
+
+[datparser](https://github.com/jbearak/datparser) is a sibling project
+in a repository of its own. It is an R package that reads fixed-width
+text through a SAS setup file, such as CDC's files for the National
+Survey of Family Growth.
 
 The versions these pages describe are on no package registry: none of
 the R packages is on CRAN, and npm has only older releases of
@@ -151,8 +135,6 @@ the table says how.
 | `.` and `.a` to `.z` kept per value and written back | ✓ `dta_num` | ✓ codes |
 | binary strLs | an error | read and write (`Uint8Array`) |
 | text encoding option for files before release 118 | ✓ | ✓ |
-| fixed-width text through a SAS setup file | [datparser](https://github.com/jbearak/datparser)'s `read_fixed_width` | |
-| Parquet files that keep labels and `.a` to `.z` | datakit's `read_parquet`, `save_parquet` | |
 | `%td`, `%tc` as dates | dtatools: numbers with their format; dtaparser: `Date`, `POSIXct` | numbers; `formatValue` |
 | write release 118 | ✓ | ✓ |
 | a key that sorts and compares as Stata does | built into `dta_num` | `dtaKey`, `dtaKeys` |
