@@ -2,7 +2,8 @@
 
     python docs/judging/bundle.py OTHERS OUT SEED
 
-OTHERS holds the pinned sources of the other libraries (one directory per
+Pairs whose language page is no longer in the repository (Python and
+Julia, removed by ADR 0042) are skipped. OTHERS holds the pinned sources of the other libraries (one directory per
 library, as named below); OUT receives one prompt file per pair and
 `pairs.json` with the coin flips. Needs R (for Rd to text), the
 benchmark Python environment (pandas and pyreadstat docstrings) and a
@@ -22,13 +23,13 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 OURS = {
-    "R": ("docs/r.md", "rd:r/dtatools/man/*.Rd"),
+    "R": ("docs/r.md", "rd:r/dtaparser/man/*.Rd rd:r/dtatools/man/*.Rd rd:r/datakit/man/*.Rd"),
     "Python": ("docs/python.md", "pydoc:python/dta_parser"),
     "Julia": ("docs/julia.md", "jldoc:julia/DtaParser/src"),
     "TypeScript": ("docs/typescript.md", "tsdoc:js/src"),
 }
 OUR_NAMES = ["@jbearak/dta-parser", "jbearak/dta-parser", "DtaParser.jl", "DtaParser", "dta-parser",
-             "dta_parser", "dtatools"]
+             "dta_parser", "dtatools", "dtaparser", "datakit", "datparser"]
 
 # Rubric's common/ours-only table, as task lists: the table itself names
 # the libraries, so the judges get only the list.
@@ -93,6 +94,8 @@ def ts_docs(src_dir):
 
 
 def reference(spec):
+    if " " in spec:
+        return "\n".join(reference(part) for part in spec.split())
     kind, arg = spec.split(":", 1)
     if kind == "rd":
         return "\n".join(f"===== {os.path.basename(p)} =====\n{rd_text(p)}"
@@ -185,6 +188,8 @@ def main(root, out, seed):
     os.makedirs(out, exist_ok=True)
     flips = []
     for language, name, names in PAIRS:
+        if not os.path.exists(os.path.join(REPO, OURS[language][0])):
+            continue
         ours_first = rng.random() < 0.5
         our_letter, their_letter = ("Library A", "Library B") if ours_first else ("Library B", "Library A")
         mine = blind(blind(ours(language), OUR_NAMES, our_letter), names, their_letter) if names else \
