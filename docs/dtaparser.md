@@ -3,9 +3,9 @@
 dtaparser reads Stata `.dta` files into tibbles of standard R types and
 writes data frames as `.dta` files. It reads releases 104 to 119 (the
 eleven in [releases](guide/releases.md)) and writes release 118. Every
-missing value is `NA`, as R expects, and analysis follows R's rules. The
-letters of `.a` to `.z` and the value labels are kept, so `save_dta()`
-writes them back.
+missing value is `NA`, as R expects, and analysis follows R's rules.
+dtaparser keeps the letters of `.a` to `.z` and the value labels, and
+`save_dta()` writes them back.
 
 To test a Stata pipeline, where Stata's rules for missing values
 matter, use [dtatools](r.md), which reads and writes through dtaparser.
@@ -38,6 +38,10 @@ those installs it. On macOS and Windows:
 ```r norun
 install.packages("dtaparser", repos = c("https://jbearak.github.io/dta-parser", "https://cloud.r-project.org"))
 ```
+
+Some examples on this page also use dplyr, from CRAN, and the one in
+[Group and join by letter](#group-and-join-by-letter) uses datakit,
+which installs the same way with `"datakit"` in place of `"dtaparser"`.
 
 On Ubuntu 24.04, from source, and from a clone, follow dtatools'
 [Install](r.md#install) with `dtaparser` in place of `dtatools`. The
