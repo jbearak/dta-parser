@@ -25,9 +25,7 @@ Contents:
 [Coming from haven](#coming-from-haven) ·
 [Coming from readstata13](#coming-from-readstata13) ·
 [Plain R types: dtaparser](#plain-r-types-dtaparser) ·
-[From a do-file to R](#from-a-do-file-to-r) ·
 [Fixed-width files](#fixed-width-files-with-a-sas-setup-file) ·
-[Parquet files](#parquet-files) ·
 [Threads](#threads) ·
 [Troubleshooting](#troubleshooting) ·
 [API reference](#api-reference)
@@ -37,21 +35,14 @@ section.
 
 ## Install
 
-dtatools needs R 4.2 or later. It reads and writes through dtaparser
-and takes `:=` from datakit, and installing it installs both. None of
-the three is on CRAN. Each release is published as an R package
+dtatools needs R 4.2 or later. It reads and writes through dtaparser,
+and installing it installs dtaparser too. Neither is on CRAN. Each release is published as an R package
 repository on GitHub, with binaries for macOS (arm64), Windows (x86_64)
 and Ubuntu 24.04 (x86_64) for the current and previous R releases. On
 macOS and Windows:
 
 ```r norun
 install.packages("dtatools", repos = c("https://jbearak.github.io/dta-parser", "https://cloud.r-project.org"))
-```
-
-To analyse or prepare data under R's rules, without dibbles, install datakit instead, which installs dtaparser:
-
-```r norun
-install.packages("datakit", repos = c("https://jbearak.github.io/dta-parser", "https://cloud.r-project.org"))
 ```
 
 On Ubuntu 24.04:
@@ -87,18 +78,17 @@ pak::pak("jbearak/dta-parser/r/dtatools")
 `remotes::install_github("jbearak/dta-parser", subdir = "r/dtatools")`
 does the same; a DESCRIPTION can name the source in
 `Remotes: dtatools=jbearak/dta-parser/r/dtatools`. From a clone, install
-dtaparser first, then datakit:
+dtaparser first:
 
 ```sh
 git clone https://github.com/jbearak/dta-parser
 R CMD INSTALL dta-parser/r/dtaparser
-R CMD INSTALL dta-parser/r/datakit
 R CMD INSTALL dta-parser/r/dtatools
 ```
 
 This way, install rlang, tibble, tidyselect and vctrs first if R reports
 one missing. After reinstalling dtaparser, restart R before using
-dtatools or datakit. Check the install:
+dtatools. Check the install:
 
 ```r norun
 library(dtatools)
@@ -407,13 +397,15 @@ data.table writes `:=` inside the brackets, `df[i, name := value]`. On
 a dibble that is an error that shows the line to write instead, since
 it used to return a changed copy and leave `df` as it was.
 
-`:=` is datakit's; dtatools re-exports it and adds the rules for
-dibbles. rlang and data.table also export a `:=`, and R uses the one
+`:=` works on dibbles only. rlang and data.table also export a `:=`, and R uses the one
 from the package attached last, so attach dtatools after them. Tests that call
 `dtatools::` functions without attaching dtatools can bind it in a
 helper file: `` `:=` <- dtatools::`:=` ``. See `?"dibble-assign"`.
-On a data frame that is not a dibble, the same `:=` follows R's rules
-instead; see [From a do-file to R](#from-a-do-file-to-r).
+On a data frame that is not a dibble, `:=` is an error; convert it with
+`as_dibble()` first. dtatools ships a file for the Raven language
+server, `inst/raven/nse.toml`, which says that `i`, `by` and the value
+of `d[i, name, by = g] := value` are evaluated among `d`'s columns, so
+Raven can treat the names in them as columns rather than variables.
 
 When the new value doesn't use any columns, R's own assignment works
 too, without attaching dtatools:
@@ -580,8 +572,7 @@ ties and percentiles could not be checked against an open-source
 implementation, so R's `rank()` and `quantile()` may disagree with them.
 
 dtaparser's columns are plain R types, so the same `na.rm = TRUE`
-values work with its `:=` (see [From a do-file to R](#from-a-do-file-to-r)),
-dplyr's `mutate(.by = g)` or data.table's `by`. There an all-missing
+values work with dplyr's `mutate(.by = g)` or data.table's `by`. There an all-missing
 group gives R's own results, such as `NaN` from `mean()` and `-Inf`
 from `max()`, not `.`.
 
@@ -669,490 +660,20 @@ R types: every missing value is `NA`, `.a` to `.z` keep their letter as
 haven's tagged NAs, and labelled columns are a class whose labels
 survive dplyr. It has [its own page](dtaparser.md).
 
-## From a do-file to R
-
-datakit's `:=` works on any data frame or tibble, so a do-file can
-become an R script one line at a time without dibbles. A translated
-script starts with `library(datakit)`, which also gives dtaparser's
-`read_dta`, `save_dta`, and label functions, after dplyr and tidyr if it
-uses them: attached last, datakit's `:=` masks rlang's,
-which dplyr re-exports. It is the same `:=` as dtatools' (dtatools
-re-exports it), but on a data frame it follows R's rules: missing values compare as `NA`, and `NA` in `i`
-selects no row. Compare with labels; with `factors = TRUE` the columns
-are factors, and labelled columns compare with their text too:
-
-```r
-df <- dtaparser::read_dta("survey.dta", factors = TRUE)
-df[age >= 40, older] := 1                      # gen older = 1 if age >= 40
-df$older                                       # NA 1 NA 1 1 NA
-df[income > 2000, high] := 1                   # missing incomes are left out
-df$high                                        # 1 NA NA NA NA 1
-df[region == "East", region] := "South"        # replace region = 2 if region == 3
-df[, n, by = region] := .N                     # bysort region: gen n = _N
-df$n                                           # 2 3 3 3 1 2
-df[, avg, by = region] := mean(income, na.rm = TRUE)  # egen avg = mean(income), by(region)
-df$avg                                         # 2650 1850 1850 1850 NaN 2650
-```
-
-Where Stata and R differ, the line follows R:
-
-- `income > 2000` is `NA` where income is missing, so those rows are
-  not selected. In Stata they would be, since missing values are larger
-  than every number. Add `| is.na(income)` to keep Stata's answer.
-- A new column is `NA` on the rows `i` leaves out, and `NaN` and `Inf`
-  stay as they are.
-- A column widens when it cannot hold the new values, as `replace`
-  promotes storage: logical to integer to double. An integer column
-  given whole numbers stays integer.
-- A factor column takes labels. A label that is not a level is an error,
-  so a typo cannot add a category; add a level first with
-  `levels(df$region) <- c(levels(df$region), "Abroad")`. A number is an
-  error too. Beware `i`: `region == 3` on a factor compares with the
-  level text and matches nothing, without an error.
-- `by` puts `NA`, `NaN` and each of `.a` to `.z` in a group of its own,
-  as `bysort` does.
-- A data.table is an error; use its own `dt[i, name := value]`.
-
-The rest is as in [Make and change columns](#make-and-change-columns):
-`by`, `.N`, the forms of `name`, `NULL` to drop a column, and where R
-finds `:=` when rlang or data.table is attached. Without dtatools,
-attach datakit or bind `` `:=` <- datakit::`:=` ``. See
-`?datakit::":="`.
-
-datakit ships a file for the Raven language server,
-`inst/raven/nse.toml`, which says that `i`, `by` and the value of
-`d[i, name, by = g] := value` are evaluated among `d`'s columns, so
-Raven can treat the names in them as columns rather than variables.
-dtatools ships the same file.
-
-To save a snapshot for comparison with Stata's output, write the data
-frame with `dtaparser::save_dta()`; dates, labelled columns and `.a` to
-`.z` written by `:=` read back as they were (see
-[dtaparser's Write a file](dtaparser.md#write-a-file)).
-
 ## Fixed-width files with a SAS setup file
 
 `read_fixed_width()`, which reads fixed-width text such as the National
 Survey of Family Growth's through its SAS setup file, is in its own
 package, [datparser](https://github.com/jbearak/datparser), with its
-own documentation. It needs neither dtaparser nor datakit:
+own documentation. It does not need dtaparser:
 
 ```r norun
 remotes::install_github("jbearak/datparser")
 ```
 
-## Parquet files
-
-datakit's `read_parquet()` and `save_parquet()` read and write Parquet
-files that keep what a `.dta` file says: value labels, variable labels,
-display formats, `.a` to `.z`, the data label and notes, and also factor
-levels and time zones. `read_parquet()` returns what
-`dtaparser::read_dta()` returns, and a tibble `read_dta()` gave comes
-back `identical()` after `save_parquet()`. arrow and nanoparquet each
-export a `read_parquet()` too: where either is attached after datakit,
-write `datakit::read_parquet()`. An argument only arrow's has, such as
-`as_data_frame`, then fails as an unused argument. The files are plain
-Parquet that pyarrow, polars, DuckDB, arrow and nanoparquet read;
-[docs/parquet.md](parquet.md) says what each of them sees, and gives the
-file's specification. Only flat tables are read and written: for lists,
-maps or structs, use arrow. The open-source projects studied for this
-code, and the codec crates dtaparser compiles in, are listed with their
-licenses in [docs/acknowledgements.md](acknowledgements.md).
-
-Contents:
-[Install](#parquet-install) ·
-[Read a Parquet file](#read-a-parquet-file) ·
-[Read some columns](#read-some-columns-of-a-parquet-file) ·
-[Read a range of rows](#read-a-range-of-rows-of-a-parquet-file) ·
-[Schema and metadata](#a-parquet-files-schema-and-metadata) ·
-[Labels](#labels-in-parquet-files) ·
-[Dates and time zones](#dates-and-time-zones-in-parquet-files) ·
-[Write a Parquet file](#write-a-parquet-file) ·
-[Write labels](#write-labels-to-a-parquet-file) ·
-[Keep .a to .z](#keep-a-to-z-in-a-parquet-file) ·
-[Categoricals with .a to .z](#categoricals-that-hold-a-to-z) ·
-[Files from other tools](#parquet-files-from-other-tools) ·
-[What each type becomes](#what-each-parquet-type-becomes-in-r) ·
-[Coming from arrow or nanoparquet](#coming-from-arrow-or-nanoparquet)
-
-### Parquet: install
-
-Parquet is in datakit, which needs dtaparser; it reads and writes
-through dtaparser's Rust core, with no arrow or other Parquet package.
-Install the two from the project's R package repository (binaries for
-macOS, Windows and Ubuntu 24.04; see [Install](#install) for Ubuntu's
-URL):
-
-```r norun
-install.packages(c("dtaparser", "datakit"), repos = c("https://jbearak.github.io/dta-parser", "https://cloud.r-project.org"))
-library(datakit)
-```
-
-dtatools installs both too. Elsewhere, build from a clone, dtaparser
-first; that needs Rust (`cargo`, from [rustup.rs](https://rustup.rs))
-and a C compiler, which builds the zstd library:
-
-```sh
-R CMD INSTALL dta-parser/r/dtaparser
-R CMD INSTALL dta-parser/r/datakit
-```
-
-A source package (`datakit_*.tar.gz` and `dtaparser_*.tar.gz` from the
-releases) carries the Rust crates it needs and builds offline; an
-install from GitHub fetches them from crates.io. If the build stops
-with "building needs cargo", see [Troubleshooting](#troubleshooting).
-
-### Read a Parquet file
-
-This writes the example file as Parquet and reads it back:
-
-```r
-library(datakit)
-
-df <- read_dta("survey.dta")
-save_parquet(df, "survey.parquet")
-back <- read_parquet("survey.parquet")
-identical(back, df)   # TRUE
-back$income           # 2100 NA(d) [Don't know] 1850 NA NA(r) [Refused] 3200
-class(back$region)    # "dtaparser_labelled" "vctrs_vctr"
-class(back$interviewed) # "Date"
-```
-
-Every missing value is `NA`; in doubles `.a` to `.z` keep their letter
-(`na_tag()`), and a double `NaN` stays `NaN`. Columns with value labels
-are `dtaparser_labelled` (see [Labelled columns](dtaparser.md#labelled-columns)),
-and `factors = TRUE` makes them factors as in `read_dta()`, except a
-categorical holding `.a` to `.z` ([below](#categoricals-that-hold-a-to-z)),
-which stays a labelled double. String
-columns come back packed, as `read_dta()`'s do. `file` may also be a raw
-vector holding a whole file. [What each type becomes](#what-each-parquet-type-becomes-in-r)
-gives the type of each Parquet column.
-
-### Read some columns of a Parquet file
-
-`col_select` takes names, 1-based positions or a tidyselect
-expression, and returns the columns in the order given; only those
-columns are read from the file:
-
-```r
-read_parquet("survey.parquet", col_select = c("income", "id"))    # income, id
-read_parquet("survey.parquet", col_select = c(4, 1))              # income, id
-read_parquet("survey.parquet", col_select = tidyselect::starts_with("i"))  # id, income, interviewed
-```
-
-An unknown name is an error that lists the file's columns:
-`column "weight" is not in the file; its columns are "id", "region", ...`.
-
-### Read a range of rows of a Parquet file
-
-`skip` and `n_max` work as in `read_dta()`. Only the row groups that
-hold the rows are read, and within them only the pages that do, so a
-window of a large file is quick:
-
-```r
-read_parquet("survey.parquet", skip = 2, n_max = 2)$id   # 3 4
-nrow(read_parquet("survey.parquet", skip = 4, n_max = 10))  # 2
-nrow(read_parquet("survey.parquet", skip = 10))             # 0
-```
-
-A window that runs past the last row gives the rows there are, and a
-`skip` past the end gives a tibble with no rows; neither is an error.
-
-### A Parquet file's schema and metadata
-
-`read_parquet_info()` reads the footer only. It gives the number of
-rows, the row groups, the writer, the codecs, the data label and notes,
-per column the R type `read_parquet()` gives it, and the footer's
-key-value entries:
-
-```r
-info <- read_parquet_info("survey.parquet")
-info$rows          # 6
-info$compression   # "snappy"
-info$label         # "Household survey (example)"
-info$columns$name          # "id" "region" "age" "income" "interviewed" "comment"
-info$columns$r_type        # "integer" "dtaparser_labelled" "integer" "dtaparser_labelled" "Date" "character"
-info$columns$physical_type # "INT32" "INT32" "INT32" "DOUBLE" "INT32" "BYTE_ARRAY"
-info$columns$value_labels  # NA "region" NA "income" NA NA
-info$key_value$key         # "dta" "ARROW:schema"
-```
-
-`key_value` is a tibble of every key-value entry, `key` and `value`
-(the value as text): here the `dta` entry with the labels
-([the profile](parquet.md#the-profile)) and arrow's schema; a file from
-another tool has that tool's entries.
-
-`role` is `"nested"` for a list, map or group, which is not read, and
-`storage` and `logical` show what a column written as DOUBLE because it
-holds `.a` to `.z` was: `"byte"`, `"int"`, `"long"` or `"float"`, or
-`"date"` or `"timestamp"`. `logical` is `"categorical"` for a
-categorical, whether it is text or, holding `.a` to `.z`, DOUBLE.
-
-### Labels in Parquet files
-
-The variable label is attribute `label`, value labels attribute
-`labels`, the data label and notes attributes of the tibble, as for
-`read_dta()`, and the same functions read them:
-
-```r
-var_label(back$age)        # "Age in years"
-val_label(back$income)     # NA "Don't know" NA NA "Refused" NA
-attr(back, "label")        # "Household survey (example)"
-read_parquet("survey.parquet", factors = TRUE)$region  # North South South East West North
-```
-
-Other tools do not read labels: they see the codes. A file from another
-tool has none, unless it was written by `save_parquet()` (or another
-library writing the same `dta` entry; see [docs/parquet.md](parquet.md#the-profile)).
-
-### Dates and time zones in Parquet files
-
-A `Date` is a Parquet DATE, and a `POSIXct` a TIMESTAMP in
-microseconds, with its time zone kept:
-
-```r
-visits <- tibble::tibble(
-  at = as.POSIXct(c("2024-03-01 09:30:00", "2024-03-01 17:05:00"), tz = "America/New_York")
-)
-save_parquet(visits, "visits.parquet")
-v <- read_parquet("visits.parquet")
-v$at                  # "2024-03-01 09:30:00 EST" "2024-03-01 17:05:00 EST"
-attr(v$at, "tzone")   # "America/New_York"
-```
-
-arrow, pyarrow and polars read the zone too. A `POSIXct` is always an
-instant, so R writes no timestamp without a zone: one with no `tzone`
-(or `tzone = ""`, the session's zone) is written as an instant adjusted
-to UTC, the same moment, and comes back with no `tzone` attribute, shown
-in the session's zone. Two cases are written as
-numbers so that they come back unchanged: a `Date` with a fraction of a
-day, and a `POSIXct` whose seconds no whole number of microseconds gives
-back exactly (such as `Sys.time()`'s, at times). Those columns are
-DOUBLE days or seconds since 1970, with `logical` `"date"` or
-`"timestamp"` in `read_parquet_info()`; other tools see numbers.
-
-Timestamps from other tools come back as `POSIXct`, INT96 ones too.
-One in nanoseconds that is not a whole number of microseconds is an
-error that says to pass `timestamps = "truncate"`, which drops the
-nanoseconds below a microsecond. The zone is the one `save_parquet()`
-recorded, else the one the file's arrow schema gives (arrow's, pyarrow's
-and polars' zoned timestamps), else UTC. A clock time without a zone,
-as polars and pandas write a naive datetime (`TIMESTAMP(..., local)`),
-comes back as that clock reading in UTC. A TIME (a clock time without a
-date) comes back as a `difftime` in seconds since midnight.
-
-### Write a Parquet file
-
-`save_parquet(data, file)` writes any data frame: what `save_dta()`
-writes, and also factors with their levels (ordered or not), logicals,
-time zones, text of any length, lists of raw vectors (binary) and
-bit64's `integer64`. It returns `data` invisibly. Compression is snappy
-by default, which pyarrow, polars and DuckDB read fastest;
-`compression` takes `"snappy"`, `"zstd"`, `"gzip"`, `"lz4_raw"` or
-`"none"`, and `compression_level` the codec's level. zstd makes a file
-smaller (by about a sixth for survey data) and slower to read.
-Row groups hold up to 262,144 rows and about 1 GiB of values;
-`row_group_size` sets the rows:
-
-```r
-save_parquet(df, "small.parquet", compression = "snappy", row_group_size = 2)
-read_parquet_info("small.parquet")$row_groups$rows  # 2 2 2
-```
-
-A column of another type (a list that is not of raw vectors, a nested
-data frame, complex numbers, `POSIXlt`, `difftime`) is an error naming
-it, and an unknown `compression` an error that lists the codecs.
-[docs/parquet.md](parquet.md#defaults-and-the-measurements-behind-them)
-gives the measurements behind the defaults.
-
-### Write labels to a Parquet file
-
-Labels are written from the same attributes `save_dta()` reads: `label`
-and `format` on a column; `labels` (with `label_set`, else the column's
-name) on a labelled column; `label`, `notes`, `characteristics` and
-`sort_order` on the data frame:
-
-```r
-smoking <- tibble::tibble(
-  smoker = with_labels(c(1, 0, tagged_na("d")),
-                       c(No = 0, Yes = 1, tagged_na(c("Don't know" = "d"))),
-                       label = "Smokes daily")
-)
-attr(smoking, "label") <- "Smoking"
-attr(smoking, "notes") <- "Wave 2 only."
-save_parquet(smoking, "smoking.parquet")
-s <- read_parquet("smoking.parquet")
-s$smoker              # 1 [Yes] 0 [No] NA(d) [Don't know]
-val_labels(s$smoker)  # No = 0, Yes = 1, Don't know = NA(d)
-attr(s, "notes")      # "Wave 2 only."
-```
-
-Columns that share a label set must have the same labels, as for
-`save_dta()`.
-
-### Keep .a to .z in a Parquet file
-
-`.a` to `.z` are written as tagged NaNs, the bits R holds them in, so a
-column holding any is DOUBLE. They come back with their letters, from
-`read_parquet()` and also from arrow and nanoparquet:
-
-```r
-na_tag(read_parquet("survey.parquet")$income)   # NA "d" NA NA "r" NA
-```
-
-Other tools see NaN, which some count as a value rather than a missing
-one (DuckDB SQL, polars: [docs/parquet.md](parquet.md#what-other-tools-see-in-our-files)
-gives the query that treats them as missing). For files meant for those
-tools, `missing_letters = FALSE` writes `.a` to `.z` as plain nulls,
-and the letters are lost:
-
-```r
-save_parquet(df, "nulls.parquet", missing_letters = FALSE)
-na_tag(read_parquet("nulls.parquet")$income)    # NA NA NA NA NA NA
-```
-
-### Categoricals that hold .a to .z
-
-TypeScript's datakit, removed in
-[ADR 0044](adr/0044-npm-datakit-removed.md), wrote a categorical that
-holds `.a` to `.z` as DOUBLE level numbers (1 for the first level)
-with tagged NaNs for the letters ([docs/parquet.md](parquet.md)); the
-files it wrote read as before. A factor cannot
-hold the letters, so `read_parquet()` gives such a column as a
-`dtaparser_labelled` double: the numbers 1 to k, `.a` to `.z` as tagged
-NAs, `labels` from its value label set (each level, and any labels on
-letters) and attribute `label_set` the set's name. It stays a labelled
-double with `factors = TRUE`, and gives no warning about lost letters.
-For a column `grade` with levels low, mid and high, written by
-TypeScript's datakit:
-
-```r norun
-g <- read_parquet("grades.parquet")$grade
-g                        # 1 [low] NA(a) 3 [high] NA NA(z) 2 [mid]
-attr(g, "label_set")     # "grade"
-read_parquet_info("grades.parquet")$columns$logical   # "categorical"
-```
-
-A value that is not a level number (another tool rewrote the column,
-say, and left 1.5 in it) reads as `NA`, with one warning per call that
-names the column and the first such row read.
-
-R has no categorical type that holds `.a` to `.z`, so `save_parquet()`
-writes the column back as labelled numbers with its letters and value
-label set, not as a categorical.
-
-In `.dta` files, TypeScript's datakit marked such columns with
-`dtaparser_categorical`, which `read_dta()` reads as a labelled
-double the same way when the rows read hold a letter, and as a factor
-when they do not ([dtaparser](dtaparser.md#write-a-file)).
-
-### Parquet files from other tools
-
-`read_parquet()` reads the files pyarrow, pandas, polars, DuckDB,
-arrow, nanoparquet, fastparquet and others write: the encodings
-dictionary, PLAIN, RLE, the DELTA encodings and BYTE_STREAM_SPLIT, data
-pages v1 and v2, and the codecs none, snappy, gzip, zstd, lz4_raw and
-brotli. The one encoding not read is BIT_PACKED for values, which the
-format has deprecated and current writers do not use; reading such a
-column is an error (BIT_PACKED repetition and definition levels are
-read).
-A column that pandas, polars or arrow wrote as a category or factor (a
-dictionary of strings in the file's arrow schema) is a factor:
-
-```r
-if (requireNamespace("arrow", quietly = TRUE)) {
-  arrow::write_parquet(data.frame(f = factor(c("b", "a", "b"), levels = c("a", "b", "c"))), "from_arrow.parquet")
-  levels(read_parquet("from_arrow.parquet")$f)            # "b" "a"
-  levels(read_parquet("from_arrow.parquet", skip = 2)$f)  # "b"
-}
-```
-
-Its levels are the distinct values of the rows read, in the order they
-first appear, and it is not ordered: the file does not say which levels
-the writer had or in what order. Reading another window of rows can
-give other levels; reading every row gives them all. A file
-`save_parquet()` wrote has every level, in order, whatever rows are
-read. `factors` does not change these columns.
-
-DECIMAL columns read as the nearest double to each value. A value with
-more than 15 significant digits, which a double cannot give back, is an
-error naming the column and row; `decimal = "character"` reads every
-digit as text:
-
-```r
-if (requireNamespace("arrow", quietly = TRUE)) {
-  price <- arrow::Array$create(c("2.50", "1234567890.123456789"))$cast(arrow::decimal128(19, 9))
-  arrow::write_parquet(arrow::arrow_table(price = price), "prices.parquet")
-  read_parquet("prices.parquet", n_max = 1)$price             # 2.5
-  read_parquet("prices.parquet", decimal = "character")$price # "2.500000000" "1234567890.123456789"
-  # read_parquet("prices.parquet") is an error: row 2 has 19 significant digits
-}
-```
-
-Unsigned 8- and 16-bit integers read as integers; unsigned 32- and
-64-bit ones follow the INT64 rules, so `int64 = "character"` keeps every
-digit (and an unsigned value of 2^63 or more is an error for
-`int64 = "integer64"`, which cannot hold it).
-
-What this version does not read, each an error that names the column
-and its type: FLOAT16, INTERVAL, the Hadoop framing of LZ4, LZO,
-encryption. Values encoded BIT_PACKED are an error too. Nested columns (lists, maps, structs) are an error unless
-`col_select` leaves them out or `nested = "skip"` is given. Datasets of
-many files, Hive partitions and predicate pushdown are not part of
-datakit; use arrow's `open_dataset()` or DuckDB for those.
-
-### What each Parquet type becomes in R
-
-Every conversion is exact or an error that names the column, the row
-and the option that keeps the value, with one exception: DECIMAL reads
-by default as the nearest double, which may not equal the decimal
-value exactly (`decimal = "character"` keeps every digit).
-
-| Parquet | R |
-|---|---|
-| INT32: INT(8), INT(16) or none | integer; double where `.a` to `.z` appear in the rows read of a column written wider for them; a value of -2147483648, R's integer `NA`, is an error |
-| unsigned 8 and 16 bits | integer |
-| INT64, unsigned 32 and 64 bits | `int64 = "double"` (default): double, and a value a double does not hold exactly is an error naming the column, the row and the option; `"integer64"` (bit64) or `"character"` keep every digit (`"character"` only, for unsigned values of 2^63 or more) |
-| FLOAT, DOUBLE | double; `.a` to `.z` are tagged NAs, other NaN stay NaN |
-| DECIMAL, precision 15 or less | double, the nearest to each value |
-| DECIMAL, precision above 15 | `decimal = "double"` (default): double, and a value with more than 15 significant digits is an error naming the column, the row and `decimal = "character"`; `"character"` keeps every digit |
-| BOOLEAN | logical |
-| DATE | `Date` |
-| TIMESTAMP (milli-, micro-, nanoseconds), INT96 | `POSIXct`, in the zone `save_parquet()` recorded, else the one in `ARROW:schema`, else UTC; nanoseconds that are not whole microseconds are an error naming `timestamps = "truncate"` |
-| TIME (milli-, micro-, nanoseconds) | `difftime` in seconds since midnight |
-| STRING, ENUM, JSON | character |
-| BYTE_ARRAY or FIXED_LEN_BYTE_ARRAY without a text annotation, UUID | a list of raw vectors, `NULL` for null |
-| a categorical `save_parquet()` wrote | factor, ordered if it was, every level kept |
-| a categorical holding `.a` to `.z` (DOUBLE level numbers, which TypeScript's datakit wrote) | `dtaparser_labelled` double: codes 1 to k, `.a` to `.z` as tagged NAs, `labels` and `label_set` from its value label set; `factors = TRUE` leaves it so; a value that is not a level number is `NA` with a warning |
-| a dictionary of strings in `ARROW:schema`, with no levels in the profile (an arrow factor, a pandas `category`, a polars `Categorical`) | factor, unordered; levels are the distinct values of the rows read, in order of first appearance |
-| a dictionary of another type in `ARROW:schema` | its values' type, by the rows above |
-| FLOAT16, INTERVAL | not read: an error naming the column and type |
-
-### Coming from arrow or nanoparquet
-
-| arrow | nanoparquet | datakit | what changes |
-|---|---|---|---|
-| `read_parquet(file)` | `read_parquet(file)` | `read_parquet(file)` | labels, `.a` to `.z`, formats, notes kept; a tibble of `read_dta()`'s types |
-| `read_parquet(file, col_select = c(a, b))` | `read_parquet(file, col_select = c("a", "b"))` | `read_parquet(file, col_select = c(a, b))` | names, positions or tidyselect; an unknown name lists the file's columns |
-| `open_dataset(file) \|> ... \|> head(n)` or `$ReadRowGroup()` | (no rows) | `read_parquet(file, skip = 100, n_max = 50)` | only the pages that hold the rows are read |
-| `read_parquet(file, as_data_frame = FALSE)` | (none) | (none) | no Arrow tables; use arrow for those |
-| `ParquetFileReader$create(file)$GetSchema()` | `read_parquet_schema(file)`, `read_parquet_info(file)` | `read_parquet_info(file)` | one call: rows, row groups, codecs, key-value entries, labels, and the R type of each column |
-| `write_parquet(x, sink)` (snappy) | `write_parquet(x, file)` (snappy) | `save_parquet(x, file)` (snappy) | labels, letters, zones, ordered factors written; returns `x` invisibly |
-| `compression = "zstd", compression_level = 3` | `compression = "zstd", options = parquet_options(compression_level = 3)` | `compression = "zstd", compression_level = 3` | |
-| `chunk_size = n` | `options = parquet_options(num_rows_per_row_group = n)` | `row_group_size = n` | |
-| `options(arrow.int64_downcast = FALSE)` | `options = parquet_options(read_int64_type = "integer64")` | `int64 = "integer64"` | a lossy double is an error, not a silent change |
-| `options(arrow.use_threads = FALSE)` | (one thread) | `options(dtaparser.threads = 1)` | |
-
-arrow writes R attributes into its own `r` metadata entry, which only
-arrow reads; datakit neither writes nor reads it, so labels written by
-arrow are not read here, and arrow's `haven_labelled` columns come back
-as plain numbers. nanoparquet drops labels and time zones.
-
 ## Threads
 
 Reading and writing large files uses up to three threads: workers decode and fill numeric columns while R makes the strings. On x86, where processors pair their hardware threads, the most is half the processor count, up to three. Reads that need a strL column, small reads and writes (under 16 MB of selected data) and every read on Windows use one thread. In our measurements the threads together used at most 15% more CPU time than one thread doing the same work.
-
-Parquet reads and writes of 16 MB or more use two threads or more, which decode or compress column chunks while R makes the strings. Survey files use two: a third added less than half a thread's worth of speed. Larger work uses more: a read one thread per 176 MiB of values, up to eight, and a write one per 256 MiB, up to six. The rule and the numbers are in [docs/parquet.md](parquet.md#defaults-and-the-measurements-behind-them) and [bench/RESULTS.md](../bench/RESULTS.md#parquet).
 
 Set `options(dtaparser.threads = 1)` to use one thread, or another number to change the most; the `DTA_THREADS` environment variable does the same when the option is unset. Under `R CMD check` (`_R_CHECK_LIMIT_CORES_` set), at most two are used.
 
@@ -1221,22 +742,3 @@ Each function has a help page (`?read_dta`). Exports:
 
 dtaparser's exports, among them `save_dta()`, which dtatools
 re-exports, are listed on [its page](dtaparser.md#api-reference).
-
-datakit exports:
-
-- `d[i, name, by = ] := value`: make or change a column of a data
-  frame under R's rules (`?datakit::":="`; see
-  [From a do-file to R](#from-a-do-file-to-r)). `colon_equals()` is the
-  generic behind it; dtatools adds the method for dibbles.
-- `datakit_by(..., .suffix = "_letter")`: columns and their `.a` to `.z`
-  letters, for dplyr's `group_by()`, `count()`, `distinct()` and joins
-  to keep the letters apart (see [Group and join by letter](dtaparser.md#group-and-join-by-letter)).
-- `read_parquet(file, col_select = NULL, skip = 0, n_max = Inf, factors = FALSE, int64 = "double", decimal = "double", timestamps = "error", nested = "error", warn_extended_missing = TRUE)`:
-  read a Parquet file into `read_dta()`'s types (see
-  [Parquet files](#parquet-files)).
-- `read_parquet_info(file)`: a Parquet file's rows, row groups, codecs,
-  labels and columns, from its footer.
-- `save_parquet(data, file, compression = "snappy", compression_level = NULL, row_group_size = NULL, missing_letters = TRUE)`:
-  write a data frame as Parquet, labels and `.a` to `.z` kept.
-- `save_dta(data, file)`, `read_dta()`, `read_meta()` and the
-  accessors: dtaparser's, re-exported (see [its page](dtaparser.md#api-reference)).

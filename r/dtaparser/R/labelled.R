@@ -52,10 +52,9 @@
 #' codes with no attributes, `.a` to `.z` kept; `unclass(x)` keeps
 #' `labels` and `label`. `as.integer(x)` is an error when `x` holds `.a`
 #' to `.z` or fractions. `x[i] <- value` casts into `x`'s type, so a
-#' fraction into integer codes is an error there; datakit's `d[i, x] := value`
-#' widens the codes to double instead. A label assigns its code, as in
-#' `x[i] <- "No"`, `if_else(cond, "No", x)` or `d[i, x] := "Refused"`; a
-#' string that labels no code, or two, is an error.
+#' fraction into integer codes is an error there. A label assigns its
+#' code, as in `x[i] <- "No"` or `if_else(cond, "No", x)`; a string that
+#' labels no code, or two, is an error.
 #' `dplyr::recode()` has no method
 #' for the class; use `dplyr::case_match()`.
 #'

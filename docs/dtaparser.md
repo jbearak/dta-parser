@@ -9,8 +9,6 @@ dtaparser keeps the letters of `.a` to `.z` and the value labels, and
 
 To test a Stata pipeline, where Stata's rules for missing values
 matter, use [dtatools](r.md), which reads and writes through dtaparser.
-datakit, for data preparation, re-exports every dtaparser function
-described here (see the [README](../README.md#packages)).
 
 Contents:
 [Install](#install) ·
@@ -32,16 +30,13 @@ section.
 ## Install
 
 dtaparser needs R 4.2 or later and is not on CRAN. It is in the same
-R package repository as dtatools and datakit, and installing either of
-those installs it. On macOS and Windows:
+R package repository as dtatools, and installing dtatools installs it. On macOS and Windows:
 
 ```r norun
 install.packages("dtaparser", repos = c("https://jbearak.github.io/dta-parser", "https://cloud.r-project.org"))
 ```
 
-Some examples on this page also use dplyr, from CRAN, and the one in
-[Group and join by letter](#group-and-join-by-letter) uses datakit,
-which installs the same way with `"datakit"` in place of `"dtaparser"`.
+Some examples on this page also use dplyr, from CRAN.
 
 On Ubuntu 24.04, from source, and from a clone, follow dtatools'
 [Install](r.md#install) with `dtaparser` in place of `dtatools`. The
@@ -277,9 +272,7 @@ dplyr's `group_by()`, `distinct()`, `count()` and joins, where an `.a`
 row matches both `.a` and `.b` rows of the other table. Sorting,
 subsetting, `ifelse()`, `if_else()`, arithmetic and `bind_rows()` keep
 each letter. To group or join by the letter too, add it as a column of
-its own. datakit's `datakit_by()` does that: it returns each column it
-is given and, beside each one that can hold a letter, `<name>_letter`
-(`na_tag()` of it). dplyr splices the result into columns:
+its own with `na_tag()`, and group or join by both:
 
 ```r
 library(dplyr)
@@ -287,23 +280,17 @@ x <- c(1, dtaparser::tagged_na("a"), dtaparser::tagged_na("b"), NA)
 unique(x)                                    # 1 NA: the letters merged
 d <- tibble::tibble(x = x, w = 1:4)
 count(d, x, letter = dtaparser::na_tag(x))   # 1, .a, .b and . apart
-count(d, datakit::datakit_by(x))             # the same, as x and x_letter
-d |> group_by(datakit::datakit_by(x)) |> summarise(w = sum(w), .groups = "drop")
+d |> group_by(x, letter = dtaparser::na_tag(x)) |> summarise(w = sum(w), .groups = "drop")
 lookup <- tibble::tibble(x = c(dtaparser::tagged_na("a"), NA), why = c("refused", "skipped"))
-d |> mutate(datakit::datakit_by(x)) |>
-  left_join(mutate(lookup, datakit::datakit_by(x)), by = c("x", "x_letter"))
+d |> mutate(letter = dtaparser::na_tag(x)) |>
+  left_join(mutate(lookup, letter = dtaparser::na_tag(x)), by = c("x", "letter"))
 ```
 
 `summarise()` keeps `x`'s letters, but by default it drops the last
 grouping column, the letter column, so give `.groups = "drop"` (or a
-later grouped step merges the letters again). `.by =` and `join_by()`
-take names, not calls: `summarise(d, n = n(), .by = datakit_by(x))`
-fails with "object 'x' not found", so `mutate()` first and name both
-columns. Keep a join's default `na_matches = "na"`: with `"never"`, the
-`NA` letter column of every number matches nothing. The columns that
-get a letter column are doubles, labelled doubles, `Date` and `POSIXct`;
-an existing column with the letter column's name is replaced, as for
-any named result in dplyr.
+later grouped step merges the letters again). Keep a join's default
+`na_matches = "na"`: with `"never"`, the `NA` letter column of every
+number matches nothing.
 
 ## Drop labels
 

@@ -18,7 +18,6 @@ use dta::{
     ValueLabelSet, Values, Variable, WriteOptions, WriteVariable,
 };
 
-mod parquet_r;
 
 type Sexp = *mut c_void;
 
@@ -41,7 +40,6 @@ extern "C" {
     static R_NaString: Sexp;
     // The shims in init.c; each returns 0, or 1 if R raised an error.
     fn dtaparser_alloc_elt(parent: Sexp, i: isize, kind: c_int, n: isize, out: *mut Sexp) -> c_int;
-    fn dtaparser_reserve(bytes: isize) -> c_int;
     fn dtaparser_alloc_attr(x: Sexp, name: *const c_char, kind: c_int, n: isize, out: *mut Sexp) -> c_int;
     fn dtaparser_set_strings(x: Sexp, first: isize, bytes: *const u8, ends: *const usize, n: isize) -> c_int;
     #[allow(clippy::too_many_arguments)]
@@ -90,15 +88,6 @@ fn alloc_elt(parent: Sexp, i: usize, kind: c_int, n: usize) -> Res<Sexp> {
     let mut out = std::ptr::null_mut();
     status(unsafe { dtaparser_alloc_elt(parent, i as isize, kind, n as isize, &mut out) })?;
     Ok(out)
-}
-
-/// Make room in R's vector heap for about `bytes` of new vectors in one
-/// step (see init.c); nothing for reads too small to need it.
-fn reserve(bytes: usize) -> Res<()> {
-    if bytes >= 64 << 20 {
-        status(unsafe { dtaparser_reserve(bytes.min(isize::MAX as usize) as isize) })?;
-    }
-    Ok(())
 }
 
 /// A packed string column (see strings.c), as element `i` of the list
@@ -696,7 +685,7 @@ impl DictLimits {
 /// per distinct value. A column whose values are mostly distinct gives
 /// the dictionary up: `bytes` and `ends` then hold every row's value.
 ///
-/// A missing row (a Parquet null; `.dta` strings have none) has code
+/// A missing row (`.dta` strings have none) has code
 /// `NA` (`i32::MIN`). Without a dictionary, `bytes` and `ends` then hold
 /// the present rows' values and `nas` a code per row, once one is
 /// missing.
@@ -787,101 +776,6 @@ impl Strings {
         }
     }
 
-    /// Add a row, which may be missing.
-    fn add(&mut self, v: Option<&[u8]>) {
-        match v {
-            None => self.push_na(),
-            Some(v) if self.dict.is_some() => {
-                if !self.add_coded(v) {
-                    self.push(v);
-                }
-            }
-            Some(v) => self.push(v),
-        }
-    }
-
-    /// Add a chunk of Parquet text. A dictionary-encoded chunk adds each
-    /// of its distinct values to the column's dictionary once and maps
-    /// its codes, so a value repeated across row groups is one R string;
-    /// other chunks add row by row.
-    fn add_chunk(&mut self, name: &str, tc: &dta_parquet::TextChunk) -> Res<()> {
-        if tc.bytes.contains(&0) {
-            return Err(Fail::Message(format!("column \"{name}\" holds a string with an embedded nul, which R cannot hold")));
-        }
-        let mut from = 0;
-        for &end in &tc.ends {
-            if end - from > i32::MAX as usize {
-                return Err(Fail::Message(format!("column \"{name}\" holds a string longer than R allows")));
-            }
-            from = end;
-        }
-        if let (Some(codes), true) = (&tc.codes, self.dict.is_some()) {
-            let rows_after = self.dict.as_ref().map_or(0, |d| d.codes.len()) + tc.rows;
-            let mut map = Vec::with_capacity(tc.ends.len());
-            for i in 0..tc.ends.len() {
-                match self.intern(tc.value(i), rows_after) {
-                    Some(index) => map.push(index as i32),
-                    None => break,
-                }
-            }
-            if let Some(d) = &mut self.dict {
-                for &c in codes {
-                    if c == dta_parquet::TextChunk::NULL {
-                        self.has_na = true;
-                        d.codes.push(NA_INTEGER);
-                    } else {
-                        d.codes.push(map[c as usize]);
-                    }
-                }
-                return Ok(());
-            }
-            // The dictionary was given up: add this chunk plainly.
-        }
-        if self.dict.is_some() {
-            for r in 0..tc.rows {
-                self.add(tc.row(r));
-            }
-            return Ok(());
-        }
-        // Plain: rows whose values follow one another in the chunk (every
-        // row of a chunk without a dictionary, and the PLAIN pages of one
-        // whose writer gave up its dictionary) are copied a run at a time.
-        let value_of = |r: usize| -> Option<usize> {
-            match &tc.codes {
-                Some(codes) => (codes[r] != dta_parquet::TextChunk::NULL).then_some(codes[r] as usize),
-                None => (tc.missing[r] == 0).then_some(r),
-            }
-        };
-        let mut r = 0;
-        while r < tc.rows {
-            let Some(first) = value_of(r) else {
-                self.push_na();
-                r += 1;
-                continue;
-            };
-            let mut end = r + 1;
-            while end < tc.rows && value_of(end) == Some(first + (end - r)) {
-                end += 1;
-            }
-            self.push_values(tc, first..first + (end - r));
-            r = end;
-        }
-        Ok(())
-    }
-
-    /// Append values `values` of a chunk, one row each, in one copy.
-    fn push_values(&mut self, tc: &dta_parquet::TextChunk, values: std::ops::Range<usize>) {
-        let from = if values.start == 0 { 0 } else { tc.ends[values.start - 1] };
-        let to = tc.ends[values.end - 1];
-        let base = self.bytes.len();
-        let first = self.ends.len();
-        self.ends.extend(tc.ends[values].iter().map(|&e| base + (e - from)));
-        self.bytes.extend_from_slice(&tc.bytes[from..to]);
-        if let Some(nas) = &mut self.nas {
-            nas.extend(first as i32..self.ends.len() as i32);
-        }
-    }
-
     /// Append a chunk, checking that R can hold every value.
     fn gather(&mut self, name: &str, bytes: &[u8], ends: &[usize], binary: &[bool]) -> Res<()> {
         if binary.iter().any(|&b| b) {
@@ -915,34 +809,6 @@ impl Strings {
             }
         }
         Ok(())
-    }
-
-    /// The dictionary index of `v`, added if new, with `rows` the rows
-    /// the column will have counted for the rule on giving up; `None` if
-    /// the dictionary was given up.
-    fn intern(&mut self, v: &[u8], rows: usize) -> Option<u32> {
-        let word = if v.len() <= 8 { short_word(v) } else { 0 };
-        let hash = mix(quick_hash(v, word));
-        let found = match self.lookup(v, hash) {
-            Some(found) => found,
-            None => {
-                self.give_up();
-                return None;
-            }
-        };
-        if let Some(index) = found {
-            return Some(index);
-        }
-        let distinct = self.ends.len() + 1;
-        if distinct > self.limits.limit || (rows >= self.limits.window && distinct * 2 > rows) {
-            self.give_up();
-            return None;
-        }
-        let index = self.ends.len() as u32;
-        let d = self.dict.as_mut().expect("a dictionary");
-        d.next.push(d.table.insert(hash, index).unwrap_or(NONE));
-        self.push(v);
-        Some(index)
     }
 
     /// Add a row through the dictionary; false if the dictionary was
@@ -1145,7 +1011,7 @@ unsafe fn string_values<'a>(x: Sexp, nobs: usize) -> Values<'a> {
             let codes = (TYPEOF(codes) == INTSXP).then(|| std::slice::from_raw_parts(INTEGER(codes) as *const c_int, nobs));
             Values::Strings(Box::new(move |r| {
                 // read_dta wrote the codes and ends, so they are in range;
-                // a missing row (from read_parquet) is "", as NA is.
+                // a missing row is "", as NA is.
                 let j = match codes {
                     Some(c) if c[r] == NA_INTEGER => return &[][..],
                     Some(c) => c[r] as usize,

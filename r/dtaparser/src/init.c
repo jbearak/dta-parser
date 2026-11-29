@@ -1,5 +1,5 @@
 // The C side of dtaparser's bridge to Rust, and the C functions dtatools
-// and datakit call through R_GetCCallable (see the end of this file).
+// calls through R_GetCCallable (see the end of this file).
 //
 // R reports errors by jumping (longjmp) up the stack, which must never
 // pass through Rust frames. So Rust calls R only through the shims here:
@@ -57,20 +57,6 @@ static SEXP do_alloc_elt(void *p) {
 int dtaparser_alloc_elt(SEXP parent, R_xlen_t i, int type, R_xlen_t n, SEXP *out) {
   struct alloc_elt a = {parent, i, (SEXPTYPE) type, n};
   return try_r(do_alloc_elt, &a, out);
-}
-
-// Make room in R's vector heap for about `bytes` of vectors about to be
-// allocated. R grows the heap a step at a time, with a full collection
-// at each step: allocating the output of a 600 MB read in a new session
-// took 13 collections. Allocating one vector of that size, never
-// written (so never resident) and dropped at once, grows the heap in
-// one; a cold read of long.dta's Parquet file then took 5.
-static SEXP do_reserve(void *p) {
-  return Rf_allocVector(RAWSXP, *(R_xlen_t *) p);
-}
-
-int dtaparser_reserve(R_xlen_t bytes) {
-  return try_r(do_reserve, &bytes, NULL);
 }
 
 // Allocate a vector and attach it to x as attribute `name`.
@@ -202,13 +188,6 @@ int dtaparser_meta(const char *path, const char *encoding, SEXP holder, char *er
 int dtaparser_read(const char *path, const int *cols, R_xlen_t ncols, double skip, double n_max, const char *encoding,
                    int mode, int threads, SEXP holder, char *err, size_t err_len);
 int dtaparser_write(const char *path, SEXP spec, int threads, char *err, size_t err_len);
-int dtaparser_parquet_info_rs(const char *path, const unsigned char *raw, size_t raw_len, SEXP holder, char *err,
-                              size_t err_len);
-int dtaparser_parquet_read_rs(const char *path, const unsigned char *raw, size_t raw_len, SEXP names,
-                              const char *prefer, double skip, double n_max, int int64, int timestamps, int nested,
-                              int decimal, int threads, SEXP holder, char *err, size_t err_len);
-int dtaparser_parquet_write_rs(const char *path, SEXP spec, const char *compression, int level, int has_level,
-                               double row_group_size, int missing_letters, int threads, char *err, size_t err_len);
 
 // Threads for a read or write: options(dtaparser.threads) when set to a
 // positive number, else 0 (the core's default, or DTA_THREADS). When
@@ -300,93 +279,6 @@ static SEXP write(SEXP path, SEXP spec) {
   return R_NilValue;
 }
 
-// Parquet (plan 0018), datakit's read_parquet, read_parquet_info and
-// save_parquet. `file` is a path or a raw vector holding a whole file.
-static void file_arg(SEXP file, const char **path, const unsigned char **raw, size_t *raw_len) {
-  *path = NULL;
-  *raw = NULL;
-  *raw_len = 0;
-  if (TYPEOF(file) == RAWSXP) {
-    // A non-NULL pointer even for an empty vector, which says "raw".
-    static const unsigned char empty[1] = {0};
-    *raw = XLENGTH(file) ? RAW(file) : empty;
-    *raw_len = (size_t) XLENGTH(file);
-  } else {
-    *path = string_arg(file, "file");
-  }
-}
-
-static SEXP parquet_info(SEXP file) {
-  const char *path;
-  const unsigned char *raw;
-  size_t raw_len;
-  file_arg(file, &path, &raw, &raw_len);
-  SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
-  char err[4096] = "";
-  return finish(dtaparser_parquet_info_rs(path, raw, raw_len, holder, err, sizeof err), holder, err);
-}
-
-// options: an integer vector c(int64, timestamps, nested, decimal), as
-// parquet_r.rs's dtaparser_parquet_read_rs takes them; cols NULL or
-// column names. When cols has a "prefer" attribute (the name of the
-// variable that held them), a column of that name, if the file has one,
-// is read instead, as tidyselect would pick it.
-static SEXP parquet_read(SEXP file, SEXP cols, SEXP skip, SEXP n_max, SEXP options) {
-  const char *path;
-  const unsigned char *raw;
-  size_t raw_len;
-  file_arg(file, &path, &raw, &raw_len);
-  if (!Rf_isNull(cols) && TYPEOF(cols) != STRSXP) Rf_error("columns must be names");
-  if (TYPEOF(cols) == STRSXP)
-    for (R_xlen_t i = 0; i < XLENGTH(cols); i++)
-      if (STRING_ELT(cols, i) == NA_STRING) Rf_error("column names must not be NA");
-  if (TYPEOF(options) != INTSXP || XLENGTH(options) != 4) Rf_error("internal: read options must be 4 integers");
-  double s = Rf_asReal(skip), n = Rf_asReal(n_max);
-  if (ISNAN(s) || s < 0 || ISNAN(n) || n < 0) Rf_error("skip and n_max must be numbers >= 0");
-  const int *o = INTEGER(options);
-  const char *prefer = NULL;
-  if (TYPEOF(cols) == STRSXP) {
-    SEXP p = Rf_getAttrib(cols, Rf_install("prefer"));
-    if (Rf_isString(p) && XLENGTH(p) == 1 && STRING_ELT(p, 0) != NA_STRING) prefer = Rf_translateCharUTF8(STRING_ELT(p, 0));
-  }
-  SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
-  char err[4096] = "";
-  return finish(dtaparser_parquet_read_rs(path, raw, raw_len, cols, prefer, s, n, o[0], o[1], o[2], o[3],
-                                          threads_option(), holder, err, sizeof err),
-                holder, err);
-}
-
-// options: list(compression, compression_level (NULL or a number),
-// row_group_size (NULL or a number), missing_letters).
-static SEXP parquet_write(SEXP file, SEXP spec, SEXP options) {
-  const char *p = string_arg(file, "file");
-  if (TYPEOF(spec) != VECSXP || XLENGTH(spec) < 1 || TYPEOF(VECTOR_ELT(spec, 0)) != VECSXP)
-    Rf_error("internal: the write spec must be a list starting with the columns");
-  if (TYPEOF(options) != VECSXP || XLENGTH(options) != 4) Rf_error("internal: write options must be a list of 4");
-  const char *compression = string_arg(VECTOR_ELT(options, 0), "compression");
-  SEXP lv = VECTOR_ELT(options, 1), rg = VECTOR_ELT(options, 2);
-  int has_level = !Rf_isNull(lv), level = has_level ? Rf_asInteger(lv) : 0;
-  if (has_level && level == NA_INTEGER) Rf_error("compression_level must be a whole number");
-  double rows = Rf_isNull(rg) ? R_PosInf : Rf_asReal(rg);
-  int letters = Rf_asLogical(VECTOR_ELT(options, 3));
-  if (letters == NA_LOGICAL) Rf_error("missing_letters must be TRUE or FALSE");
-  // As for save_dta: data columns that are packed stay packed; every
-  // other vector, inside lists too, is materialised before Rust borrows
-  // it, since the writer's threads read it.
-  SEXP columns = VECTOR_ELT(spec, 0), unused;
-  for (R_xlen_t i = 0; i < XLENGTH(columns); i++) {
-    SEXP col = VECTOR_ELT(columns, i);
-    if (dtaparser_packed_parts(col, &unused, &unused, &unused) == 0) materialize(col);
-  }
-  for (R_xlen_t i = 1; i < XLENGTH(spec); i++) materialize(VECTOR_ELT(spec, i));
-  char err[4096] = "";
-  int status = dtaparser_parquet_write_rs(p, spec, compression, level, has_level, rows, letters, threads_option(), err,
-                                          sizeof err);
-  if (status == 2) R_ContinueUnwind(token);
-  if (status == 1) Rf_error("%s", err);
-  return R_NilValue;
-}
-
 // The letter of a tagged NA for .a to .z, or 0: R's NA (low word 1954)
 // with a letter in bits 32 to 39, as lib.rs writes them.
 static char letter_of(double x) {
@@ -473,14 +365,11 @@ static const R_CallMethodDef routines[] = {
   {"dta_write", (DL_FUNC) &write, 2},
   {"dta_has_letters", (DL_FUNC) &has_letters, 1},
   {"dta_na_tag", (DL_FUNC) &na_tag, 1},
-  {"dta_parquet_info", (DL_FUNC) &parquet_info, 1},
-  {"dta_parquet_read", (DL_FUNC) &parquet_read, 5},
-  {"dta_parquet_write", (DL_FUNC) &parquet_write, 3},
   {"dta_missing_rank", (DL_FUNC) &missing_rank, 1},
   {NULL, NULL, 0}
 };
 
-// dtatools and datakit refuse to run against a dtaparser whose number
+// dtatools (and datakit, while it was here) refuse to run against a dtaparser whose number
 // differs from the one they were built for. Bump it when a callable
 // changes. 2: dtaparser_write went (dtatools calls save_dta) and
 // dtaparser_fixed_width came (datakit's read_fixed_width). 3:
@@ -493,9 +382,11 @@ static const R_CallMethodDef routines[] = {
 // dtaparser_parquet_read_arrow, dtaparser_dta_read_arrow,
 // dtaparser_parquet_write_arrow, dtaparser_dta_write_arrow and
 // dtaparser_fixed_width_dta came (datakit's polars functions, plan 0025).
-// 5: they went again, with datakit's polars functions.
+// 5: they went again, with datakit's polars functions. 6:
+// dtaparser_parquet_read, dtaparser_parquet_write and
+// dtaparser_parquet_info went, with datakit (ADR 0049).
 static int abi(void) {
-  return 5;
+  return 6;
 }
 
 void R_init_dtaparser(DllInfo *dll) {
@@ -506,9 +397,6 @@ void R_init_dtaparser(DllInfo *dll) {
   R_RegisterCCallable("dtaparser", "dtaparser_meta", (DL_FUNC) &meta);
   R_RegisterCCallable("dtaparser", "dtaparser_read", (DL_FUNC) &read);
   R_RegisterCCallable("dtaparser", "dtaparser_dictionary", (DL_FUNC) &dtaparser_dictionary);
-  R_RegisterCCallable("dtaparser", "dtaparser_parquet_info", (DL_FUNC) &parquet_info);
-  R_RegisterCCallable("dtaparser", "dtaparser_parquet_read", (DL_FUNC) &parquet_read);
-  R_RegisterCCallable("dtaparser", "dtaparser_parquet_write", (DL_FUNC) &parquet_write);
   R_registerRoutines(dll, NULL, routines, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);
   R_forceSymbols(dll, TRUE);

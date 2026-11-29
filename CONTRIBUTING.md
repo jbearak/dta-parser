@@ -30,11 +30,9 @@ people and by coding agents alike:
 | path | what | language |
 |---|---|---|
 | `crates/dta` | the format: reader (releases 104 to 119) and release 118 writer | Rust |
-| `crates/parquet` | Parquet with a dta profile (plan 0018, [ADR 0033](docs/adr/0033-parquet-with-a-dta-profile.md)): reader and writer over `crates/dta`'s `Source` | Rust |
 | `crates/dta-ffi` | the WebAssembly interface for the npm package | Rust |
 | `r/dtaparser` | the R package for standard R types; the bridge to the core is in its `src/rust` | R, Rust, C |
-| `r/datakit` | the R package for data preparation: `:=`, and Parquet's `read_parquet` and `save_parquet`; reaches the core through dtaparser ([ADR 0032](docs/adr/0032-datakit.md)) | R, C |
-| `r/dtatools` | the R package with Stata's rules; reads and writes through dtaparser, takes `:=` from datakit ([ADR 0016](docs/adr/0016-dtaparser-under-dtatools.md)) | R, C |
+| `r/dtatools` | the R package with Stata's rules; reads and writes through dtaparser ([ADR 0016](docs/adr/0016-dtaparser-under-dtatools.md)) | R, C |
 | `js` | the npm package `@jbearak/dta-parser`, over its WebAssembly module | TypeScript |
 | `compat` | fixtures and what other readers make of them | |
 | `bench` | benchmarks | |
@@ -57,17 +55,6 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-**Parquet compatibility** (Python with pyarrow, pandas, polars and
-duckdb; R with arrow, nanoparquet, haven and jsonlite): other tools read back
-what `crates/parquet` writes. `compat/parquet/README.md` says how the
-fixtures are made.
-
-```sh
-cargo run -p dta-parquet --example samples -- /tmp/parquet
-python3 compat/parquet/readback.py /tmp/parquet
-Rscript compat/parquet/readback.R /tmp/parquet
-```
-
 `cargo deny check licenses` checks the licences of the crates the
 workspace uses against `deny.toml`.
 
@@ -80,15 +67,13 @@ cd js && npm ci && npm run build && npm test
 ```
 
 **R packages** (R 4.2 or later, with testthat, haven, readstata13 and
-dplyr for the tests). datakit imports dtaparser, and dtatools imports
-both, so install them in this order:
+dplyr for the tests). dtatools imports dtaparser, so install them in
+this order:
 
 ```sh
 R CMD INSTALL r/dtaparser
-R CMD INSTALL r/datakit
 R CMD INSTALL r/dtatools
 Rscript -e 'testthat::test_dir("r/dtaparser/tests/testthat", package = "dtaparser", load_package = "installed")'
-Rscript -e 'testthat::test_dir("r/datakit/tests/testthat", package = "datakit", load_package = "installed")'
 Rscript -e 'testthat::test_dir("r/dtatools/tests/testthat", package = "dtatools", load_package = "installed")'
 ```
 
@@ -102,16 +87,14 @@ the same file; keep the two identical.
 
 `scripts/build-r-package.sh` makes the source tarballs that CI
 installs. dtaparser carries a committed copy of the Rust core in
-`r/dtaparser/src/rust/dta` and `r/dtaparser/src/rust/parquet`, so it installs from GitHub without the
-rest of the repository. Its `configure` refreshes the copies from
-`crates/dta` and `crates/parquet` whenever it runs in a
-checkout; commit the result with any change to
-the core, or CI fails. The tarball also carries the crates.io crates
-the Parquet core uses (`src/rust/vendor.tar.xz`), so it builds with no
-network; an install from GitHub fetches them.
+`r/dtaparser/src/rust/dta`, so it installs from GitHub without the
+rest of the repository. Its `configure` refreshes the copy from
+`crates/dta` whenever it runs in a checkout; commit the result with any
+change to the core, or CI fails. The core uses no crates from
+crates.io, so it builds with no network.
 
-To release the R packages, set the three DESCRIPTIONs to the new
-version (datakit's and dtatools' `Imports` name the versions they need)
+To release the R packages, set the two DESCRIPTIONs to the new
+version (dtatools' `Imports` names the dtaparser version it needs)
 and push a tag
 `r-v<version>` on main. The r-packages workflow builds binaries for
 macOS, Windows and Ubuntu, publishes them with the source packages as
@@ -121,8 +104,8 @@ same files.
 ## Documentation
 
 User documentation lives in `README.md`, `docs/guide/` (concepts, for
-both languages) and one page per package: `docs/r.md` (dtatools and
-datakit), `docs/dtaparser.md` and `docs/typescript.md`. The API
+both languages) and one page per package: `docs/r.md` (dtatools),
+`docs/dtaparser.md` and `docs/typescript.md`. The API
 reference is in the code: roxygen comments (R) and TSDoc (TypeScript).
 
 ### Every example runs
@@ -167,7 +150,7 @@ R CMD INSTALL r/dtatools
 Rscript -e 'roxygen2::roxygenise("r/dtatools", roclets = "rd", load_code = roxygen2::load_installed)'
 ```
 
-The same commands with `r/dtaparser` or `r/datakit` regenerate theirs.
+The same commands with `r/dtaparser` regenerate its pages.
 
 `roclets = "rd"` leaves `NAMESPACE` alone; it is written by hand.
 

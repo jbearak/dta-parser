@@ -74,10 +74,9 @@ and labels; use \code{dplyr::if_else()}.
 codes with no attributes, \code{.a} to \code{.z} kept; \code{unclass(x)} keeps
 \code{labels} and \code{label}. \code{as.integer(x)} is an error when \code{x} holds \code{.a}
 to \code{.z} or fractions. \code{x[i] <- value} casts into \code{x}'s type, so a
-fraction into integer codes is an error there; datakit's \code{d[i, x] := value}
-widens the codes to double instead. A label assigns its code, as in
-\code{x[i] <- "No"}, \code{if_else(cond, "No", x)} or \code{d[i, x] := "Refused"}; a
-string that labels no code, or two, is an error.
+fraction into integer codes is an error there. A label assigns its
+code, as in \code{x[i] <- "No"} or \code{if_else(cond, "No", x)}; a string that
+labels no code, or two, is an error.
 \code{dplyr::recode()} has no method
 for the class; use \code{dplyr::case_match()}.
 }

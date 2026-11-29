@@ -72,11 +72,10 @@ test_that("every R example in the docs runs", {
 })
 
 # dtatools' exports are documented in docs/r.md, dtaparser's in
-# docs/dtaparser.md, and datakit's, which re-export dtaparser's, in either.
+# docs/dtaparser.md.
 test_that("every export has a help page and appears on its package's page", {
   doc_files()  # skips outside a checkout
-  pages <- list(dtatools = doc_page("r.md"), dtaparser = doc_page("dtaparser.md"),
-                datakit = paste(doc_page("r.md"), doc_page("dtaparser.md")))
+  pages <- list(dtatools = doc_page("r.md"), dtaparser = doc_page("dtaparser.md"))
   page <- pages$dtatools
   for (name in sort(getNamespaceExports("dtatools"))) {
     expect(length(utils::help(name, package = "dtatools")) > 0, paste("no help page for", name))
@@ -84,7 +83,7 @@ test_that("every export has a help page and appears on its package's page", {
     expect(grepl(paste0("`", name, "("), page, fixed = TRUE) || grepl(paste0("`", name, "`"), page, fixed = TRUE),
            paste("docs/r.md does not mention", name))
   }
-  for (pkg in c("dtaparser", "datakit")) {
+  for (pkg in "dtaparser") {
     page <- pages[[pkg]]
     for (name in sort(getNamespaceExports(pkg))) {
       expect(length(utils::help(name, package = (pkg))) > 0, paste0("no help page for ", pkg, "'s ", name))
