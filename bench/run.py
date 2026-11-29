@@ -474,7 +474,8 @@ def ratio(fam_files, out, lang, reader, task, measure):
     for f in fam_files:
         m = load(out, f, lang, reader, task)
         theirs, ours = stats(m)[i], stats(load(out, f, lang, "ours", task))[i]
-        if measure == "cpu" and lang == "R" and any(x is not None and x < 0.001 for x in (theirs, ours)):
+        # Rounded first: R's samples are differences of millisecond counts.
+        if measure == "cpu" and lang == "R" and any(x is not None and round(x, 6) < 0.001 for x in (theirs, ours)):
             # R's proc.time() counts whole milliseconds.
             missing["under 1 ms"] = missing.get("under 1 ms", 0) + 1
             continue
@@ -718,7 +719,11 @@ def write_report(files, out):
     if surveys and README_START in text and README_END in text:
         head, rest = text.split(README_START, 1)
         _, tail = rest.split(README_END, 1)
-        n_nsfg, n_dhs = len(by_family["nsfg"]), len(by_family["dhs"])
+        # Files with a full read by ours in each language: what the table covers.
+        def measured(fam):
+            return sum(all(stats(load(out, f, lang, "ours", 1))[0] is not None for lang in LANGS)
+                       for f in by_family[fam])
+        n_nsfg, n_dhs = measured("nsfg"), measured("dhs")
         caption = (f"*Each other reader's number over ours: the geometric mean over the {n_nsfg} NSFG and "
                    f"{n_dhs} DHS files, so 10× means ten times as long, or ten times the memory. Ours is "
                    "dtaparser in R and @jbearak/dta-parser in TypeScript. Times are of the read call alone; "
