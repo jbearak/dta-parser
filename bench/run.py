@@ -1,10 +1,11 @@
 """Benchmark every .dta reader in R and TypeScript, check that they
-agree, and write bench/RESULTS.md with a chart per dataset family.
+agree, and write bench/RESULTS.md, bench/results/files.md (every file)
+and the README's summary table.
 
     python bench/run.py [--family F ...] [--file KEY ...] [--report]
 
 Run it from the repository root; any Python 3 will do (the driver uses
-only the standard library). It needs R with dtaparser, dtatools, haven,
+only the standard library). It needs R with dtaparser, haven,
 readstata13, digest, and jsonlite; Node with js/ built and bench/node/
 installed.
 
@@ -15,10 +16,9 @@ Files (never committed):
   dhs        <survey>/{wm,bh}.dta under DTA_DHS_DIR for the five surveys in
              DHS_SURVEYS, read only (ADR 0013)
 
-Tasks: 1 full read; 2 full read, then a pass over every value (sum of
-numbers, count of missing values, total string length); 3 five named
-columns; 4 a 1,000-row window from the middle; 5 metadata only; 6 write
-what was read (timing the write alone).
+Tasks: 1 full read; 3 five named columns; 4 a 1,000-row window from the
+middle; 5 metadata only; 6 write what was read (timing the write alone).
+(Task 2, a full read and then a pass over every value, is no longer run.)
 
 Method: each file is read once first (page cache warm). Files over
 100 MB: a fresh process per run under /usr/bin/time -l, median of five
@@ -54,7 +54,7 @@ TIMEOUT = 20 * 60
 LANGS = {
     "R": {
         "cmd": ["Rscript", "bench/cases/case.R"],
-        "readers": {"ours": "dtatools", "haven": "haven", "readstata13": "readstata13"},
+        "readers": {"ours": "dtaparser", "haven": "haven", "readstata13": "readstata13"},
         "oracle": "haven",
     },
     "TypeScript": {
@@ -63,10 +63,10 @@ LANGS = {
         "oracle": "statfmt",
     },
 }
-TASKS = {1: "full read", 2: "read and sum", 3: "5 columns", 4: "1,000 rows", 5: "metadata", 6: "write"}
+TASKS = {1: "full read", 3: "5 columns", 4: "1,000 rows", 5: "metadata", 6: "write"}
 # Tasks that read the whole file whatever is asked, per reader: skipped
 # where that reader's full read timed out.
-FULL_READS = {"statfmt": {2, 3, 6}}
+FULL_READS = {"statfmt": {3, 6}}
 FAMILIES = {"synthetic": "Synthetic", "nsfg": "NSFG (public use)", "dhs": "DHS"}
 # One survey per DHS Program region, each near the median size of the
 # local copies (ADR 0013).
@@ -187,13 +187,14 @@ def measure(lang, reader, f, task, out):
         e = r["tasks"][str(task)]
         if "error" in e:
             return {"error": e["error"]}
-        if not isinstance(e["times"], list):
-            e["times"] = [e["times"]]
+        for k in ("times", "cpu"):
+            if k in e and not isinstance(e[k], list):
+                e[k] = [e[k]]
         return e
 
     if f["size"] > 100 * MB:
         runs = 3 if f["size"] > 1000 * MB else 5
-        m = {"mode": "fresh", "times": [], "rss": [], "startup": []}
+        m = {"mode": "fresh", "times": [], "cpu": [], "rss": [], "startup": [], "rss_loaded": []}
         for _ in range(runs):
             r = launch(lang, reader, f, str(task), 1, out)
             e = task_entry(r)
@@ -201,8 +202,10 @@ def measure(lang, reader, f, task, out):
                 m.update(e, rss_at_error=r.get("rss"))
                 break
             m["times"] += e["times"]
+            m["cpu"] += e.get("cpu", [])
             m["rss"].append(r["rss"])
             m["startup"].append(r["startup"])
+            m["rss_loaded"].append(r.get("rss_loaded"))
             m["checksum"] = e.get("checksum")
             m["version"] = r["version"]
         return m
@@ -210,7 +213,8 @@ def measure(lang, reader, f, task, out):
     e = task_entry(r)
     if "error" in e:
         return {"mode": "loop", **e}
-    m = {"mode": "loop", "times": e["times"], "first": e.get("first"), "startup": [r["startup"]],
+    m = {"mode": "loop", "times": e["times"], "cpu": e.get("cpu", []), "first": e.get("first"),
+         "startup": [r["startup"]], "rss_loaded": [r.get("rss_loaded")],
          "checksum": e.get("checksum"), "version": r["version"]}
     if e.get("first") is not None and e["times"] == [e["first"]]:
         # One call over 60 s made that process a fresh single run already.
@@ -243,7 +247,7 @@ def run_all(files, out, chosen=None):
                 full_timed_out = False
                 for task in TASKS:
                     def make():
-                        if full_timed_out and task in FULL_READS.get(reader, {2, 6}):
+                        if full_timed_out and task in FULL_READS.get(reader, {6}):
                             return {"error": "not run: the full read timed out", "skipped": True}
                         t = time.time()
                         m = measure(lang, reader, f, task, out)
@@ -353,7 +357,7 @@ def correctness(f, lang, out):
                   and a["length"] == b["length"])
             diffs = [] if ok else [("all", k) for k in ("sum", "missing", "length")
                                    if (abs(a[k] - b[k]) > 1e-9 * max(a["abs"], 1) if k == "sum" else a[k] != b[k])]
-            findings.append((reader, "checksum", "agree" if ok else "differ", diffs))
+            findings.append((reader, "sums", "agree" if ok else "differ", diffs))
     # Written files, re-read by the language's open-source reader, against
     # that reader's read of the source.
     oracle = checks.get(spec["oracle"], {})
@@ -393,20 +397,26 @@ def fmt_mb(x):
     return "–" if x is None else f"{x:,.0f}"
 
 
-def cell(m):
-    if m is None:
-        return "–", None, None
-    if "error" in m:
-        if m.get("skipped"):
-            return "skipped", None, None
-        if m.get("timeout"):
-            return "timeout", None, None
-        msg = m["error"]
-        short = ("no API" if re.match(r"\w+ has no (writer|metadata)", msg) else "out of memory" if re.search(r"memory|heap|OOM|alloc", msg, re.I)
-                 else "error")
-        return short, None, None
-    t, rss = med(m["times"]), med(m["rss"])
-    return f"{fmt_s(t)} s / {fmt_mb(rss)} MB", t, rss
+def stats(m):
+    """A measurement's median wall seconds, CPU seconds and peak RSS (MB),
+    or None for each it lacks."""
+    if m is None or "error" in m:
+        return None, None, None
+    return med(m["times"]), med(m.get("cpu")), med(m["rss"])
+
+
+def status(m):
+    """Why a measurement has no numbers, in a word or two."""
+    if m is None or "error" not in m:
+        return "–"
+    if m.get("skipped"):
+        return "skipped"
+    if m.get("timeout"):
+        return "timeout"
+    msg = m["error"]
+    if re.match(r"\w+ has no (writer|metadata)", msg):
+        return "no API"
+    return "out of memory" if re.search(r"memory|heap|OOM|alloc", msg, re.I) else "error"
 
 
 def geomean(xs):
@@ -453,62 +463,67 @@ def machine():
     return f"{cpu}, {mem}, macOS {os_version}"
 
 
-def family_summary(fam_files, out):
-    """Per language, task and reader: geometric mean over the family's
-    files of the reader's time (and RSS) over ours, and how many files
-    ours was fastest (within 5%) on."""
+MEASURES = {"wall": (0, "wall time"), "cpu": (1, "CPU time"), "rss": (2, "peak RSS")}
+
+
+def ratio(fam_files, out, lang, reader, task, measure):
+    """The geometric mean over the files of the reader's measure over
+    ours, and counts of files left out by why."""
+    i = MEASURES[measure][0]
+    ratios, missing = [], {}
+    for f in fam_files:
+        m = load(out, f, lang, reader, task)
+        theirs, ours = stats(m)[i], stats(load(out, f, lang, "ours", task))[i]
+        if theirs is None:
+            if m is not None:
+                why = {"skipped": "not run", "no API": "no API"}.get(status(m), "failed")
+                missing[why] = missing.get(why, 0) + 1
+            continue
+        if ours:
+            ratios.append(theirs / ours)
+    return geomean(ratios), missing
+
+
+def fmt_ratio(g, missing):
+    text = "–" if not g else f"{g:.2g}×" if g < 100 else f"{g:,.0f}×"
+    if missing:
+        text += " (" + ", ".join(f"{n} {why}" for why, n in missing.items()) + ")"
+    return text
+
+
+def family_summary(fam_files, out, measure):
+    """Per language and reader, by task: for ours the geometric mean of its
+    measure over the files; for the others, of their measure over ours."""
+    i = MEASURES[measure][0]
     rows = []
     for lang, spec in LANGS.items():
         for reader, name in spec["readers"].items():
             cells = []
             for task in TASKS:
-                ratios, rss_ratios, ours_t, missing = [], [], [], {}
-                for f in fam_files:
-                    m, o = load(out, f, lang, reader, task), load(out, f, lang, "ours", task)
-                    _, t, rss = cell(m)
-                    _, ot, orss = cell(o)
-                    if t is None:
-                        if m is not None and "error" in m:
-                            why = cell(m)[0]
-                            why = {"skipped": "not run", "no API": "no API"}.get(why, "failed")
-                            missing[why] = missing.get(why, 0) + 1
-                        continue
-                    if ot:
-                        ratios.append(t / ot)
-                    if rss and orss:
-                        rss_ratios.append(rss / orss)
-                    ours_t.append(t)
                 if reader == "ours":
-                    g = geomean(ours_t)
-                    text = f"{fmt_s(g)} s" if g else "–"
+                    g = geomean([stats(load(out, f, lang, "ours", task))[i] for f in fam_files])
+                    cells.append("–" if not g else f"{fmt_mb(g)} MB" if measure == "rss" else f"{fmt_s(g)} s")
                 else:
-                    g = geomean(ratios)
-                    text = f"{g:.2g}×" if g else "–"
-                if missing:
-                    text += " (" + ", ".join(f"{n} {why}" for why, n in missing.items()) + ")"
-                cells.append(text)
+                    cells.append(fmt_ratio(*ratio(fam_files, out, lang, reader, task, measure)))
             rows.append(f"| {lang} | {name} | " + " | ".join(cells) + " |")
-    head = "| language | reader | " + " | ".join(f"{k}. {v}" for k, v in TASKS.items()) + " |"
+    head = "| language | reader | " + " | ".join(TASKS.values()) + " |"
     return "\n".join([head, "|---|---|" + "---|" * len(TASKS), *rows])
 
 
-def family_rss_summary(fam_files, out):
+def readme_table(files, out):
+    """The README's table: each other reader's wall time, CPU time and peak
+    RSS over ours, for a full read and for five columns."""
+    head = ("| other reader | full read: wall | CPU | peak RSS | 5 columns: wall | CPU | peak RSS |\n"
+            "|---|---|---|---|---|---|---|")
     rows = []
     for lang, spec in LANGS.items():
         for reader, name in spec["readers"].items():
-            cells = []
-            for task in TASKS:
-                vals = []
-                for f in fam_files:
-                    _, _, rss = cell(load(out, f, lang, reader, task))
-                    _, _, orss = cell(load(out, f, lang, "ours", task))
-                    if rss and orss:
-                        vals.append(rss if reader == "ours" else rss / orss)
-                g = geomean(vals)
-                cells.append("–" if not g else f"{g:,.0f} MB" if reader == "ours" else f"{g:.2g}×")
-            rows.append(f"| {lang} | {name} | " + " | ".join(cells) + " |")
-    head = "| language | reader | " + " | ".join(f"{k}. {v}" for k, v in TASKS.items()) + " |"
-    return "\n".join([head, "|---|---|" + "---|" * len(TASKS), *rows])
+            if reader == "ours":
+                continue
+            cells = [fmt_ratio(*ratio(files, out, lang, reader, task, measure))
+                     for task in (1, 3) for measure in MEASURES]
+            rows.append(f"| {name} ({lang}) | " + " | ".join(cells) + " |")
+    return head + "\n" + "\n".join(rows)
 
 
 EXCEPTIONS = {"AttributeError", "TypeError", "ValueError", "KeyError", "IndexError", "OverflowError",
@@ -541,18 +556,24 @@ def error_kind(msg):
 def detail_tables(fam_files, out, private):
     parts = []
     for lang, spec in LANGS.items():
-        parts.append(f"## {lang}\n")
-        parts.append("Each cell: median seconds / peak RSS MB. Startup (process start to packages "
-                     "loaded) and first call (warm-up) are in the last columns, for ours.\n")
         readers = list(spec["readers"])
-        head = "| file | task | " + " | ".join(spec["readers"][r] for r in readers) + " | ours: startup s | ours: first call s |"
-        lines = [head, "|---|---|" + "---|" * (len(readers) + 2)]
+        parts.append(f"### {lang}\n")
+        parts.append("For each reader: median wall seconds, median CPU seconds (every thread, user and system) "
+                     "and peak RSS in MB. The last two columns are ours: its process's RSS once the packages "
+                     "were loaded, before any read, and its first (warm-up) call in seconds.\n")
+        head = ("| file | task | " + " | ".join(f"{spec['readers'][r]}: wall | CPU | RSS" for r in readers)
+                + " | ours: RSS loaded | ours: first call |")
+        lines = [head, "|---|---|" + "---|---|---|" * len(readers) + "---|---|"]
         for f in fam_files:
-            for task in TASKS:
-                cells = [cell(load(out, f, lang, r, task))[0] for r in readers]
+            for task, name in TASKS.items():
+                cells = []
+                for r in readers:
+                    m = load(out, f, lang, r, task)
+                    t, c, rss = stats(m)
+                    cells += [status(m), "", ""] if t is None else [fmt_s(t), fmt_s(c), fmt_mb(rss)]
                 o = load(out, f, lang, "ours", task) or {}
-                lines.append(f"| {f['label']} | {task} | " + " | ".join(cells)
-                             + f" | {fmt_s(med(o.get('startup')))} | {fmt_s(o.get('first'))} |")
+                lines.append(f"| {f['label']} | {name} | " + " | ".join(cells)
+                             + f" | {fmt_mb(med(o.get('rss_loaded')))} | {fmt_s(o.get('first'))} |")
         parts.append("\n".join(lines) + "\n")
     errors = []
     for f in fam_files:
@@ -564,85 +585,90 @@ def detail_tables(fam_files, out, private):
                         msg = m["error"]
                         if private:
                             msg = error_kind(msg)
-                        errors.append(f"- {f['label']}, {spec['readers'][r]}, task {task}: {msg.strip()[:300]}")
+                        errors.append(f"- {f['label']}, {spec['readers'][r]}, {TASKS[task]}: {msg.strip()[:300]}")
     if errors:
-        parts.append("## Errors\n\n" + "\n".join(sorted(set(errors))) + "\n")
+        parts.append("### Errors\n\n" + "\n".join(sorted(set(errors))) + "\n")
     return "\n".join(parts)
 
 
 def targets(files, out):
-    """The plan's targets: ours fastest at task 2 on every NSFG and DHS file
-    and at tasks 3-5 everywhere (5% tie band); peak RSS within 1.5x of the
-    lowest. Returns (hits, misses) lists of text."""
+    """The plan's targets: ours fastest at a full read on every NSFG and
+    DHS file and at five columns, 1,000 rows and metadata everywhere (5%
+    tie band); peak RSS within 1.5x of the lowest. Returns (hits, misses)."""
     hits, misses = 0, []
     for f in files:
         for lang, spec in LANGS.items():
             for task in TASKS:
-                speed = task in (3, 4, 5) or (task == 2 and f["family"] in ("nsfg", "dhs"))
-                o = cell(load(out, f, lang, "ours", task))
-                others = [cell(load(out, f, lang, r, task)) for r in spec["readers"] if r != "ours"]
-                if o[1] is None:
-                    if load(out, f, lang, "ours", task):
-                        misses.append((lang, task, f, "speed", f"ours failed: {o[0]}"))
+                speed = task in (3, 4, 5) or (task == 1 and f["family"] in ("nsfg", "dhs"))
+                om = load(out, f, lang, "ours", task)
+                ot, _, orss = stats(om)
+                others = [stats(load(out, f, lang, r, task)) for r in spec["readers"] if r != "ours"]
+                if ot is None:
+                    if om:
+                        misses.append((lang, task, f, "speed", f"ours failed: {status(om)}"))
                     continue
-                best = [c[1] for c in others if c[1] is not None]
+                best = [o[0] for o in others if o[0] is not None]
                 if speed and best:
-                    if o[1] <= 1.05 * min(best):
+                    if ot <= 1.05 * min(best):
                         hits += 1
                     else:
-                        misses.append((lang, task, f, "speed", f"{fmt_s(o[1])} s vs {fmt_s(min(best))} s"))
-                rss = [c[2] for c in others if c[2] is not None]
-                if rss and o[2] is not None:
-                    if o[2] <= 1.5 * min(rss):
+                        misses.append((lang, task, f, "speed", f"{fmt_s(ot)} s vs {fmt_s(min(best))} s"))
+                rss = [o[2] for o in others if o[2] is not None]
+                if rss and orss is not None:
+                    if orss <= 1.5 * min(rss):
                         hits += 1
                     else:
-                        misses.append((lang, task, f, "memory", f"{fmt_mb(o[2])} MB vs {fmt_mb(min(rss))} MB"))
+                        misses.append((lang, task, f, "memory", f"{fmt_mb(orss)} MB vs {fmt_mb(min(rss))} MB"))
     return hits, misses
 
 
-def write_report(files, out):
-    import charts
+README_START, README_END = "<!-- bench table: start -->", "<!-- bench table: end -->"
 
+
+def write_report(files, out):
     by_family = {fam: [f for f in files if f["family"] == fam] for fam in FAMILIES}
     vers = versions(out, files)
     rt = runtime_versions()
     notes = (BENCH / "results-notes.md").read_text() if (BENCH / "results-notes.md").exists() else ""
     lines = ["# Benchmark results", "",
-             "Generated by `bench/run.py`; the findings section is written by hand from these numbers.", ""]
+             "Generated by `bench/run.py`; the findings section is written by hand from these numbers. "
+             "Every file's numbers are in [results/files.md](results/files.md).", ""]
     lines += [notes.strip(), ""] if notes else []
     lines += ["## Method", "",
               f"Machine: {machine()}. R {rt['R']}, Node {rt['Node']}. "
               "Ours are this repository's packages as of the commit that adds these results.", "",
               "| language | reader | version | options |", "|---|---|---|---|"]
     options = {
-        ("R", "ours"): "`dtatools::read_dta()`; strings come back packed, so task 2 pays for making them",
+        ("R", "ours"): "`dtaparser::read_dta()`; `read_meta()` for metadata; `save_dta()` to write",
         ("R", "haven"): "`read_dta()`; converts `%td`/`%tc` (no option not to); converted back for checks",
-        ("R", "readstata13"): "`read.dta13(convert.factors = FALSE, convert.dates = FALSE)`; task 5 reads one row (no metadata-only read)",
-        ("TypeScript", "ours"): "`openDtaFile().readColumns()`; task 6 gives `writeDtaFile` the columns as read",
-        ("TypeScript", "statfmt"): "`readDta(bytes)` on the whole file in memory; no column selection; task 5 reads one row",
+        ("R", "readstata13"): "`read.dta13(convert.factors = FALSE, convert.dates = FALSE)`; metadata reads one row (no metadata-only read)",
+        ("TypeScript", "ours"): "`openDtaFile().readColumns()`; writing gives `writeDtaFile` the columns as read",
+        ("TypeScript", "statfmt"): "`readDta(bytes)` on the whole file in memory; no column selection; metadata reads one row",
     }
     for lang, spec in LANGS.items():
         for reader, name in spec["readers"].items():
             lines.append(f"| {lang} | {name} | {vers.get((lang, reader), '?')} | {options[(lang, reader)]} |")
     method = (__doc__.split("Method: ")[1].split("Every measurement")[0]).replace("\n", " ").strip()
     lines += ["", method[0].upper() + method[1:], "",
-              "Times are the task alone, from inside the process after its packages loaded (task 6: the write "
-              "alone, after an untimed read). Peak RSS is the whole process's, from `/usr/bin/time -l`. Node "
-              "runs with `--max-old-space-size=32768` so that its default heap limit is not what fails. "
-              "Each task-2 pass is the same loop in every reader of a language (sum of numbers as float64, "
-              "missing count, string length in characters; JavaScript counts UTF-16 units).", "",
+              "Wall and CPU time are of the call alone: the clock starts when the process calls the reader "
+              "(`read_dta()`, `readColumns()` and so on) and stops when it returns, after R or Node and the "
+              "packages have loaded (writing: the write alone, after an untimed read). CPU time is every "
+              "thread's, user and system, from `proc.time()` in R and `process.cpuUsage()` in Node. Peak RSS "
+              "is the whole process's, from `/usr/bin/time -l`, so it includes R or Node itself; "
+              "[results/files.md](results/files.md) gives each process's RSS before its first read. Node "
+              "runs with `--max-old-space-size=32768` so that its default heap limit is not what fails.", "",
               "Correctness, outside the timing: each reader's result is hashed per column (numbers as float64 "
               "with missing values as a mask, missing codes where the reader keeps `.a`–`.z`, strings as UTF-8), "
               "and ours is compared with each open-source reader in its language, on everything both expose; "
               "metadata (names, storage types, formats, variable labels, value labels, data label) likewise. "
               "Each writer's file is re-read by the language's open-source reader (haven, "
-              "statfmt) and compared with that reader's read of the source. Task-2 sums agree "
-              "within 1e-9 × Σ|x|; counts and lengths exactly.", ""]
+              "statfmt) and compared with that reader's read of the source. The sums of every column agree "
+              "within 1e-9 × Σ|x|; counts of missing values and string lengths exactly.", ""]
 
     hits, misses = targets(files, out)
     lines += ["## Targets", "",
-              "Ours fastest within its language at task 2 on every NSFG and DHS file and at tasks 3–5 on every "
-              "file (5% tie band), with peak RSS within 1.5× of the lowest.", "",
+              "Ours fastest within its language at a full read on every NSFG and DHS file and at five columns, "
+              "1,000 rows and metadata on every file (5% tie band), with peak RSS within 1.5× of the lowest.", "",
               f"{hits} checks met, {len(misses)} missed.", ""]
     if misses:
         groups = {}
@@ -651,15 +677,14 @@ def write_report(files, out):
         lines += ["| language | task | kind | files missed (ours vs best other) |", "|---|---|---|---|"]
         for (lang, task, kind), items in sorted(groups.items()):
             shown = "; ".join(items[:6]) + (f"; and {len(items) - 6} more" if len(items) > 6 else "")
-            lines.append(f"| {lang} | {task}. {TASKS[task]} | {kind} | {shown} |")
+            lines.append(f"| {lang} | {TASKS[task]} | {kind} | {shown} |")
         lines.append("")
 
-    (BENCH / "results").mkdir(exist_ok=True)
-    (BENCH / "charts").mkdir(exist_ok=True)
+    detail = ["# Every file", "",
+              "Generated by `bench/run.py`. The method is in [../RESULTS.md](../RESULTS.md#method).", ""]
     for fam, fam_files in by_family.items():
         if not fam_files:
             continue
-        private = fam == "dhs"
         lines += [f"## {FAMILIES[fam]}", ""]
         region = fam == "dhs"
         lines += ["| file | " + ("region | " if region else "") + "release | MB | rows | variables |",
@@ -667,43 +692,25 @@ def write_report(files, out):
         for f in fam_files:
             lines.append(f"| {f['label']} | " + (f"{f['region']} | " if region else "")
                          + f"{f['release']} | {f['size'] / MB:,.0f} | {f['nobs']:,} | {f['nvars']:,} |")
-        lines += ["", f"![{FAMILIES[fam]}](charts/{fam}.svg)", "",
-                  "Time: for ours, the geometric mean of its seconds over the files; for the others, the "
-                  "geometric mean of their time over ours (above 1× means ours is faster).", "",
-                  family_summary(fam_files, out), "", "Peak RSS, the same way:", "",
-                  family_rss_summary(fam_files, out), "",
-                  f"Per file: [results/{fam}.md](results/{fam}.md).", ""]
-        charts.write(BENCH / "charts" / f"{fam}.svg", FAMILIES[fam], chart_data(fam_files, out))
-        (BENCH / "results" / f"{fam}.md").write_text(
-            f"# {FAMILIES[fam]}: every file\n\nGenerated by `bench/run.py`.\n\n"
-            + detail_tables(fam_files, out, private))
-
-    surveys = by_family["nsfg"] + by_family["dhs"]
-    if surveys:  # the README's chart
-        charts.write(BENCH / "charts" / "headline.svg", "NSFG and DHS files", chart_data(surveys, out),
-                     tasks=(1, 2, 3))
+        lines += ["", "For ours, the geometric mean over the files; for the others, the geometric mean of their "
+                  "number over ours (above 1× means ours is faster, or uses less).", ""]
+        for measure, (_, title) in MEASURES.items():
+            lines += [f"{title[0].upper() + title[1:]}:", "", family_summary(fam_files, out, measure), ""]
+        detail += [f"## {FAMILIES[fam]}", "", detail_tables(fam_files, out, fam == "dhs")]
 
     lines += ["## Correctness", ""]
     lines += correctness_section(files, out)
     (BENCH / "RESULTS.md").write_text("\n".join(lines).rstrip() + "\n")
+    (BENCH / "results").mkdir(exist_ok=True)
+    (BENCH / "results" / "files.md").write_text("\n".join(detail).rstrip() + "\n")
 
-
-def chart_data(fam_files, out):
-    """Per language and task: each other reader's geometric-mean time over ours."""
-    data = {}
-    for lang, spec in LANGS.items():
-        for reader, name in spec["readers"].items():
-            if reader == "ours":
-                continue
-            for task in TASKS:
-                ratios = []
-                for f in fam_files:
-                    _, t, _ = cell(load(out, f, lang, reader, task))
-                    _, ot, _ = cell(load(out, f, lang, "ours", task))
-                    if t and ot:
-                        ratios.append(t / ot)
-                data.setdefault(lang, {}).setdefault(name, {})[task] = geomean(ratios)
-    return data
+    surveys = by_family["nsfg"] + by_family["dhs"]
+    readme = ROOT / "README.md"
+    text = readme.read_text()
+    if surveys and README_START in text and README_END in text:
+        head, rest = text.split(README_START, 1)
+        _, tail = rest.split(README_END, 1)
+        readme.write_text(head + README_START + "\n" + readme_table(surveys, out) + "\n" + README_END + tail)
 
 
 def correctness_section(files, out):

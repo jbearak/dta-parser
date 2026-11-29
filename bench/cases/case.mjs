@@ -19,6 +19,10 @@ const ours = reader === "ours" ? require("../../js/dist/node.js") : null;
 // The checks re-read written files with statfmt.
 const statfmt = reader === "statfmt" || tasks === "check" ? await import(path.join(here, "../node/node_modules/@irbisadm/statfmt/dist/index.js")) : null;
 const loaded = Date.now() / 1000;
+// The process's resident memory once its packages are loaded, in MB.
+const rssLoaded = process.memoryUsage().rss / 1e6;
+// CPU seconds of every thread in the process, user and system.
+const cpu = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1e6; };
 
 const version = reader === "ours"
   ? JSON.parse(fs.readFileSync(path.join(here, "../../js/package.json"))).version
@@ -153,21 +157,22 @@ function runTask(task) {
     const write = r.prepare(file, result);
     const dst = path.join(tmp, `w${process.pid}.dta`);
     globalThis.gc?.();
-    const t = performance.now();
+    const t = performance.now(), c0 = cpu();
     write(dst);
-    const elapsed = (performance.now() - t) / 1000;
+    const elapsed = (performance.now() - t) / 1000, used = cpu() - c0;
     fs.rmSync(dst, { force: true });
-    return [elapsed, null];
+    return [elapsed, null, used];
   }
   globalThis.gc?.();
-  const t = performance.now();
+  const t = performance.now(), c0 = cpu();
   let out = null;
   if (task === 1) r.read(file);
   else if (task === 2) out = checksum(r.read(file));
   else if (task === 3) r.five(file, cols);
   else if (task === 4) r.window(file, skip, n);
   else if (task === 5) r.meta(file);
-  return [(performance.now() - t) / 1000, out];
+  const elapsed = (performance.now() - t) / 1000;
+  return [elapsed, out, cpu() - c0];
 }
 
 // Correctness: each column as a hash of its canonical cells.
@@ -268,7 +273,7 @@ function check() {
   return out;
 }
 
-const report = { loaded, version };
+const report = { loaded, rss_loaded: rssLoaded, version };
 if (tasks === "check") {
   report.check = check();
 } else {
@@ -277,15 +282,18 @@ if (tasks === "check") {
     const entry = {};
     try {
       entry.times = [];
+      entry.cpu = [];
       let nRuns = runs;
       if (runs > 1) {
-        [entry.first, entry.checksum] = runTask(task);
+        let firstCpu;
+        [entry.first, entry.checksum, firstCpu] = runTask(task);
         // Too slow to repeat: the one run counts.
-        if (entry.first > BUDGET) [entry.times, nRuns] = [[entry.first], 0];
+        if (entry.first > BUDGET) [entry.times, entry.cpu, nRuns] = [[entry.first], [firstCpu], 0];
       }
       for (let i = 0; i < nRuns; i++) {
-        const [seconds, sum] = runTask(task);
+        const [seconds, sum, used] = runTask(task);
         entry.times.push(seconds);
+        entry.cpu.push(used);
         entry.checksum = sum;
         if (entry.times.length >= 3 && entry.times.reduce((a, b) => a + b) > BUDGET) break;
       }
