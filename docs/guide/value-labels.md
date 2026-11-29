@@ -37,7 +37,8 @@ and the R recipe makes a code with no label `NA` unless you keep it as
 text. dtaparser's `read_dta(factors = TRUE)` makes a factor of a column
 with a label on a nonmissing code and keeps its unlabelled codes as
 levels named by their number; a column labelled only on missing values
-stays a labelled number.
+stays a labelled number, unless it is a date column, which becomes a
+`Date` or `POSIXct` and drops those labels ([dates](dates.md)).
 
 ## Writing them
 

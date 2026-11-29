@@ -3,8 +3,8 @@
 Read and write Stata `.dta` files from R and TypeScript, with one
 implementation of the format underneath both.
 
-- **Reads every release from 104 to 119** that Stata has written (the
-  list is in [releases](docs/guide/releases.md)), from either byte order, and
+- **Reads releases 104 to 119** (the eleven in
+  [releases](docs/guide/releases.md)), from either byte order, and
   **writes release 118**, which Stata 14 and later, haven, pandas and
   ReadStat read.
 - **Keeps Stata's missing values `.a` to `.z`** per value, through

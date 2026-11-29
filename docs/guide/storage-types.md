@@ -36,9 +36,10 @@ strL. See [strLs](strls.md).
 | strL holding binary | an error | an error | `Uint8Array` elements |
 
 Every number converts exactly, with one exception: dtaparser's default
-conversion of `%tc` to `POSIXct`, which counts seconds, can move a
-millisecond value by a fraction when written back (1 ms comes back as
-0.999987). Read with `dates = FALSE`, or with dtatools, when the stored
+conversion of dates to `Date` and `POSIXct` can move a value by a tiny
+fraction when written back. Whole `%td` days come back exact, but a
+`%tc` value of 1 ms comes back as 0.999987, and a fractional `%td` day
+can move too. Read with `dates = FALSE`, or with dtatools, when the stored
 numbers must stay exact. In dtatools every numeric column is a
 double vector (R integers have only one `NA`, so they could not hold
 `.a` to `.z`), and the column's `storage` attribute keeps the type from
