@@ -92,17 +92,16 @@ so on its own line it did nothing. Any other \code{[} is tibble's.
 }
 \section{Where R finds \verb{:=}}{
 
-\verb{:=} is datakit's, re-exported: it takes the left side apart and
-calls datakit's \code{colon_equals()}, whose method for dibbles is
-dtatools'. On any other data frame it follows R's rules (see
-\code{?datakit::":="}). rlang and data.table each export a \verb{:=} too, only
-to report misuse, and the package attached last is the one R finds.
-Attach dtatools after them, or, in tests that call \verb{dtatools::}
-functions without attaching it, bind it in a helper file:
-\code{`:=` <- dtatools::`:=`}. Code in a package that imports rlang's
-\verb{:=} must bind dtatools' the same way. Their own uses of \verb{:=}, such
-as data.table's \code{dt[, b := 1]} or dplyr's \code{mutate(d, !!nm := 1)},
-keep working, as they read \verb{:=} without calling it.
+\verb{:=} works on dibbles only; on another data frame it is an error
+that says to make one with \code{\link[=as_dibble]{as_dibble()}}. rlang and data.table each
+export a \verb{:=} too, only to report misuse, and the package attached
+last is the one R finds. Attach dtatools after them, or, in tests
+that call \verb{dtatools::} functions without attaching it, bind it in a
+helper file: \code{`:=` <- dtatools::`:=`}. Code in a package that
+imports rlang's \verb{:=} must bind dtatools' the same way. Their own uses
+of \verb{:=}, such as data.table's \code{dt[, b := 1]} or dplyr's
+\code{mutate(d, !!nm := 1)}, keep working, as they read \verb{:=} without
+calling it.
 }
 
 \section{Assigning with \verb{<-}}{

@@ -381,13 +381,12 @@ test_that("d[i, name] := value errors on other left sides", {
   expect_error(d[1, ] := 1, "write d\\[i, name\\] := value")
   expect_error(d[1, x, g] := 1, "write d\\[i, name\\] := value")
   expect_error(d[1, x, keyby = g] := 1, "write d\\[i, name\\] := value")
-  # Another data frame gets datakit's method, under R's rules.
+  # Another data frame is an error, and is left as it was.
   df <- data.frame(x = 1)
-  df[1, x] := 2
-  expect_identical(df, data.frame(x = 2))
+  expect_error(df[1, x] := 2, "needs a dibble, not data.frame; make one with as_dibble")
+  expect_identical(df, data.frame(x = 1))
   d[NULL, x] := 9
   expect_identical(as.character(d$x), c("1", "2"))
-  expect_identical(dtatools::`:=`, datakit::`:=`)
   expect_error(d[1, x] := NULL, "drops the whole column")
 })
 

@@ -53,17 +53,16 @@
 #' so on its own line it did nothing. Any other `[` is tibble's.
 #'
 #' @section Where R finds `:=`:
-#' `:=` is datakit's, re-exported: it takes the left side apart and
-#' calls datakit's `colon_equals()`, whose method for dibbles is
-#' dtatools'. On any other data frame it follows R's rules (see
-#' `?datakit::":="`). rlang and data.table each export a `:=` too, only
-#' to report misuse, and the package attached last is the one R finds.
-#' Attach dtatools after them, or, in tests that call `dtatools::`
-#' functions without attaching it, bind it in a helper file:
-#' `` `:=` <- dtatools::`:=` ``. Code in a package that imports rlang's
-#' `:=` must bind dtatools' the same way. Their own uses of `:=`, such
-#' as data.table's `dt[, b := 1]` or dplyr's `mutate(d, !!nm := 1)`,
-#' keep working, as they read `:=` without calling it.
+#' `:=` works on dibbles only; on another data frame it is an error
+#' that says to make one with [as_dibble()]. rlang and data.table each
+#' export a `:=` too, only to report misuse, and the package attached
+#' last is the one R finds. Attach dtatools after them, or, in tests
+#' that call `dtatools::` functions without attaching it, bind it in a
+#' helper file: `` `:=` <- dtatools::`:=` ``. Code in a package that
+#' imports rlang's `:=` must bind dtatools' the same way. Their own uses
+#' of `:=`, such as data.table's `dt[, b := 1]` or dplyr's
+#' `mutate(d, !!nm := 1)`, keep working, as they read `:=` without
+#' calling it.
 #'
 #' @section Assigning with `<-`:
 #' `d[i, name] <- value` also changes `d`, and needs no attached
@@ -154,12 +153,48 @@ NULL
   assign_columns(x, rows, list(list(name = name, value = value, evaluated = TRUE)), character(), env)
 }
 
-# d[i, name, by = g] := value on a dibble, once datakit's `:=` has
-# taken the left side apart: d with `name` set to `value` on the rows i
-# picks, by Stata's rules.
-colon_equals.dibble <- function(x, i, name, value, by, env) {
+#' @export
+`:=` <- function(lhs, rhs) {
+  lhs <- substitute(lhs)
+  usage <- "`:=`: write d[i, name] := value"
+  if (!is.call(lhs) || !identical(lhs[[1]], as.name("[")) || length(lhs) < 2) stop(usage, call. = FALSE)
+  arg_names <- if (is.null(names(lhs))) rep("", length(lhs)) else names(lhs)
+  arg_names <- arg_names[-(1:2)]
+  unnamed <- which(!nzchar(arg_names)) + 2L
+  if (length(unnamed) != 2 || any(arg_names[nzchar(arg_names)] != "by") || sum(arg_names == "by") > 1 ||
+      identical(lhs[[unnamed[[2]]]], quote(expr = ))) {
+    stop(usage, call. = FALSE)
+  }
+  env <- parent.frame()
+  target <- lhs[[2]]
+  x <- eval(target, env)
+  if (!inherits(x, "dibble")) {
+    stop("`:=`: d[i, name] := value needs a dibble, not ", class(x)[[1]], "; make one with as_dibble()", call. = FALSE)
+  }
+  # NULL stands for no i; an i written as NULL picks no rows, so it
+  # goes on as (NULL).
+  i <- if (!identical(lhs[[unnamed[[1]]]], quote(expr = ))) lhs[[unnamed[[1]]]] %||% quote((NULL))
+  by <- if ("by" %in% arg_names) by_names(lhs[["by"]], env, names(x)) else character()
+  name <- assign_name(lhs[[unnamed[[2]]]], env)
   rows <- if (!is.null(i)) picked_rows(x, i, env)
-  assign_columns(x, rows, list(list(name = name, value = value)), by, env)
+  new <- assign_columns(x, rows, list(list(name = name, value = substitute(rhs))), by, env)
+  eval(call("<-", target, new), env)
+  invisible(new)
+}
+
+# The grouping column names: g, c("g", "h"), .(g, h) or list(g, h), or a
+# variable holding names (NULL for none).
+by_names <- function(expr, env, columns) {
+  if (is.call(expr) && (identical(expr[[1]], as.name(".")) || identical(expr[[1]], as.name("list")))) {
+    args <- as.list(expr)[-1]
+    if (!all(vapply(args, is.name, NA))) stop("`:=`: by takes column names", call. = FALSE)
+    return(vapply(args, as.character, ""))
+  }
+  if (is.name(expr) && as.character(expr) %in% columns) return(as.character(expr))
+  names <- eval(expr, env)
+  if (is.null(names)) return(character())
+  if (!is.character(names)) stop("`:=`: by takes column names", call. = FALSE)
+  names
 }
 
 # The rows the expression `i` picks, evaluated among the columns of `x`.
