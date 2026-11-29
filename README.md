@@ -19,13 +19,14 @@ implementation of the format underneath both.
   each language calls directly; [bench/RESULTS.md](bench/RESULTS.md)
   compares it with haven, readstata13, and @irbisadm/statfmt.
 
-![Time of the other readers over ours on the NSFG and DHS files](bench/charts/headline.svg)
+<!-- bench table: start -->
+<!-- bench table: end -->
 
-*The other readers' time over ours, per language, on the 36 NSFG and 10
-DHS files (geometric mean; right of 1× means ours is faster). "Read and
-sum" reads the file, then sums every number and string length, so that
-every value has been made. R's bars measure dtatools; dtaparser was not
-in these runs. Details in [bench/RESULTS.md](bench/RESULTS.md).*
+*Each other reader's number over ours: the geometric mean over the 36
+NSFG and 10 DHS files, so 10× means ten times as long, or ten times the
+memory. Ours is dtaparser in R and @jbearak/dta-parser in TypeScript.
+Times are of the read call alone; peak RSS is the whole process's.
+Every file is in [bench/results/files.md](bench/results/files.md).*
 
 ## Packages
 
