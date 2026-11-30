@@ -20,13 +20,13 @@ implementation of the format underneath both.
   compares it with haven, readstata13, and @irbisadm/statfmt.
 
 <!-- bench table: start -->
-| other reader | full read: wall | CPU | peak RSS | 5 columns: wall | CPU | peak RSS |
-|---|---|---|---|---|---|---|
-| haven (R) | 15× | 14× (6 under 1 ms) | 1.3× | 10× | 11× (6 under 1 ms) | 1.3× |
-| readstata13 (R) | 17× | 16× (6 under 1 ms) | 1× | 6.4× | 6.1× (6 under 1 ms) | 1.2× |
-| @irbisadm/statfmt (TypeScript) | 16× | 15× | 1.2× | 209× | 154× | 3.7× |
+| other reader | full read: wall | CPU | peak RSS | read + every value: wall | CPU | peak RSS | 5 columns: wall | CPU | peak RSS |
+|---|---|---|---|---|---|---|---|---|---|
+| haven (R) | 28× | 23× (6 under 1 ms) | 1.4× | 7.9× | 7.4× (3 under 1 ms) | 1.4× | 11× | 11× (5 under 1 ms) | 1.3× |
+| readstata13 (R) | 34× | 27× (6 under 1 ms) | 1.1× | 9× | 8.5× (3 under 1 ms) | 1× | 6.5× | 6.1× (5 under 1 ms) | 1.2× |
+| @irbisadm/statfmt (TypeScript) | 16× | 15× | 1.2× | – | – | – | 209× | 154× | 3.7× |
 
-*Each other reader's number over ours: the geometric mean over the 36 NSFG and 10 DHS files, so 10× means ten times as long, or ten times the memory. Ours is dtaparser in R and @jbearak/dta-parser in TypeScript. Times are of the read call alone; peak RSS is the whole process's. R's CPU time counts whole milliseconds, so files under 1 ms are left out and counted. Every file is in [bench/results/files.md](bench/results/files.md).*
+*Each other reader's number over ours: the geometric mean over the 36 NSFG and 10 DHS files, so 10× means ten times as long, or ten times the memory. Ours is dtaparser in R and @jbearak/dta-parser in TypeScript. Times are of the read call alone, except for read + every value, which adds one pass over every value (R only). dtaparser makes a column's R strings when they are first used, so its full read leaves that work out and the second set of columns includes it. Peak RSS is the whole process's. R's CPU time counts whole milliseconds, so files under 1 ms are left out and counted. Every file is in [bench/results/files.md](bench/results/files.md).*
 <!-- bench table: end -->
 
 ## Packages

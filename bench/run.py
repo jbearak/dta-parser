@@ -698,8 +698,8 @@ def write_report(files, out):
 
     hits, misses = targets(files, out)
     lines += ["## Targets", "",
-              "Ours fastest within its language at a full read, and in R at a full read and a pass over every "
-              "value, on every NSFG and DHS file and at five columns, "
+              "Ours fastest within its language at a full read (and in R at a read and a pass over every "
+              "value) on every NSFG and DHS file and at five columns, "
               "1,000 rows and metadata on every file (5% tie band), with peak RSS within 1.5× of the lowest.", "",
               f"{hits} checks met, {len(misses)} missed.", ""]
     if misses:
@@ -752,8 +752,8 @@ def write_report(files, out):
                    "dtaparser in R and @jbearak/dta-parser in TypeScript. Times are of the read call alone, except "
                    "for read + every value, which adds one pass over every value (R only). dtaparser makes a "
                    "column's R strings when they are first used, so its full read leaves that work out and the "
-                   "second set of columns includes it. "
-                   "peak RSS is the whole process's. R's CPU time counts whole milliseconds, so files under "
+                   "second set of columns includes it. Peak RSS is the whole process's. "
+                   "R's CPU time counts whole milliseconds, so files under "
                    "1 ms are left out and counted. Every file is in "
                    "[bench/results/files.md](bench/results/files.md).*")
         readme.write_text(head + README_START + "\n" + readme_table(surveys, out) + "\n\n" + caption + "\n"
