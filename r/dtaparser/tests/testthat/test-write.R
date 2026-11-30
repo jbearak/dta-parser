@@ -45,6 +45,26 @@ with_parallel <- function(code) {
   force(code)
 }
 
+test_that("an int column with .b in a middle chunk reads the same in parallel", {
+  skip_if_not_installed("haven")
+  n <- 20000
+  i <- as.double(seq_len(n) %% 1000)
+  i[n / 2] <- haven::tagged_na("b")
+  i[n / 2 + 3] <- NA
+  i[n - 1] <- NA
+  path <- write_fixture(i = col(i, "int"), d = col(seq_len(n) / 4, "double"))
+  old <- options(dtaparser.threads = 1)
+  serial <- read_dta(path)
+  options(old)
+  parallel <- with_parallel(read_dta(path))
+  expect_identical(parallel, serial)
+  expect_type(parallel$i, "double")
+  expect_identical(haven::na_tag(parallel$i[n / 2]), "b")
+  expect_identical(is.na(parallel$i), is.na(i))
+  expect_identical(parallel$i[!is.na(i)], i[!is.na(i)])
+  expect_null(attr(parallel$i, "dtaparser_promoted"))
+})
+
 test_that("a byte column with .a only in its last chunk reads the same in parallel", {
   skip_if_not_installed("haven")
   n <- 20000

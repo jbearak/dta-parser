@@ -10,35 +10,69 @@ latest commit.
 
 On the 36 public-use NSFG files and the 10 DHS files, ours is the
 fastest reader in its language at reading whole files, five columns
-and a 1,000-row window, on every file. Each other reader's number over
+and a 1,000-row window, on every file, and in R also at a full read
+followed by a pass over every value. Each other reader's number over
 ours, as a geometric mean over the 46 files (R's CPU time counts whole
-milliseconds, so the six files where a read took under 1 ms of CPU
-are left out of those ratios):
+milliseconds, so files where a read took under 1 ms of CPU are left
+out of those ratios):
 
-| other reader | full read: wall | CPU | peak RSS | 5 columns: wall | CPU | peak RSS |
-|---|---|---|---|---|---|---|
-| haven (R) | 15× | 14× (6 under 1 ms) | 1.3× | 10× | 11× (6 under 1 ms) | 1.3× |
-| readstata13 (R) | 17× | 16× (6 under 1 ms) | 1× | 6.4× | 6.1× (6 under 1 ms) | 1.2× |
-| @irbisadm/statfmt (TypeScript) | 16× | 15× | 1.2× | 209× | 154× | 3.7× |
+| other reader | full read: wall | CPU | peak RSS | read + every value: wall | CPU | peak RSS | 5 columns: wall | CPU | peak RSS |
+|---|---|---|---|---|---|---|---|---|---|
+| haven (R) | 28× | 23× (6 under 1 ms) | 1.4× | 7.9× | 7.4× (3 under 1 ms) | 1.4× | 11× | 11× (5 under 1 ms) | 1.3× |
+| readstata13 (R) | 34× | 27× (6 under 1 ms) | 1.1× | 9× | 8.5× (3 under 1 ms) | 1× | 6.5× | 6.1× (5 under 1 ms) | 1.2× |
+| @irbisadm/statfmt (TypeScript) | 16× | 15× | 1.2× | – | – | – | 209× | 154× | 3.7× |
 
-On the larger synthetic files (270 MB to 4.8 GB) the gap is wider in R:
-haven and readstata13 take 73 to 74 times as long as dtaparser to read
-a whole file, and about 1.6 times its peak memory.
+**Read the full-read column with the next one.** dtaparser returns
+each string column packed (ADR 0010): it holds the file's bytes and
+makes an R string only when that value is first used. haven and
+readstata13 make every string inside the read. So dtaparser's full
+read leaves out work the others do, and the read + every value
+columns put it back: they time the read and then one pass over the
+result (each string's `nchar()`, each numeric column's sum and count
+of missing values). On that measure haven takes 7.9 times as long as
+dtaparser, not 28. On the synthetic files, whose `long` columns hold
+10 million distinct strings, the full-read gap is 72 to 73 times and
+the read + every value gap 5.4 times (3.2 s for dtaparser). TypeScript's
+readers make every string inside the read, so that task is not run
+there.
 
-Memory is close in R. readstata13's peak RSS matches dtaparser's on a
-full read of the survey files (1.0×). Writing, haven and readstata13
-use less: 0.8 to 0.9 times dtaparser's peak on the NSFG and DHS files.
+**What changed since the last run.** dtaparser's full read got faster
+on the survey files: 12 ms to 6.7 ms on NSFG, 85 ms to 34 ms on DHS
+(geometric means), and the 1,000-row window from 42 ms to 8 ms on DHS.
+The synthetic files, with few labelled columns, did not change. Two
+costs had made dtaparser 1.5 to 2 times slower than dtatools, which
+uses the same reader:
+
+- `read_dta()` sorted each labelled column's labels and rebuilt it with
+  `vctrs::new_vctr()` in R, copying the column. A DHS women's file has
+  over 4,000 labelled columns; in a profile on another machine this
+  took 62 ms of a 145 ms read. The Rust bridge now writes the labels
+  in code order and sets the class.
+- Byte, int and long columns were filled on R's thread, because a
+  chunk holding `.a` to `.z` turns the column into doubles, an R
+  allocation. The reader's worker threads now fill them too, and leave
+  only such chunks to R's thread.
+
+A spot check after this run (median of 11 in-process reads): Turkey
+2013 women's file, dtaparser 44 ms and dtatools 51 ms; Myanmar 2016
+women's file 55 ms and 64 ms; NSFG 2017-2019 female respondents 18 ms
+and 29 ms. Peak memory fell too: a DHS full read from 305 MB to 281 MB,
+a DHS write (an untimed read, then the write) from 522 MB to 412 MB.
+
+Memory is close in R. readstata13's peak RSS is 1.1 times dtaparser's
+on a full read of the survey files. Writing, they are about even: 0.97
+to 1.1 times dtaparser's peak on the NSFG and DHS files.
 
 Times are of the call alone, so they leave out starting R or Node and
 loading the packages. dtaparser decodes on more than one thread, so its
-CPU time is about twice its wall time (0.024 s against 0.012 s on the
-NSFG files, 0.51 s against 0.22 s on the synthetic ones); the others'
-CPU time is close to their wall time. Ours still uses less CPU than
-every other reader to read whole files or five columns.
+CPU time is about twice its wall time on a full read (0.016 s against
+0.0067 s on the NSFG files, 0.52 s against 0.22 s on the synthetic
+ones); the others' CPU time is close to their wall time. Ours still uses
+less CPU than every other reader to read whole files or five columns.
 
 Earlier runs used dtatools as R's reader and timed a full read followed
-by a pass over every value. This run replaces them; they and the fixes
-they led to are in this file's git history.
+by a pass over every value. They and the fixes they led to are in this
+file's git history.
 
 ### Targets missed, and why
 
@@ -89,19 +123,19 @@ Machine: Apple M4 Max, 128 GB, macOS 26.6.2. R 4.6.1, Node v26.7.0. Ours are thi
 
 Each file is read once first (page cache warm). Files over 100 MB: a fresh process per run under /usr/bin/time -l, median of five (three over 1 GB). Smaller files: one process per task times a warm-up call, then up to 20 calls (stopping after 60 s once three ran; a warm-up over 60 s is the only run); peak RSS from one more fresh process with one call (a warm-up over 60 s is that run). Every process has 20 minutes. A reader that times out on a file is not run on that family's larger files.
 
-Wall and CPU time run from asking for the file to having the result, after R or Node and the packages have loaded: the call to `read_dta()`, `read.dta13()` or `readColumns()`, and for statfmt also reading the file into memory, which `readDta()` needs, and for five columns picking them from its rows (writing: the write alone, after an untimed read). CPU time is every thread's, user and system, from `proc.time()` in R, which counts whole milliseconds, and `process.cpuUsage()` in Node; an R ratio leaves out files where either reader's CPU time was under 1 ms, and says how many. Peak RSS is the whole process's, from `/usr/bin/time -l`, so it includes R or Node itself; [results/files.md](results/files.md) gives each process's RSS before its first read. Node runs with `--max-old-space-size=32768` so that its default heap limit is not what fails.
+Wall and CPU time run from asking for the file to having the result, after R or Node and the packages have loaded: the call to `read_dta()`, `read.dta13()` or `readColumns()`, and for statfmt also reading the file into memory, which `readDta()` needs, and for five columns picking them from its rows (writing: the write alone, after an untimed read). Read + every value (R only) times the read and then one pass over the result: the characters of every string (`nchar()`), and the sum and missing count of every numeric column. dtaparser returns string columns whose R strings are made when first used (ADR 0010), so its full read leaves that work out and this task includes it; haven and readstata13 make every string inside the read. TypeScript's readers make every string inside the read too, so the task is not run there. CPU time is every thread's, user and system, from `proc.time()` in R, which counts whole milliseconds, and `process.cpuUsage()` in Node; an R ratio leaves out files where either reader's CPU time was under 1 ms, and says how many. Peak RSS is the whole process's, from `/usr/bin/time -l`, so it includes R or Node itself; [results/files.md](results/files.md) gives each process's RSS before its first read. Node runs with `--max-old-space-size=32768` so that its default heap limit is not what fails.
 
 Correctness, outside the timing: each reader's result is hashed per column (numbers as float64 with missing values as a mask, missing codes where the reader keeps `.a`–`.z`, strings as UTF-8), and ours is compared with each open-source reader in its language, on everything both expose; metadata (names, storage types, formats, variable labels, value labels, data label) likewise. Each writer's file is re-read by the language's open-source reader (haven, statfmt) and compared with that reader's read of the source. Per file, the total of every number agrees within 1e-9 × Σ|x|, and the count of missing values and the total length of the strings agree exactly.
 
 ## Targets
 
-Ours fastest within its language at a full read on every NSFG and DHS file and at five columns, 1,000 rows and metadata on every file (5% tie band), with peak RSS within 1.5× of the lowest.
+Ours fastest within its language at a full read (and in R at a read and a pass over every value) on every NSFG and DHS file and at five columns, 1,000 rows and metadata on every file (5% tie band), with peak RSS within 1.5× of the lowest.
 
-909 checks met, 15 missed.
+1007 checks met, 15 missed.
 
 | language | task | kind | files missed (ours vs best other) |
 |---|---|---|---|
-| R | metadata | speed | groups.dta (0.00183 s vs 0.000898 s); long_114.dta (0.00183 s vs 0.00125 s); long_117.dta (0.00186 s vs 0.00139 s); long.dta (0.00183 s vs 0.000907 s); long_119.dta (0.00183 s vs 0.0009 s); wide.dta (0.00192 s vs 0.00113 s); and 8 more |
+| R | metadata | speed | groups.dta (0.00183 s vs 0.000898 s); long_114.dta (0.00188 s vs 0.00125 s); long_117.dta (0.00182 s vs 0.00139 s); long.dta (0.00182 s vs 0.000907 s); long_119.dta (0.00186 s vs 0.0009 s); wide.dta (0.00194 s vs 0.00113 s); and 8 more |
 | TypeScript | write | speed | wide.dta (ours failed: out of memory) |
 
 ## Synthetic
@@ -119,33 +153,33 @@ For ours, the geometric mean over the files; for the others, the geometric mean 
 
 Wall time:
 
-| language | reader | full read | 5 columns | 1,000 rows | metadata | write |
-|---|---|---|---|---|---|---|
-| R | dtaparser | 0.215 s | 0.111 s | 0.000927 s | 0.00185 s | 0.467 s |
-| R | haven | 74× | 68× | 19× | 8.1× | 13× |
-| R | readstata13 | 73× | 71× | 2.9× | 0.57× | 39× |
-| TypeScript | @jbearak/dta-parser | 1.01 s | 0.456 s | 0.00309 s | 0.00169 s | 1.81 s |
-| TypeScript | @irbisadm/statfmt | 12× | 28× | 19× | 32× | 8.9× |
+| language | reader | full read | read + every value | 5 columns | 1,000 rows | metadata | write |
+|---|---|---|---|---|---|---|---|
+| R | dtaparser | 0.218 s | 3.18 s | 0.113 s | 0.000944 s | 0.00186 s | 0.464 s |
+| R | haven | 73× | 5.4× | 67× | 19× | 8.1× | 14× |
+| R | readstata13 | 72× | 5.4× | 70× | 2.8× | 0.57× | 39× |
+| TypeScript | @jbearak/dta-parser | 1.01 s | – | 0.456 s | 0.00309 s | 0.00169 s | 1.81 s |
+| TypeScript | @irbisadm/statfmt | 12× | – | 28× | 19× | 32× | 8.9× |
 
 CPU time:
 
-| language | reader | full read | 5 columns | 1,000 rows | metadata | write |
-|---|---|---|---|---|---|---|
-| R | dtaparser | 0.506 s | 0.241 s | 0.00112 s | 0.002 s | 0.755 s |
-| R | haven | 31× | 31× | 16× | 7.9× | 8.3× |
-| R | readstata13 | 31× | 33× | 2.9× | 0.79× | 24× |
-| TypeScript | @jbearak/dta-parser | 1.09 s | 0.551 s | 0.00459 s | 0.00196 s | 2.02 s |
-| TypeScript | @irbisadm/statfmt | 14× | 32× | 14× | 30× | 15× |
+| language | reader | full read | read + every value | 5 columns | 1,000 rows | metadata | write |
+|---|---|---|---|---|---|---|---|
+| R | dtaparser | 0.518 s | 3.61 s | 0.251 s | 0.00112 s | 0.00214 s | 0.75 s |
+| R | haven | 31× | 4.7× | 30× | 16× | 7.4× | 8.4× |
+| R | readstata13 | 30× | 4.7× | 31× | 2.9× | 0.74× | 24× |
+| TypeScript | @jbearak/dta-parser | 1.09 s | – | 0.551 s | 0.00459 s | 0.00196 s | 2.02 s |
+| TypeScript | @irbisadm/statfmt | 14× | – | 32× | 14× | 30× | 15× |
 
 Peak RSS:
 
-| language | reader | full read | 5 columns | 1,000 rows | metadata | write |
-|---|---|---|---|---|---|---|
-| R | dtaparser | 1,200 MB | 488 MB | 96 MB | 95 MB | 1,251 MB |
-| R | haven | 1.6× | 1.7× | 1.2× | 1.2× | 1.5× |
-| R | readstata13 | 1.6× | 1.8× | 0.97× | 0.98× | 1.9× |
-| TypeScript | @jbearak/dta-parser | 1,467 MB | 625 MB | 62 MB | 58 MB | 2,603 MB |
-| TypeScript | @irbisadm/statfmt | 3.7× | 11× | 15× | 16× | 3.6× |
+| language | reader | full read | read + every value | 5 columns | 1,000 rows | metadata | write |
+|---|---|---|---|---|---|---|---|
+| R | dtaparser | 1,200 MB | 2,396 MB | 488 MB | 96 MB | 95 MB | 1,251 MB |
+| R | haven | 1.6× | 1.3× | 1.7× | 1.2× | 1.2× | 1.5× |
+| R | readstata13 | 1.6× | 1.2× | 1.8× | 0.97× | 0.98× | 1.9× |
+| TypeScript | @jbearak/dta-parser | 1,467 MB | – | 625 MB | 62 MB | 58 MB | 2,603 MB |
+| TypeScript | @irbisadm/statfmt | 3.7× | – | 11× | 15× | 16× | 3.6× |
 
 ## NSFG (public use)
 
@@ -192,33 +226,33 @@ For ours, the geometric mean over the files; for the others, the geometric mean 
 
 Wall time:
 
-| language | reader | full read | 5 columns | 1,000 rows | metadata | write |
-|---|---|---|---|---|---|---|
-| R | dtaparser | 0.012 s | 0.00207 s | 0.0064 s | 0.00181 s | 0.051 s |
-| R | haven | 13× | 9.5× | 3.1× | 2.4× | 3.8× |
-| R | readstata13 | 15× | 6× | 3.4× | 2.1× | 5.7× |
-| TypeScript | @jbearak/dta-parser | 0.0119 s | 0.00114 s | 0.00214 s | 0.00146 s | 0.0417 s |
-| TypeScript | @irbisadm/statfmt | 17× | 179× | 14× | 1.7× | 4× |
+| language | reader | full read | read + every value | 5 columns | 1,000 rows | metadata | write |
+|---|---|---|---|---|---|---|---|
+| R | dtaparser | 0.00668 s | 0.0241 s | 0.00205 s | 0.00228 s | 0.00181 s | 0.0508 s |
+| R | haven | 23× | 7.1× | 9.5× | 8.8× | 2.4× | 3.8× |
+| R | readstata13 | 27× | 7.8× | 6.1× | 9.6× | 2.1× | 5.7× |
+| TypeScript | @jbearak/dta-parser | 0.0119 s | – | 0.00114 s | 0.00214 s | 0.00146 s | 0.0417 s |
+| TypeScript | @irbisadm/statfmt | 17× | – | 179× | 14× | 1.7× | 4× |
 
 CPU time:
 
-| language | reader | full read | 5 columns | 1,000 rows | metadata | write |
-|---|---|---|---|---|---|---|
-| R | dtaparser | 0.0241 s | 0.00276 s | 0.0153 s | 0.0019 s | 0.0852 s |
-| R | haven | 13× (6 under 1 ms) | 10× (6 under 1 ms) | 3.1× (7 under 1 ms) | 3.7× (7 under 1 ms) | 3.3× (4 under 1 ms) |
-| R | readstata13 | 14× (6 under 1 ms) | 5.7× (6 under 1 ms) | 3.6× (7 under 1 ms) | 3.9× (8 under 1 ms) | 4.7× (4 under 1 ms) |
-| TypeScript | @jbearak/dta-parser | 0.0156 s | 0.00194 s | 0.00317 s | 0.0021 s | 0.0482 s |
-| TypeScript | @irbisadm/statfmt | 15× | 125× | 12× | 2.1× | 4× |
+| language | reader | full read | read + every value | 5 columns | 1,000 rows | metadata | write |
+|---|---|---|---|---|---|---|---|
+| R | dtaparser | 0.0162 s | 0.0383 s | 0.00249 s | 0.00446 s | 0.00207 s | 0.0843 s |
+| R | haven | 22× (6 under 1 ms) | 6.9× (3 under 1 ms) | 10× (5 under 1 ms) | 12× (8 under 1 ms) | 3.7× (7 under 1 ms) | 3.4× (4 under 1 ms) |
+| R | readstata13 | 24× (6 under 1 ms) | 7.5× (3 under 1 ms) | 5.7× (5 under 1 ms) | 13× (8 under 1 ms) | 3.9× (8 under 1 ms) | 5× (4 under 1 ms) |
+| TypeScript | @jbearak/dta-parser | 0.0156 s | – | 0.00194 s | 0.00317 s | 0.0021 s | 0.0482 s |
+| TypeScript | @irbisadm/statfmt | 15× | – | 125× | 12× | 2.1× | 4× |
 
 Peak RSS:
 
-| language | reader | full read | 5 columns | 1,000 rows | metadata | write |
-|---|---|---|---|---|---|---|
-| R | dtaparser | 149 MB | 99 MB | 114 MB | 97 MB | 219 MB |
-| R | haven | 1.3× | 1.3× | 1.2× | 1.2× | 0.9× |
-| R | readstata13 | 1× | 1.2× | 1.1× | 1.2× | 0.88× |
-| TypeScript | @jbearak/dta-parser | 165 MB | 67 MB | 86 MB | 68 MB | 206 MB |
-| TypeScript | @irbisadm/statfmt | 1.2× | 3× | 1.3× | 1.2× | 1.1× |
+| language | reader | full read | read + every value | 5 columns | 1,000 rows | metadata | write |
+|---|---|---|---|---|---|---|---|
+| R | dtaparser | 141 MB | 176 MB | 99 MB | 105 MB | 97 MB | 200 MB |
+| R | haven | 1.4× | 1.4× | 1.3× | 1.3× | 1.2× | 0.99× |
+| R | readstata13 | 1.1× | 1× | 1.2× | 1.2× | 1.2× | 0.97× |
+| TypeScript | @jbearak/dta-parser | 165 MB | – | 67 MB | 86 MB | 68 MB | 206 MB |
+| TypeScript | @irbisadm/statfmt | 1.2× | – | 3× | 1.3× | 1.2× | 1.1× |
 
 ## DHS
 
@@ -239,33 +273,33 @@ For ours, the geometric mean over the files; for the others, the geometric mean 
 
 Wall time:
 
-| language | reader | full read | 5 columns | 1,000 rows | metadata | write |
-|---|---|---|---|---|---|---|
-| R | dtaparser | 0.0853 s | 0.00596 s | 0.0423 s | 0.00382 s | 0.44 s |
-| R | haven | 23× | 15× | 2.8× | 5.5× | 4.9× |
-| R | readstata13 | 31× | 8× | 3.9× | 6.7× | 7.2× |
-| TypeScript | @jbearak/dta-parser | 0.113 s | 0.00446 s | 0.00943 s | 0.00424 s | 0.429 s |
-| TypeScript | @irbisadm/statfmt | 14× | 367× | 13× | 2.3× | 3× |
+| language | reader | full read | read + every value | 5 columns | 1,000 rows | metadata | write |
+|---|---|---|---|---|---|---|---|
+| R | dtaparser | 0.0335 s | 0.179 s | 0.00598 s | 0.00803 s | 0.0038 s | 0.422 s |
+| R | haven | 58× | 12× | 15× | 15× | 5.5× | 5.1× |
+| R | readstata13 | 78× | 15× | 7.9× | 21× | 6.7× | 7.5× |
+| TypeScript | @jbearak/dta-parser | 0.113 s | – | 0.00446 s | 0.00943 s | 0.00424 s | 0.429 s |
+| TypeScript | @irbisadm/statfmt | 14× | – | 367× | 13× | 2.3× | 3× |
 
 CPU time:
 
-| language | reader | full read | 5 columns | 1,000 rows | metadata | write |
-|---|---|---|---|---|---|---|
-| R | dtaparser | 0.109 s | 0.00607 s | 0.0422 s | 0.0036 s | 0.525 s |
-| R | haven | 18× | 15× | 2.8× | 5.8× | 4.1× |
-| R | readstata13 | 24× | 7.8× | 3.9× | 7.1× | 6× |
-| TypeScript | @jbearak/dta-parser | 0.127 s | 0.00527 s | 0.0111 s | 0.00537 s | 0.439 s |
-| TypeScript | @irbisadm/statfmt | 13× | 324× | 13× | 2.5× | 3× |
+| language | reader | full read | read + every value | 5 columns | 1,000 rows | metadata | write |
+|---|---|---|---|---|---|---|---|
+| R | dtaparser | 0.0709 s | 0.216 s | 0.00621 s | 0.00787 s | 0.00356 s | 0.509 s |
+| R | haven | 27× | 9.6× | 14× | 15× | 5.8× | 4.2× |
+| R | readstata13 | 37× | 12× | 7.6× | 21× | 7.2× | 6.2× |
+| TypeScript | @jbearak/dta-parser | 0.127 s | – | 0.00527 s | 0.0111 s | 0.00537 s | 0.439 s |
+| TypeScript | @irbisadm/statfmt | 13× | – | 324× | 13× | 2.5× | 3× |
 
 Peak RSS:
 
-| language | reader | full read | 5 columns | 1,000 rows | metadata | write |
-|---|---|---|---|---|---|---|
-| R | dtaparser | 305 MB | 101 MB | 136 MB | 97 MB | 522 MB |
-| R | haven | 1.4× | 1.3× | 1.1× | 1.3× | 0.84× |
-| R | readstata13 | 1× | 1.5× | 1.2× | 1.7× | 0.8× |
-| TypeScript | @jbearak/dta-parser | 442 MB | 71 MB | 117 MB | 72 MB | 748 MB |
-| TypeScript | @irbisadm/statfmt | 1.2× | 7.5× | 1.5× | 1.6× | 0.85× |
+| language | reader | full read | read + every value | 5 columns | 1,000 rows | metadata | write |
+|---|---|---|---|---|---|---|---|
+| R | dtaparser | 281 MB | 348 MB | 101 MB | 113 MB | 97 MB | 412 MB |
+| R | haven | 1.5× | 1.6× | 1.3× | 1.4× | 1.3× | 1.1× |
+| R | readstata13 | 1.1× | 1.1× | 1.5× | 1.5× | 1.7× | 1× |
+| TypeScript | @jbearak/dta-parser | 442 MB | – | 71 MB | 117 MB | 72 MB | 748 MB |
+| TypeScript | @irbisadm/statfmt | 1.2× | – | 7.5× | 1.5× | 1.6× | 0.85× |
 
 ## Correctness
 

@@ -64,7 +64,7 @@ as_stata <- function(x) {
 }
 
 # One pass over every value: the sums the correctness checks compare (and
-# task 2, which bench/run.py no longer runs).
+# task 2, a full read and then this pass).
 checksum <- function(d) {
   total <- 0; missing <- 0; len <- 0
   for (x in d) {

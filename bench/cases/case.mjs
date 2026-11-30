@@ -129,7 +129,7 @@ const r = readers[reader];
 const BUDGET = 60;
 
 // One pass over every value: the sums the correctness checks compare (and
-// task 2, which bench/run.py no longer runs).
+// task 2, which bench/run.py runs only in R).
 function checksum(result) {
   let sum = 0, missing = 0, length = 0;
   if (reader === "ours") {

@@ -6,35 +6,69 @@ latest commit.
 
 On the 36 public-use NSFG files and the 10 DHS files, ours is the
 fastest reader in its language at reading whole files, five columns
-and a 1,000-row window, on every file. Each other reader's number over
+and a 1,000-row window, on every file, and in R also at a full read
+followed by a pass over every value. Each other reader's number over
 ours, as a geometric mean over the 46 files (R's CPU time counts whole
-milliseconds, so the six files where a read took under 1 ms of CPU
-are left out of those ratios):
+milliseconds, so files where a read took under 1 ms of CPU are left
+out of those ratios):
 
-| other reader | full read: wall | CPU | peak RSS | 5 columns: wall | CPU | peak RSS |
-|---|---|---|---|---|---|---|
-| haven (R) | 15× | 14× (6 under 1 ms) | 1.3× | 10× | 11× (6 under 1 ms) | 1.3× |
-| readstata13 (R) | 17× | 16× (6 under 1 ms) | 1× | 6.4× | 6.1× (6 under 1 ms) | 1.2× |
-| @irbisadm/statfmt (TypeScript) | 16× | 15× | 1.2× | 209× | 154× | 3.7× |
+| other reader | full read: wall | CPU | peak RSS | read + every value: wall | CPU | peak RSS | 5 columns: wall | CPU | peak RSS |
+|---|---|---|---|---|---|---|---|---|---|
+| haven (R) | 28× | 23× (6 under 1 ms) | 1.4× | 7.9× | 7.4× (3 under 1 ms) | 1.4× | 11× | 11× (5 under 1 ms) | 1.3× |
+| readstata13 (R) | 34× | 27× (6 under 1 ms) | 1.1× | 9× | 8.5× (3 under 1 ms) | 1× | 6.5× | 6.1× (5 under 1 ms) | 1.2× |
+| @irbisadm/statfmt (TypeScript) | 16× | 15× | 1.2× | – | – | – | 209× | 154× | 3.7× |
 
-On the larger synthetic files (270 MB to 4.8 GB) the gap is wider in R:
-haven and readstata13 take 73 to 74 times as long as dtaparser to read
-a whole file, and about 1.6 times its peak memory.
+**Read the full-read column with the next one.** dtaparser returns
+each string column packed (ADR 0010): it holds the file's bytes and
+makes an R string only when that value is first used. haven and
+readstata13 make every string inside the read. So dtaparser's full
+read leaves out work the others do, and the read + every value
+columns put it back: they time the read and then one pass over the
+result (each string's `nchar()`, each numeric column's sum and count
+of missing values). On that measure haven takes 7.9 times as long as
+dtaparser, not 28. On the synthetic files, whose `long` columns hold
+10 million distinct strings, the full-read gap is 72 to 73 times and
+the read + every value gap 5.4 times (3.2 s for dtaparser). TypeScript's
+readers make every string inside the read, so that task is not run
+there.
 
-Memory is close in R. readstata13's peak RSS matches dtaparser's on a
-full read of the survey files (1.0×). Writing, haven and readstata13
-use less: 0.8 to 0.9 times dtaparser's peak on the NSFG and DHS files.
+**What changed since the last run.** dtaparser's full read got faster
+on the survey files: 12 ms to 6.7 ms on NSFG, 85 ms to 34 ms on DHS
+(geometric means), and the 1,000-row window from 42 ms to 8 ms on DHS.
+The synthetic files, with few labelled columns, did not change. Two
+costs had made dtaparser 1.5 to 2 times slower than dtatools, which
+uses the same reader:
+
+- `read_dta()` sorted each labelled column's labels and rebuilt it with
+  `vctrs::new_vctr()` in R, copying the column. A DHS women's file has
+  over 4,000 labelled columns; in a profile on another machine this
+  took 62 ms of a 145 ms read. The Rust bridge now writes the labels
+  in code order and sets the class.
+- Byte, int and long columns were filled on R's thread, because a
+  chunk holding `.a` to `.z` turns the column into doubles, an R
+  allocation. The reader's worker threads now fill them too, and leave
+  only such chunks to R's thread.
+
+A spot check after this run (median of 11 in-process reads): Turkey
+2013 women's file, dtaparser 44 ms and dtatools 51 ms; Myanmar 2016
+women's file 55 ms and 64 ms; NSFG 2017-2019 female respondents 18 ms
+and 29 ms. Peak memory fell too: a DHS full read from 305 MB to 281 MB,
+a DHS write (an untimed read, then the write) from 522 MB to 412 MB.
+
+Memory is close in R. readstata13's peak RSS is 1.1 times dtaparser's
+on a full read of the survey files. Writing, they are about even: 0.97
+to 1.1 times dtaparser's peak on the NSFG and DHS files.
 
 Times are of the call alone, so they leave out starting R or Node and
 loading the packages. dtaparser decodes on more than one thread, so its
-CPU time is about twice its wall time (0.024 s against 0.012 s on the
-NSFG files, 0.51 s against 0.22 s on the synthetic ones); the others'
-CPU time is close to their wall time. Ours still uses less CPU than
-every other reader to read whole files or five columns.
+CPU time is about twice its wall time on a full read (0.016 s against
+0.0067 s on the NSFG files, 0.52 s against 0.22 s on the synthetic
+ones); the others' CPU time is close to their wall time. Ours still uses
+less CPU than every other reader to read whole files or five columns.
 
 Earlier runs used dtatools as R's reader and timed a full read followed
-by a pass over every value. This run replaces them; they and the fixes
-they led to are in this file's git history.
+by a pass over every value. They and the fixes they led to are in this
+file's git history.
 
 ### Targets missed, and why
 

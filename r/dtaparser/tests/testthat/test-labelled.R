@@ -276,3 +276,41 @@ test_that("%in% compares codes, so labels go through val_label", {
   expect_identical(as_user(x %in% "Yes", x = x), rep(FALSE, 6))
   expect_identical(val_label(x) %in% "Yes", c(TRUE, FALSE, FALSE, TRUE, FALSE, FALSE))
 })
+
+test_that("read_dta gives labels in code order (numbers, then .a to .z) and attributes in new_vctr's order", {
+  skip_if_not_installed("haven")
+  na <- haven::tagged_na
+  codes <- c(z = na("z"), three = 3, a = na("a"), one = 1, minus = -2)
+  path <- write_fixture(
+    x = col(c(1, 3, -2), "int", "%9.2f", labels = codes),
+    e = col(c(1, 2, 3), "byte", labels = stats::setNames(double(), character()))
+  )
+  d <- read_dta(path)
+  expect_identical(names(attr(d$x, "labels")), c("minus", "one", "three", "a", "z"))
+  expect_identical(haven::na_tag(unname(attr(d$x, "labels")))[3:5], c(NA, "a", "z"))
+  expect_identical(names(attributes(d$x)), c("labels", "format", "class"))
+  expect_identical(class(d$x), c("dtaparser_labelled", "vctrs_vctr"))
+  expect_identical(attributes(d$e), list(labels = double(), class = c("dtaparser_labelled", "vctrs_vctr")))
+  # The same as building the class in R.
+  expect_identical(d$x, dtaparser:::new_labelled(unclass(d$x), attr(d$x, "labels"), NULL, "%9.2f"),
+                   attrib.as.set = FALSE)
+})
+
+test_that("read_dta puts a label table stored out of order in code order", {
+  skip_if_not_installed("haven")
+  path <- write_fixture(x = col(c(1, 2), "int", labels = c(one = 1, two = 2, a = haven::tagged_na("a"))))
+  # Swap the stored values 1 and 2 (int32, after the offsets 0, 4 and 8)
+  # so the table reads one = 2, two = 1, a = .a: no writer at hand
+  # stores a table out of order, but other programs may.
+  raw <- readBin(path, "raw", file.size(path))
+  le <- function(...) unlist(lapply(c(...), function(v) writeBin(as.integer(v), raw(), size = 4, endian = "little")))
+  from <- c(le(0, 4, 8), le(1, 2))
+  at <- which(vapply(seq_len(length(raw) - length(from)), function(i) identical(raw[i:(i + length(from) - 1)], from), TRUE))
+  expect_length(at, 1)
+  raw[at + 12:19] <- le(2, 1)
+  writeBin(raw, path)
+  expect_identical(names(read_meta(path)$value_labels$x), c("one", "two", "a"))
+  labels <- attr(read_dta(path)$x, "labels")
+  expect_identical(names(labels), c("two", "one", "a"))
+  expect_identical(unname(labels[1:2]), c(1, 2))
+})
