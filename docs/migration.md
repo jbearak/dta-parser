@@ -1,5 +1,7 @@
 # Migration notes
 
+- [dta-parser 1.2.1 to 4.0](#dta-parser-121-to-40) (TypeScript): labels
+  in files before release 118 work out their own encoding.
 - [dta-parser 1.2.0 to 1.2.1](#dta-parser-120-to-121) (TypeScript):
   missing values on Bun and in Safari; `missingCodes` is new.
 - [dta-parser 1.1 to 1.2](#dta-parser-11-to-12) (TypeScript): `.dta`
@@ -14,6 +16,20 @@ package `@jbearak/datakit`, which took 1.1's Parquet functions and added
 fixed-width text and whole datasets, was removed on 2026-11-10 without
 being published ([ADR 0044](adr/0044-npm-datakit-removed.md)); its last
 version is in commit 408c350.
+
+## dta-parser 1.2.1 to 4.0
+
+4.0 takes the R packages' number; there is no npm 2.x or 3.x
+([ADR 0050](adr/0050-npm-takes-r-version.md)). Its one change from
+1.2.1 is how text is decoded ([ADR 0048](adr/0048-labels-detect-their-encoding.md)).
+
+| 1.2.1 | 4.0 |
+|---|---|
+| with no `encoding`, the data label, variable labels and value labels in a file before release 118 were read as Windows-1252 | they are read with `"auto"`, which works out each word's encoding (UTF-8, Windows-1252 or DOS code page 850) from its bytes; string values are still Windows-1252 |
+| from release 118, a label's invalid UTF-8 read as U+FFFD | it is read as Windows-1252 or code page 850 would read it, and UTF-8 encoded twice or more is undone |
+| `encoding` applied to every text | it still does: `"windows-1252"` gives back 1.2.1's labels, and `"auto"` also applies to string values |
+| `info.encoding` said how all text was decoded | it says how names and string values were; the new `info.labelEncoding` says how labels were |
+| `"auto"` was not an `EncodingName` | it is |
 
 ## dta-parser 1.2.0 to 1.2.1
 
