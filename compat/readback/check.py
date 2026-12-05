@@ -58,6 +58,7 @@ KNOWN = {
     ("pandas", "*", "haven_117", "text"): LATIN1,
     ("readstata13", "*", "haven_119", "big.values"): HAVEN_119,
     ("pyreadstat", "*", "haven_119", "big.values"): HAVEN_119,
+    ("haven", "*", "haven_119", "big.values"): HAVEN_119,
     ("haven", "*", "pandas_119", "strl.values"): HAVEN_119_READ,
     ("readstata13", "*", "pandas_11", "strl.values"): PANDAS_EMPTY_STRL,
     ("haven", "*", "readstat_104", "*.labels"): OLD_LABELS,
