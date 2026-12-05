@@ -58,3 +58,31 @@ fn value_labels_sharing_one_long_text_are_not_copied_once_each() {
         }
     }
 }
+
+/// A file of no variables that claims `nobs` rows: nothing in it bounds
+/// the count, since its rows take no bytes.
+fn no_variables(nobs: u64) -> Vec<u8> {
+    let mut bytes = written(&empty_dataset());
+    let at = find(&bytes, b"<N>") + 3;
+    let order = &bytes[find(&bytes, b"<byteorder>") + 11..][..3];
+    let n = if order == b"LSF" { nobs.to_le_bytes() } else { nobs.to_be_bytes() };
+    bytes[at..at + 8].copy_from_slice(&n);
+    bytes
+}
+
+#[test]
+fn rows_of_no_variables_are_not_read_a_chunk_at_a_time() {
+    // A 538-byte file of 2^60 rows: read chunk by chunk, it would take
+    // hours to read no columns.
+    let nobs = 1u64 << 40;
+    let mut r = Reader::open(Bytes(no_variables(nobs)), Options::default()).unwrap();
+    assert_eq!(r.metadata().nobs, nobs);
+    let mut calls = 0;
+    let n = r.read_chunks(&[], 0, nobs, None, |_, _| {
+        calls += 1;
+        Ok(())
+    });
+    assert_eq!(n.unwrap(), nobs);
+    assert!(calls <= 1, "{calls} chunks of no columns");
+    assert_eq!(r.read_chunks(&[], 0, nobs, Some(1 << 20), |_, _| Ok(())).unwrap(), nobs);
+}

@@ -432,6 +432,10 @@ export class DtaReader implements TableReader {
       // Cut values would merge in a dictionary.
       if (asDictionary) throw dtaError("DTA_INVALID", 'maxStringBytes cannot be used with strings: "dictionary"', undefined, TypeError);
     }
+    // Nothing to read: and rows of no variables take no bytes, so a
+    // small file can claim more of them than a block at a time could get
+    // through.
+    if (indices.length === 0) return [];
     let out: (Column | DictionaryColumn)[];
     try {
       out = indices.map((i) =>
