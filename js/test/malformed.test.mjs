@@ -29,3 +29,27 @@ test("a file of no variables claiming 2^46 rows reads no columns at once", () =>
   const ms = performance.now() - t0;
   assert.ok(ms < 2000, `reading no columns took ${ms} ms`);
 });
+
+const tooLarge = (e) => {
+  assert.equal(e.code, "DTA_TOO_LARGE", `${e.message} (${e.code})`);
+  return true;
+};
+
+test("rows that repeat a strL too large for a dictionary are DTA_TOO_LARGE before they outgrow the file", () => {
+  // The file holds the 17 MiB value once (strLs that repeat share a
+  // record); a dictionary holds at most 16 MiB, so each row's string was
+  // a copy: 40 rows held 680 MiB, and 4,096 rows of a 21 MB file would
+  // pass any JavaScript heap.
+  const big = "t".repeat(17 << 20);
+  const bytes = writeDta({ variables: [{ name: "l", type: "strL", values: [big, ...Array(39).fill("x")] }] });
+  // Point every row at row 0's strL.
+  const data = find(bytes, "<data>") + 6;
+  for (let i = 1; i < 40; i++) bytes.copyWithin(data + 8 * i, data, data + 8);
+  assert.ok(bytes.length < 18 << 20, `${bytes.length} bytes`);
+  const r = openDta(bytes);
+  assert.equal(r.readColumns(["l"], { count: 2 })[0].values[1], big);
+  assert.throws(() => r.readColumns(["l"]), tooLarge);
+  const [preview] = r.readColumns(["l"], { maxStringBytes: 3 });
+  assert.deepEqual(preview.values, Array(40).fill("ttt"));
+  r.close();
+});

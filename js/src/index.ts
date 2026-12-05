@@ -296,11 +296,13 @@ export class DtaReader implements TableReader {
   private readonly read: ReadAt;
   private labels?: Map<string, ValueLabels>;
   private readonly onClose?: () => void;
+  private readonly length: number;
 
   /** Open a file given a function that reads its bytes. */
   constructor(read: ReadAt, length: number, options: Options = {}, onClose?: () => void) {
     this.read = read;
     this.onClose = onClose;
+    this.length = length;
     this.handle = wasm.open(read, length, options.encoding);
     this.generation = wasm.currentGeneration();
     let meta;
@@ -454,6 +456,12 @@ export class DtaReader implements TableReader {
     // Each string column's distinct values so far, while the module
     // codes it.
     const seen: string[][] = indices.map(() => []);
+    // Text a read makes into new strings, a call at a time. Rows that
+    // repeat a strL share its record in the file, but plain columns get
+    // a copy per row: a few MB can claim more than any heap holds. A
+    // file's own text decodes to under 4 times its bytes.
+    let held = 0;
+    const allowed = 4 * this.length + 2 ** 28;
     const handle = this.open;
     try {
       for (let done = 0; done < count; ) {
@@ -494,6 +502,10 @@ export class DtaReader implements TableReader {
             const strings = new Array<string | Uint8Array>(count);
             for (let i = 0; i < done; i++) strings[i] = target.values[target.codes[i]];
             target = out[k] = { kind: "string", values: strings };
+          }
+          held += wasm.part(handle, k, 0, "u8").length + (wasm.part(handle, k, 2, "u8")?.includes(1) ? wasm.part(handle, k, 3, "u8").length : 0);
+          if (held > allowed) {
+            throw dtaError("DTA_TOO_LARGE", `the strings of ${count} rows come to more than ${allowed} bytes, from a file of ${this.length}; read fewer rows, or set maxStringBytes`);
           }
           this.plainStrings(handle, k, n, target.values, done);
           if ("storedBytes" in target) (target as PreviewColumn).storedBytes.set(wasm.part(handle, k, 6, "u32"), done);
