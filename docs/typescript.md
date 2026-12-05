@@ -280,6 +280,12 @@ before decoding, so in files before release 118 a cut value's text may
 be longer than `maxStringBytes` bytes as UTF-8. It cannot be combined
 with `strings: "dictionary"`.
 
+Rows that repeat a strL share one copy in the file, so a small file can
+hold strings far larger than itself: 4,096 rows of one 20 MB strL come
+to 80 GB. A read without `maxStringBytes` throws `DTA_TOO_LARGE` once
+the new strings it makes pass four times the file's size plus 256 MiB.
+A repeated value the package makes once, as above, counts once.
+
 ## Sharing the strL index between readers
 
 The first read of a strL variable scans the file's strLs to find each
