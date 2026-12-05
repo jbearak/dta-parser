@@ -176,11 +176,14 @@ const BATCH_GAP: u64 = 4 << 10;
 const BATCH_SPAN: u64 = 1 << 20;
 
 /// The small strL payloads one call needs, by offset, and the run of the
-/// file last read for them.
+/// file last read for them; and the bytes read for them so far, and the
+/// bytes of those used.
 struct Batch {
     plan: Vec<(StrlEntry, u64)>,
     at: u64,
     buf: Vec<u8>,
+    read: u64,
+    used: u64,
 }
 
 /// An open `.dta` file. Opening reads only the header and descriptors;
@@ -419,12 +422,17 @@ impl<S: Source> Reader<S> {
     fn batched(&mut self, batch: &mut Batch, found: (StrlEntry, u64)) -> Result<usize> {
         let (entry, _) = found;
         let end = entry.offset + entry.len as u64;
+        batch.used += entry.len as u64;
         if entry.offset < batch.at || end > batch.at + batch.buf.len() as u64 {
             let head = if self.adopted { self.strl_head_len() as u64 } else { 0 };
             let first = batch.plan.partition_point(|(e, _)| e.offset < entry.offset);
             let start = entry.offset - head;
             let (mut stop, mut last) = (end, first + 1);
-            while let Some(&(e, _)) = batch.plan.get(last) {
+            // Records stored out of the order the rows want them would
+            // read a window per row, mostly of records read before: once
+            // shared reads stop paying, read each record alone.
+            let shared = batch.read <= 4 * batch.used + 4 * BATCH_SPAN;
+            while let Some(&(e, _)) = batch.plan.get(last).filter(|_| shared) {
                 let e_end = e.offset + e.len as u64;
                 if e.offset - head > stop + BATCH_GAP || e_end - start > BATCH_SPAN {
                     break;
@@ -438,6 +446,7 @@ impl<S: Source> Reader<S> {
             batch.buf.resize(len, 0);
             self.source.read_at(start, &mut batch.buf)?;
             batch.at = start;
+            batch.read += len as u64;
             if self.adopted {
                 for &(e, key) in batch.plan.get(first..last).unwrap_or(&[]) {
                     let at = (e.offset - head - start) as usize;
@@ -533,8 +542,11 @@ impl<S: Source> Reader<S> {
         if self.preview.is_some() {
             self.stored.resize_with(columns.len(), Vec::new);
         }
-        if count == 0 {
-            return Ok(0);
+        // Rows of no columns take no bytes, so nothing bounds their
+        // count: a small file can claim 2^64 of them. There is nothing
+        // to read.
+        if count == 0 || columns.is_empty() {
+            return Ok(count as u64);
         }
         let has_strls = columns.iter().any(|&c| self.meta.variables[c].storage == StorageType::StrL);
         if has_strls && self.strls.is_none() {
@@ -857,7 +869,7 @@ impl<S: Source> Reader<S> {
         for cell in refs {
             found_all.push(self.strl_entry(cell)?);
         }
-        let mut batch = Batch { plan: Vec::new(), at: 0, buf: Vec::new() };
+        let mut batch = Batch { plan: Vec::new(), at: 0, buf: Vec::new(), read: 0, used: 0 };
         batch.plan.try_reserve_exact(refs.len()).map_err(|_| no_memory())?;
         // Values read in full only: a preview reads no more of a longer
         // value than it shows.
@@ -1105,10 +1117,21 @@ impl<S: Source> Reader<S> {
         let vals: Vec<i32> = (0..n).map(|_| c.i32()).collect::<Result<_>>()?;
         let txt = c.bytes(text_len)?;
         let mut labels = Vec::with_capacity(n);
+        // Offsets may point into one another's text, so each label could
+        // be the whole pool: n copies of it. Labels may share text, but
+        // together they take no more bytes than the table, so the text
+        // read (and scanned for its NUL) stays in proportion to the file.
+        let mut room = table.len();
         for (off, val) in offs.into_iter().zip(vals) {
             let Some(rest) = usize::try_from(off).ok().and_then(|o| txt.get(o..)) else {
                 return Err(Error::at(base, "value label text offset out of range"));
             };
+            let rest = &rest[..rest.len().min(room + 1)];
+            let len = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+            if len > room {
+                return Err(Error::at(base, "value label texts are longer than their table"));
+            }
+            room -= len;
             // Before 113 only the type's maximum is missing, as in `decode`.
             let first = if self.layout.extended_missing { missing::LONG_MISSING } else { i32::MAX };
             let code = int_code(val as i64, first as i64, self.layout.extended_missing);
