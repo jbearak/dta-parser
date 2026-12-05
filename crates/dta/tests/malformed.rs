@@ -138,9 +138,9 @@ fn strls_stored_out_of_order_are_not_read_over_and_over() {
     // order, each row read a new window, mostly of records read before:
     // some 3,700 times the file.
     let n = 8000;
-    let orders: [(&str, Box<dyn Fn(usize) -> usize>); 2] = [("reversed", Box::new(move |i| n - 1 - i)), ("shuffled", Box::new(move |i| i * 4099 % n))];
-    for (what, order) in orders {
-        let (bytes, values) = strls_in_order(n, order);
+    // Record i in place (a * i + b) % n.
+    for (what, a, b) in [("reversed", n - 1, n - 1), ("shuffled", 4099, 0)] {
+        let (bytes, values) = strls_in_order(n, |i| (a * i + b) % n);
         let file_len = bytes.len() as u64;
         let count = Arc::new(AtomicU64::new(0));
         let mut r = Reader::open(Counted { bytes, read: count.clone() }, Options::default()).unwrap();
