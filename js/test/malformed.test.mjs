@@ -53,3 +53,22 @@ test("rows that repeat a strL too large for a dictionary are DTA_TOO_LARGE befor
   assert.deepEqual(preview.values, Array(40).fill("ttt"));
   r.close();
 });
+
+test("value labels sharing one long text are DTA_CORRUPT, every time they are asked for", () => {
+  // Every offset points at 0 and the text has no NUL, so each of the n
+  // labels would be the whole text: n times the table.
+  const n = 4000;
+  const labels = new Map(Array.from({ length: n }, (_, i) => [i, "abc"]));
+  const bytes = writeDta({ variables: [{ name: "x", values: [1], valueLabels: "big" }], valueLabels: { big: labels } });
+  // Release 118: <lbl>, length (4), name (129), padding (3), then the
+  // table: count, text length, offsets, values, text.
+  const offs = find(bytes, "<lbl>") + 5 + 4 + 129 + 3 + 8;
+  bytes.fill(0, offs, offs + 4 * n);
+  bytes.fill(0x78, offs + 8 * n, offs + 12 * n - 1);
+  const r = openDta(bytes);
+  const corrupt = (e) => e.code === "DTA_CORRUPT";
+  assert.throws(() => r.valueLabelNames(), corrupt);
+  // Not an empty list the second time.
+  assert.throws(() => r.valueLabelNames(), corrupt);
+  assert.throws(() => r.valueLabels("big"), corrupt);
+});

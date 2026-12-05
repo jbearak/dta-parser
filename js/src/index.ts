@@ -337,14 +337,16 @@ export class DtaReader implements TableReader {
   /** The value label set `name`, or undefined if the file has none by that name. */
   valueLabels(name: string): ValueLabels | undefined {
     if (!this.labels) {
-      this.labels = new Map();
+      // Kept only once read whole: a failed read fails again next time.
+      const labels = new Map<string, ValueLabels>();
       for (const set of JSON.parse(wasm.valueLabelsJson(this.open))) {
         const map: ValueLabels = new Map();
         for (const [code, text] of set.labels) {
           map.set(typeof code === "string" ? MISSING[code] : code, text);
         }
-        this.labels.set(set.name, map);
+        labels.set(set.name, map);
       }
+      this.labels = labels;
     }
     return this.labels.get(name);
   }
