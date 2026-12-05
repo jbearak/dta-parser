@@ -26,7 +26,7 @@ test_that("read_dta matches haven on every fixture", {
       what <- paste(name, col)
       x <- ours[[col]]
       y <- theirs[[col]]
-      format <- attr(y, "format.stata", exact = TRUE)
+      format <- haven_format(y)
       expect_identical(attr(x, "label", exact = TRUE), attr(y, "label", exact = TRUE), label = what)
       # A kept display format is the file's, as haven reads it; factors
       # and strings keep none.
@@ -35,8 +35,9 @@ test_that("read_dta matches haven on every fixture", {
       if (is.factor(x) || is.character(x)) expect_null(attr(x, "format"), label = what)
       if (is.character(y)) {
         # haven 2.5.5 reads strLs in 119 files from other writers wrongly
-        # and drops trailing blanks from strN values.
-        if (grepl("^pandas_119", name) && col == "strl") next
+        # (2.6.0 those of its own 119 files, as empty) and drops trailing
+        # blanks from strN values.
+        if (grepl("^(pandas|haven)_119", name) && col %in% c("strl", "big")) next
         expect_identical(sub(" +$", "", plain(x)), sub(" +$", "", plain(y)), label = what)
         next
       }

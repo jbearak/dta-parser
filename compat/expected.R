@@ -29,7 +29,8 @@ from_haven <- function(path) {
     list(
       name = name,
       type = NULL,
-      format = attr(x, "format.stata"),
+      # haven 2.6 keeps the format in a haven_meta object.
+      format = if (is.null(attr(x, "haven_meta"))) attr(x, "format.stata") else attr(x, "haven_meta")@format,
       label = attr(x, "label", exact = TRUE) %||% "",
       labels = if (is.null(labels)) list() else label_pairs(
         lapply(seq_along(labels), function(i) {

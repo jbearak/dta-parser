@@ -296,11 +296,13 @@ export class DtaReader implements TableReader {
   private readonly read: ReadAt;
   private labels?: Map<string, ValueLabels>;
   private readonly onClose?: () => void;
+  private readonly length: number;
 
   /** Open a file given a function that reads its bytes. */
   constructor(read: ReadAt, length: number, options: Options = {}, onClose?: () => void) {
     this.read = read;
     this.onClose = onClose;
+    this.length = length;
     this.handle = wasm.open(read, length, options.encoding);
     this.generation = wasm.currentGeneration();
     let meta;
@@ -335,14 +337,16 @@ export class DtaReader implements TableReader {
   /** The value label set `name`, or undefined if the file has none by that name. */
   valueLabels(name: string): ValueLabels | undefined {
     if (!this.labels) {
-      this.labels = new Map();
+      // Kept only once read whole: a failed read fails again next time.
+      const labels = new Map<string, ValueLabels>();
       for (const set of JSON.parse(wasm.valueLabelsJson(this.open))) {
         const map: ValueLabels = new Map();
         for (const [code, text] of set.labels) {
           map.set(typeof code === "string" ? MISSING[code] : code, text);
         }
-        this.labels.set(set.name, map);
+        labels.set(set.name, map);
       }
+      this.labels = labels;
     }
     return this.labels.get(name);
   }
@@ -432,6 +436,13 @@ export class DtaReader implements TableReader {
       // Cut values would merge in a dictionary.
       if (asDictionary) throw dtaError("DTA_INVALID", 'maxStringBytes cannot be used with strings: "dictionary"', undefined, TypeError);
     }
+    // Nothing to read: and rows of no variables take no bytes, so a
+    // small file can claim more of them than a block at a time could get
+    // through.
+    if (indices.length === 0) {
+      void this.open;
+      return [];
+    }
     let out: (Column | DictionaryColumn)[];
     try {
       out = indices.map((i) =>
@@ -450,6 +461,12 @@ export class DtaReader implements TableReader {
     // Each string column's distinct values so far, while the module
     // codes it.
     const seen: string[][] = indices.map(() => []);
+    // Text a read makes into new strings, a call at a time. Rows that
+    // repeat a strL share its record in the file, but plain columns get
+    // a copy per row: a few MB can claim more than any heap holds. A
+    // file's own text decodes to under 4 times its bytes.
+    let held = 0;
+    const allowed = 4 * this.length + 2 ** 28;
     const handle = this.open;
     try {
       for (let done = 0; done < count; ) {
@@ -490,6 +507,12 @@ export class DtaReader implements TableReader {
             const strings = new Array<string | Uint8Array>(count);
             for (let i = 0; i < done; i++) strings[i] = target.values[target.codes[i]];
             target = out[k] = { kind: "string", values: strings };
+          }
+          // With binary rows, the column's bytes (text and binary);
+          // else its text alone.
+          held += wasm.part(handle, k, wasm.part(handle, k, 2, "u8")?.includes(1) ? 3 : 0, "u8").length;
+          if (held > allowed) {
+            throw dtaError("DTA_TOO_LARGE", `the strings of ${count} rows come to more than ${allowed} bytes, from a file of ${this.length}; read fewer rows, or set maxStringBytes`);
           }
           this.plainStrings(handle, k, n, target.values, done);
           if ("storedBytes" in target) (target as PreviewColumn).storedBytes.set(wasm.part(handle, k, 6, "u32"), done);
@@ -537,7 +560,13 @@ export class DtaReader implements TableReader {
 
   /** Rows as arrays of cells, one per variable asked for (default: all). */
   readRows(start: number, count: number, columns?: readonly (number | string)[]): Cell[][] {
-    return cells(this.readColumns(columns ?? this.variables.map((_, i) => i), { start, count }), count);
+    // Rows of no variables take no bytes, so the file does not bound how
+    // many it claims; any other read's rows each take at least one.
+    const cols = this.readColumns(columns ?? this.variables.map((_, i) => i), { start, count });
+    if (cols.length === 0 && count > this.length) {
+      throw dtaError("DTA_TOO_LARGE", `${count} rows of no variables are more than a file of ${this.length} bytes can hold`);
+    }
+    return cells(cols, count);
   }
 
   /**

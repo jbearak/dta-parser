@@ -63,3 +63,10 @@ fresh_r <- function(code) {
   out <- suppressWarnings(system2(rscript, shQuote(script), stdout = TRUE, stderr = TRUE))
   out[!grepl("^OMP:", out)]
 }
+
+# The Stata display format haven read for column `x`: haven 2.6 keeps it
+# in a haven_meta object, earlier versions in the format.stata attribute.
+haven_format <- function(x) {
+  meta <- attr(x, "haven_meta", exact = TRUE)
+  if (is.null(meta)) attr(x, "format.stata", exact = TRUE) else meta@format
+}
