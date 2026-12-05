@@ -1105,10 +1105,21 @@ impl<S: Source> Reader<S> {
         let vals: Vec<i32> = (0..n).map(|_| c.i32()).collect::<Result<_>>()?;
         let txt = c.bytes(text_len)?;
         let mut labels = Vec::with_capacity(n);
+        // Offsets may point into one another's text, so each label could
+        // be the whole pool: n copies of it. Labels may share text, but
+        // together they take no more bytes than the table, so the text
+        // read (and scanned for its NUL) stays in proportion to the file.
+        let mut room = table.len();
         for (off, val) in offs.into_iter().zip(vals) {
             let Some(rest) = usize::try_from(off).ok().and_then(|o| txt.get(o..)) else {
                 return Err(Error::at(base, "value label text offset out of range"));
             };
+            let rest = &rest[..rest.len().min(room + 1)];
+            let len = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+            if len > room {
+                return Err(Error::at(base, "value label texts are longer than their table"));
+            }
+            room -= len;
             // Before 113 only the type's maximum is missing, as in `decode`.
             let first = if self.layout.extended_missing { missing::LONG_MISSING } else { i32::MAX };
             let code = int_code(val as i64, first as i64, self.layout.extended_missing);
