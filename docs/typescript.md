@@ -282,9 +282,10 @@ with `strings: "dictionary"`.
 
 Rows that repeat a strL share one copy in the file, so a small file can
 hold strings far larger than itself: 4,096 rows of one 20 MB strL come
-to 80 GB. A read without `maxStringBytes` throws `DTA_TOO_LARGE` once
-the new strings it makes pass four times the file's size plus 256 MiB.
-A repeated value the package makes once, as above, counts once.
+to 80 GB. A read throws `DTA_TOO_LARGE` once the new strings it makes
+pass four times the file's size plus 256 MiB; read fewer rows, or set
+`maxStringBytes`. A repeated value the package makes once, as above,
+counts once.
 
 ## Sharing the strL index between readers
 

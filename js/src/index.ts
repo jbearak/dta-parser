@@ -439,7 +439,10 @@ export class DtaReader implements TableReader {
     // Nothing to read: and rows of no variables take no bytes, so a
     // small file can claim more of them than a block at a time could get
     // through.
-    if (indices.length === 0) return [];
+    if (indices.length === 0) {
+      void this.open;
+      return [];
+    }
     let out: (Column | DictionaryColumn)[];
     try {
       out = indices.map((i) =>
@@ -505,7 +508,9 @@ export class DtaReader implements TableReader {
             for (let i = 0; i < done; i++) strings[i] = target.values[target.codes[i]];
             target = out[k] = { kind: "string", values: strings };
           }
-          held += wasm.part(handle, k, 0, "u8").length + (wasm.part(handle, k, 2, "u8")?.includes(1) ? wasm.part(handle, k, 3, "u8").length : 0);
+          // With binary rows, the column's bytes (text and binary);
+          // else its text alone.
+          held += wasm.part(handle, k, wasm.part(handle, k, 2, "u8")?.includes(1) ? 3 : 0, "u8").length;
           if (held > allowed) {
             throw dtaError("DTA_TOO_LARGE", `the strings of ${count} rows come to more than ${allowed} bytes, from a file of ${this.length}; read fewer rows, or set maxStringBytes`);
           }
@@ -555,6 +560,12 @@ export class DtaReader implements TableReader {
 
   /** Rows as arrays of cells, one per variable asked for (default: all). */
   readRows(start: number, count: number, columns?: readonly (number | string)[]): Cell[][] {
+    // Rows of no variables take no bytes, so the file does not bound how
+    // many it claims; any other read's rows each take at least one.
+    if ((columns ?? this.variables).length === 0 && count > this.length) {
+      void this.open;
+      throw dtaError("DTA_TOO_LARGE", `${count} rows of no variables are more than a file of ${this.length} bytes can hold`);
+    }
     return cells(this.readColumns(columns ?? this.variables.map((_, i) => i), { start, count }), count);
   }
 
