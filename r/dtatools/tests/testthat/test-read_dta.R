@@ -14,13 +14,10 @@ test_that("read_dta matches haven on every fixture", {
   for (path in fixtures()) {
     name <- basename(path)
     ours <- read_dta(path)
-    # haven 2.5.5 cannot read release 105 value labels at all, and reads
-    # those of 104 and 108 as empty; pandas and readstata13 are the
-    # oracles there (crates/dta/tests/compat.rs).
-    if (name == "readstat_105.dta") {
-      expect_error(haven::read_dta(path))
-      next
-    }
+    # haven 2.5.5 cannot read release 105 value labels at all (2.6.0
+    # can), and reads those of 104 and 108 as empty; pandas and
+    # readstata13 are the oracles there (crates/dta/tests/compat.rs).
+    if (name == "readstat_105.dta") next
     theirs <- haven::read_dta(path)
     expect_identical(names(ours), names(theirs), label = name)
     expect_identical(attr(ours, "label"), attr(theirs, "label", exact = TRUE), label = name)
@@ -29,11 +26,12 @@ test_that("read_dta matches haven on every fixture", {
       x <- ours[[col]]
       y <- theirs[[col]]
       expect_identical(attr(x, "label", exact = TRUE), attr(y, "label", exact = TRUE), label = what)
-      expect_identical(attr(x, "format"), attr(y, "format.stata"), label = what)
+      expect_identical(attr(x, "format"), haven_format(y), label = what)
       if (is.character(y)) {
         # haven 2.5.5 reads strLs in 119 files with the 118 layout, so
-        # it reads 119 files from other writers wrongly.
-        if (grepl("^pandas_119", name) && col == "strl") next
+        # it reads 119 files from other writers wrongly; 2.6.0 reads the
+        # strLs of its own 119 files as empty.
+        if (grepl("^(pandas|haven)_119", name) && col %in% c("strl", "big")) next
         # haven 2.5.5 drops trailing blanks from strN values.
         expect_identical(sub(" +$", "", as.vector(x)), sub(" +$", "", as.vector(y)), label = what)
         next
