@@ -1,6 +1,6 @@
 {
   "name": "@jbearak/dta-parser",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "description": "Read and write Stata .dta files, synchronously, in Node and browsers",
   "license": "GPL-3.0-only",
   "repository": {
