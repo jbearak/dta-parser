@@ -31,6 +31,7 @@ test("a file of no variables claiming 2^46 rows reads no columns at once", () =>
   // An array per row would pass any heap.
   assert.throws(() => r.readRows(0, r.info.nobs), (e) => e.code === "DTA_TOO_LARGE");
   assert.deepEqual(r.readRows(0, 2), [[], []]);
+  assert.throws(() => r.readRows(0, 2 ** 46 + 1), (e) => e.code === "DTA_OUT_OF_RANGE");
   r.close();
   for (const read of [() => r.readColumns([]), () => r.readRowsAt([0], []), () => r.readRows(0, 2 ** 46)]) {
     assert.throws(read, (e) => e.code === "DTA_CLOSED");

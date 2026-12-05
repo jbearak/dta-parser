@@ -562,11 +562,11 @@ export class DtaReader implements TableReader {
   readRows(start: number, count: number, columns?: readonly (number | string)[]): Cell[][] {
     // Rows of no variables take no bytes, so the file does not bound how
     // many it claims; any other read's rows each take at least one.
-    if ((columns ?? this.variables).length === 0 && count > this.length) {
-      void this.open;
+    const cols = this.readColumns(columns ?? this.variables.map((_, i) => i), { start, count });
+    if (cols.length === 0 && count > this.length) {
       throw dtaError("DTA_TOO_LARGE", `${count} rows of no variables are more than a file of ${this.length} bytes can hold`);
     }
-    return cells(this.readColumns(columns ?? this.variables.map((_, i) => i), { start, count }), count);
+    return cells(cols, count);
   }
 
   /**

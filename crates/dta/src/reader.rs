@@ -542,11 +542,14 @@ impl<S: Source> Reader<S> {
         if self.preview.is_some() {
             self.stored.resize_with(columns.len(), Vec::new);
         }
+        if count == 0 {
+            return Ok(0);
+        }
         // Rows of no columns take no bytes, so nothing bounds their
         // count: a small file can claim 2^64 of them. There is nothing
         // to read.
-        if count == 0 || columns.is_empty() {
-            return Ok(count as u64);
+        if columns.is_empty() {
+            return Ok(if budget == Some(0) { 0 } else { count as u64 });
         }
         let has_strls = columns.iter().any(|&c| self.meta.variables[c].storage == StorageType::StrL);
         if has_strls && self.strls.is_none() {
