@@ -536,8 +536,11 @@ impl<S: Source> Reader<S> {
         let too_large = || Error::new(format!("a strL of {} bytes is too large to read here", entry.len)).of(ErrorKind::TooLarge);
         let at = into.len();
         let head = if self.adopted { self.strl_head_len() } else { 0 };
-        into.try_reserve_exact(head + n).map_err(|_| too_large())?;
-        into.resize(at + head + n, 0);
+        // On wasm32 a strL near 4 GiB would wrap these sums.
+        let total = head.checked_add(n).ok_or_else(too_large)?;
+        let end = at.checked_add(total).ok_or_else(too_large)?;
+        into.try_reserve_exact(total).map_err(|_| too_large())?;
+        into.resize(end, 0);
         self.source.read_at(entry.offset - head as u64, &mut into[at..])?;
         if self.adopted {
             self.check_head(&into[at..at + head], (entry, key))?;

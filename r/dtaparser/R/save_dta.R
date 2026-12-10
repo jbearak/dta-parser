@@ -170,6 +170,10 @@ written_column <- function(x, name) {
     if (.Call(C_dta_packed_state, x)[[1]] < 0) x <- enc2utf8(x)
     storage <- "str"
     labels <- NULL
+  } else if (inherits(x, "integer64")) {
+    # bit64's integer64 is a double vector holding the integers' bits, so
+    # writing it as numbers would write nonsense.
+    stop("save_dta: cannot write ", name, ", an integer64 column; convert it with as.double() or as.integer() first")
   } else if (is.numeric(x) || is.logical(x)) {
     storage <- storage %||% if (is.logical(x)) "byte" else if (is.integer(x)) integer_storage(x) else "double"
   } else {

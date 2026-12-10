@@ -562,6 +562,11 @@ export class DtaReader implements TableReader {
       if (e instanceof RangeError && !("code" in e) && /string length/i.test(e.message)) {
         throw dtaError("DTA_TOO_LARGE", "a string is longer than JavaScript allows", e);
       }
+      // A string column of more rows than a JavaScript array holds (about
+      // 134 million in V8) fails as it fills.
+      if (e instanceof RangeError && !("code" in e) && /array length/i.test(e.message)) {
+        throw dtaError("DTA_TOO_LARGE", `${count} rows of strings are more than a JavaScript array holds; read fewer rows`, e);
+      }
       throw e;
     } finally {
       wasm.readEnd(handle);
@@ -762,7 +767,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     const storage = STORAGE[(v.type ?? "double") as keyof typeof STORAGE];
     if (storage === undefined) throw dtaError("DTA_INVALID", `${v.name}: unknown type ${v.type}`, undefined, TypeError);
     if (v.values.some(isText)) throw dtaError("DTA_INVALID", `${v.name} is ${v.type} but holds strings`, undefined, TypeError);
-    const packed = packNumbers(v.values as readonly (number | Missing | null)[]);
+    const packed = packNumbers(v.values as readonly (number | Missing | null)[], v.name);
     untaggedNaNs(v.name, v.values as readonly unknown[], packed.missing);
     return { kind: "numbers", meta, storage, ...packed };
   });
@@ -770,7 +775,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     field(name, "a value label set name");
     const keys = [...labels.keys()];
     const { bytes: texts, ends } = packTexts([...labels.values()]);
-    parts.push({ kind: "labels", name, ...packNumbers(keys), texts, ends });
+    parts.push({ kind: "labels", name, ...packNumbers(keys, `value label set ${name}`), texts, ends });
   }
   const names = variables.map((v) => v.name);
   const kept = new Set([...names, "_dta"]);

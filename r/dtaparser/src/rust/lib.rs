@@ -135,8 +135,17 @@ fn alloc_attr(x: Sexp, name: &CStr, kind: c_int, n: usize) -> Res<Sexp> {
     Ok(out)
 }
 
-/// Fill `x[first..]` with strings given as bytes and end offsets.
+/// Fill `x[first..]` with strings given as bytes and end offsets. A
+/// string longer than R allows (2^31 - 1 bytes) is an error: C takes the
+/// length as an int, which would wrap.
 fn set_strings(x: Sexp, first: usize, bytes: &[u8], ends: &[usize]) -> Res<()> {
+    let mut from = 0;
+    for &end in ends {
+        if end - from > i32::MAX as usize {
+            return Err(Fail::Message(format!("a text of {} bytes is longer than R allows", end - from)));
+        }
+        from = end;
+    }
     status(unsafe { dtaparser_set_strings(x, first as isize, bytes.as_ptr(), ends.as_ptr(), ends.len() as isize) })
 }
 
@@ -387,7 +396,8 @@ fn fill_ints(x: Ints, first: usize, values: &[f64], missing: &[u8]) {
     // Written through the pointer: the rows are not initialized yet.
     for (i, (&v, &m)) in values.iter().zip(missing).enumerate() {
         // Stata's integer types hold no value outside i32 that is not
-        // missing, and none equal to R's NA (i32::MIN).
+        // missing; a chunk holding i32::MIN, R's NA, is promoted first
+        // (`needs_doubles`).
         unsafe { x.0.add(first + i).write(if m == 0 { v as i32 } else { i32::MIN }) };
     }
 }
@@ -405,10 +415,12 @@ fn fill_doubles(x: Doubles, kind: Kind, first: usize, values: &[f64], missing: &
     }
 }
 
-/// Whether a chunk of an integer column holds `.a` to `.z`, which an R
-/// integer cannot.
-fn has_letters(kind: Kind, missing: &[u8]) -> bool {
-    matches!(kind, Kind::Integer) && missing.iter().any(|&m| m > missing::SYSTEM)
+/// Whether a chunk of an integer column holds what an R integer cannot:
+/// `.a` to `.z`, or -2,147,483,648, which is R's NA. Stata's longs stop
+/// at -2,147,483,647, but a file can hold the number below.
+fn needs_doubles(kind: Kind, values: &[f64], missing: &[u8]) -> bool {
+    matches!(kind, Kind::Integer)
+        && missing.iter().zip(values).any(|(&m, &v)| m > missing::SYSTEM || (m == 0 && v == i32::MIN as f64))
 }
 
 /// Doubles with the same values as the plain integer column `x`, whose
@@ -654,7 +666,7 @@ pub unsafe extern "C" fn dtaparser_read(
                 // system how many processors are free, so the reader's own
                 // call could differ from this one.
                 (Some(Fill::Ints(x)), Column::Numbers { values, missing })
-                    if parallel && !has_letters(Kind::Integer, missing) =>
+                    if parallel && !needs_doubles(Kind::Integer, values, missing) =>
                 {
                     fill_ints(x, first, values, missing);
                     true
@@ -684,7 +696,7 @@ pub unsafe extern "C" fn dtaparser_read(
                 }
                 let step = match (target, column) {
                     (Target::Numbers(x, kind, set), Column::Numbers { values, missing }) => {
-                        let promoted = if has_letters(*kind, missing) {
+                        let promoted = if needs_doubles(*kind, values, missing) {
                             promote(*x, first, nobs, var, *set).map(|y| {
                                 // Without `parallel`, `each` never fills
                                 // integers, so nothing writes `x` again:
