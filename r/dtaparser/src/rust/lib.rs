@@ -1282,10 +1282,11 @@ pub unsafe extern "C" fn dtaparser_write(
         let (formats, labels, label_sets) = (r_strings(formats)?, r_strings(labels)?, r_strings(label_sets)?);
         // nrow(data): a data frame of no columns has rows too.
         let nobs = if TYPEOF(rows) == REALSXP && Rf_xlength(rows) == 1 { *REAL(rows) } else { f64::NAN };
+        let count = || Fail::Message("the data frame's row count is not a count".into());
         if !(nobs >= 0.0 && nobs.fract() == 0.0 && nobs < 2f64.powi(53)) {
-            return Err(Fail::Message("the data frame's row count is not a count".into()));
+            return Err(count());
         }
-        let nobs = nobs as usize;
+        let nobs = usize::try_from(nobs as u64).map_err(|_| count())?;
 
         let mut variables = Vec::with_capacity(names.len());
         for (i, name) in names.iter().enumerate() {
