@@ -14,7 +14,7 @@ use dta::{Column, Encoding, Options, Reader, StorageType};
 use crate::json;
 use crate::strings::{self, Dict, Strings};
 use crate::wasm_common::{
-    call, copy, ensure_room, result, too_large, Fail, HostFile, HostSink, State, CLOSED, STATE,
+    call, copy, ensure_room, result, too_large, Fail, HostFile, HostSink, State, CLOSED, STATE, TOO_LARGE,
 };
 
 struct Handle {
@@ -89,8 +89,26 @@ pub extern "C" fn dta_open(file: u32, len: f64, encoding: u32) -> u32 {
         let chunk_bytes = if state.dta.chunk_bytes > 0 { state.dta.chunk_bytes } else { defaults.chunk_bytes };
         let max_text_units = Some(state.dta.string_limit);
         let reader = Reader::open(source, Options { encoding, label_encoding, chunk_bytes, max_text_units, ..defaults })?;
-        state.dta.handles.push(Some(Handle { reader, columns: Vec::new(), dicts: Vec::new(), strings: Vec::new() }));
-        Ok(state.dta.handles.len() as u32)
+        // JavaScript numbers hold whole numbers exactly to 2^53.
+        if reader.metadata().nobs > 1 << 53 {
+            return Err(Fail { kind: TOO_LARGE, message: format!("{} rows are more than JavaScript can count", reader.metadata().nobs) });
+        }
+        // A closed handle's slot is taken again, so opening and closing
+        // files while another stays open does not grow the table. The
+        // reader that closed it no longer uses its number (it sets it to 0).
+        let handles = &mut state.dta.handles;
+        let slot = Some(Handle { reader, columns: Vec::new(), dicts: Vec::new(), strings: Vec::new() });
+        let at = match handles.iter().position(Option::is_none) {
+            Some(at) => {
+                handles[at] = slot;
+                at
+            }
+            None => {
+                handles.push(slot);
+                handles.len() - 1
+            }
+        };
+        Ok(at as u32 + 1)
     })
 }
 

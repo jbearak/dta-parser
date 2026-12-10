@@ -28,7 +28,8 @@ dibble <- function(...) as_dibble(tibble::tibble(...))
 as_dibble <- function(x) {
   keep <- c("label", "timestamp", "notes", "characteristics", "sort_order")
   meta <- lapply(keep, function(a) attr(x, a, exact = TRUE))
-  cols <- lapply(names(x), function(name) dta_column(x[[name]], name))
+  # By position: by name, a second column of one name got the first's data.
+  cols <- lapply(seq_along(x), function(i) dta_column(x[[i]], names(x)[[i]]))
   names(cols) <- names(x)
   out <- tibble::new_tibble(cols, nrow = nrow(x), class = "dibble")
   for (i in seq_along(keep)) attr(out, keep[[i]]) <- meta[[i]]

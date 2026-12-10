@@ -358,3 +358,32 @@ fn shared_file_reads_match_serial_ones() {
     let past = |s: &FileSource| s.shared().unwrap().read_at_shared(len - 2, &mut [0; 3]).unwrap_err().to_string();
     assert_eq!(past(&shared), serial.read_at(len - 2, &mut [0; 3]).unwrap_err().to_string());
 }
+
+#[test]
+fn a_preview_cuts_values_and_keeps_lengths_in_a_read_that_could_go_parallel() {
+    // Workers neither cut values to the cap nor kept stored lengths.
+    let n = 1000;
+    let data = Dataset {
+        nobs: n,
+        label: String::new(),
+        timestamp: String::new(),
+        variables: vec![WriteVariable {
+            name: "s".into(),
+            storage: StorageType::Str(3),
+            format: String::new(),
+            label: String::new(),
+            value_labels: String::new(),
+            values: Values::Strings(Box::new(|_| b"abc".as_slice())),
+        }],
+        value_labels: vec![],
+        characteristics: vec![],
+        sort_order: vec![],
+    };
+    let mut out = Vec::new();
+    write(&data, &mut out).unwrap();
+    let mut r = Reader::open(Bytes(out), parallel()).unwrap();
+    r.set_preview(Some(1));
+    let column = &r.read(&[0], 0, n as u64).unwrap()[0];
+    assert!((0..n).all(|i| column.bytes(i) == b"a"));
+    assert_eq!(r.stored_lengths(0), vec![3u32; n].as_slice());
+}

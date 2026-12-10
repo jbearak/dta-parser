@@ -161,6 +161,10 @@ written_column <- function(x, name) {
   }
   if (is.factor(x)) {
     levels <- levels(x)
+    # A label cannot be NA: the level would come back as "".
+    if (anyNA(levels)) {
+      stop("save_dta: ", name, " has NA as a level; make those rows missing (NA) or name the level")
+    }
     x <- as.integer(x)
     labels <- stats::setNames(as.double(seq_along(levels)), levels)
     storage <- storage %||% "long"
@@ -171,7 +175,9 @@ written_column <- function(x, name) {
     format <- format %||% "%td"
     labels <- NULL
   } else if (inherits(x, "POSIXct")) {
-    x <- (as.double(x) + DAYS_1960_TO_1970 * 86400) * 1000
+    # Seconds to milliseconds before the offset is added, which then adds
+    # exactly: adding first rounds the milliseconds away.
+    x <- as.double(x) * 1000 + DAYS_1960_TO_1970 * 86400000
     storage <- storage %||% "double"
     format <- format %||% "%tc"
     labels <- NULL

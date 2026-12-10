@@ -216,7 +216,12 @@ fn open(path: &str, encoding: Option<String>, threads: usize) -> Res<Reader<File
         None => defaults,
     };
     let source = FileSource::open(path).map_err(|e| Fail::Message(format!("{path}: {e}")))?;
-    Reader::open(source, options).map_err(|e| Fail::Message(format!("{path}: {e}")))
+    let reader = Reader::open(source, options).map_err(|e| Fail::Message(format!("{path}: {e}")))?;
+    // R counts rows in doubles, which hold whole numbers exactly to 2^53.
+    if reader.metadata().nobs > 1 << 53 {
+        return Err(Fail::Message(format!("{path}: {} rows are more than R can count", reader.metadata().nobs)));
+    }
+    Ok(reader)
 }
 
 /// Run `f`; 0 if it succeeded, 1 with a message in `err`, 2 if an R
@@ -410,7 +415,10 @@ fn fill_doubles(x: Doubles, kind: Kind, first: usize, values: &[f64], missing: &
         *d = match (kind, m) {
             (_, 1..) => r_double(v, m),
             (Kind::Date, _) => v - DAYS_1960_TO_1970,
-            (Kind::DateTime, _) => v / 1000.0 - DAYS_1960_TO_1970 * 86_400.0,
+            // Milliseconds are whole numbers, so the subtraction is exact
+            // and the one rounding is the division's: dividing first lost
+            // the milliseconds to the size of the seconds since 1960.
+            (Kind::DateTime, _) => (v - DAYS_1960_TO_1970 * 86_400_000.0) / 1000.0,
             _ => v,
         };
     }

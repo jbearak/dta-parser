@@ -58,6 +58,13 @@ test("the test module is capped", { skip }, () => {
   assert.ok(capped.test.memoryBytes() <= 64 << 20);
 });
 
+test("files opened and closed while another stays open take no more memory", { skip }, () => {
+  // Each closed handle kept its slot (about 1 KB), and the module is
+  // replaced only when no file is open, so this filled the 64 MiB.
+  for (let i = 0; i < 100_000; i++) capped.openDta(small).close();
+  survivorReads();
+});
+
 test("a read too large for a call is DTA_TOO_LARGE; a smaller budget then reads it", { skip }, () => {
   const rows = 4_000_000;
   const bytes = ordinary.writeDta({ variables: [{ name: "d", values: new Float64Array(rows).fill(2.5) }] });
