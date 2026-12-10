@@ -119,7 +119,10 @@ function followLinks(path: string): string {
  * working directory) into one at the drive's root.
  */
 function beside(path: string, name: string): string {
-  return path.slice(0, path.length - nodePath.basename(path).length) + name;
+  // Trailing separators first: Windows may resolve `C:\dir\link\` as
+  // the file link, whose basename would otherwise be cut short.
+  const trimmed = path.replace(nodePath.sep === "\\" ? /[\\/]+$/ : /\/+$/, "");
+  return trimmed.slice(0, trimmed.length - nodePath.basename(trimmed).length) + name;
 }
 
 let staging = 0;
