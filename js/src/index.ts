@@ -220,6 +220,13 @@ const BLOCK = Number((globalThis as { process?: { env?: Record<string, string | 
 const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /**
+ * `read` as a new function. Made out here, not in the constructor: a
+ * closure there would hold the reader, and the registry below would
+ * then never see it dropped.
+ */
+const ownRead = (read: ReadAt): ReadAt => (into, offset) => read(into, offset);
+
+/**
  * Closes the module handles of readers dropped without `close()`, so the
  * module can give its memory back; a file opened by path is closed too,
  * and a file descriptor the caller passed in never is (as `close()`).
@@ -299,7 +306,10 @@ export class DtaReader implements TableReader {
   private readonly length: number;
 
   /** Open a file given a function that reads its bytes. */
-  constructor(read: ReadAt, length: number, options: Options = {}, onClose?: () => void) {
+  constructor(given: ReadAt, length: number, options: Options = {}, onClose?: () => void) {
+    // A function of this reader's own: closing forgets every file opened
+    // with the function it is given, which two readers may share.
+    const read = ownRead(given);
     this.read = read;
     this.onClose = onClose;
     this.length = length;
@@ -734,9 +744,18 @@ const isText = (x: unknown): x is string | Uint8Array => typeof x === "string" |
 
 /**
  * Write a .dta file (release 118), handing its bytes to `sink` in order.
- * A value that does not fit its storage type is an error.
+ * Each piece is the sink's to keep. A value that does not fit its
+ * storage type is an error.
  */
 export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void): void {
+  writeViews(data, (bytes) => sink(bytes.slice()));
+}
+
+/**
+ * `writeDtaTo`, but each piece is a view of the module's memory, valid
+ * only until `sink` returns: the next piece reuses it.
+ */
+function writeViews(data: WriteDataset, sink: (bytes: Uint8Array) => void): void {
   // Fields cross into the module separated by NULs, so none may hold one.
   const field = (text: string | undefined, what: string): string => {
     if (text?.includes("\0")) throw dtaError("DTA_INVALID", `${what} contains a NUL`, undefined, TypeError);
@@ -763,7 +782,10 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     // A variable read (`{ ...variable, values: column }`) has its strN type.
     const textType = v.type === "string" || /^str[0-9]+$/.test(v.type ?? "");
     if (v.type === "strL" || textType || (v.type === undefined && v.values.some(isText))) {
-      if (!v.values.every(isText)) throw dtaError("DTA_INVALID", `${v.name} mixes strings and numbers`, undefined, TypeError);
+      // A loop, not `every`, which skips an array's holes.
+      for (let i = 0; i < v.values.length; i++) {
+        if (!isText(v.values[i])) throw dtaError("DTA_INVALID", `${v.name} mixes strings and numbers`, undefined, TypeError);
+      }
       const values = v.values as readonly (string | Uint8Array)[];
       const strL = v.type === "strL" || values.some((x) => x instanceof Uint8Array);
       const binary = strL ? Uint8Array.from(values, (x) => (x instanceof Uint8Array ? 1 : 0)) : undefined;
@@ -779,7 +801,11 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   for (const [name, labels] of Object.entries(data.valueLabels ?? {})) {
     field(name, "a value label set name");
     const keys = [...labels.keys()];
-    const { bytes: texts, ends } = packTexts([...labels.values()]);
+    const labelTexts = [...labels.values()];
+    if (!labelTexts.every((t) => typeof t === "string")) {
+      throw dtaError("DTA_INVALID", `value label set ${name} has a label that is not a string`, undefined, TypeError);
+    }
+    const { bytes: texts, ends } = packTexts(labelTexts);
     parts.push({ kind: "labels", name, ...packNumbers(keys, `value label set ${name}`), texts, ends });
   }
   const names = variables.map((v) => v.name);
@@ -805,6 +831,12 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   }
   if (sorted.length) parts.push({ kind: "sortOrder", indices: Uint32Array.from(sorted) });
   const t = data.timestamp ?? new Date();
+  // A Date of any realm (not instanceof, which fails across them); an
+  // invalid one was written as "NaN undefined NaN NaN:NaN".
+  const isDate = Object.prototype.toString.call(t) === "[object Date]";
+  if (typeof t !== "string" && !(isDate && !Number.isNaN(Date.prototype.getTime.call(t)))) {
+    throw dtaError("DTA_INVALID", "the timestamp must be a string or a valid Date", undefined, TypeError);
+  }
   const pad = (n: number) => String(n).padStart(2, "0");
   const stamp =
     typeof t === "string"
@@ -873,12 +905,15 @@ function asDtaVariable(v: WriteVariable): DtaVariable {
   switch (c.kind) {
     case "number":
       return { ...v, values: c.values };
+    // A string column stays one with no rows to show it ("string").
     case "string":
       if (c.missing?.includes(1)) reject("a missing string");
-      return { ...v, values: c.values };
+      // A preview's values may be cut short (see PreviewColumn).
+      if ("storedBytes" in c) reject("a preview's values, which may be cut short; read the column without maxStringBytes");
+      return { ...v, type: v.type ?? "string", values: c.values };
     case "dictionary":
       if (c.missing?.includes(1)) reject("a missing string");
-      return { ...v, type: v.type === "categorical" ? undefined : v.type, values: Array.from(c.codes, (k) => c.values[k]) };
+      return { ...v, type: v.type === "categorical" || v.type === undefined ? "string" : v.type, values: Array.from(c.codes, (k) => c.values[k]) };
     default:
       return reject("64-bit integers");
   }
@@ -887,7 +922,7 @@ function asDtaVariable(v: WriteVariable): DtaVariable {
 /** Write a .dta file (release 118) into memory. */
 export function writeDta(data: WriteDataset): Uint8Array {
   const chunks: Uint8Array[] = [];
-  writeDtaTo(data, (bytes) => chunks.push(bytes.slice()));
+  writeViews(data, (bytes) => chunks.push(bytes.slice()));
   const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
   let at = 0;
   for (const c of chunks) {

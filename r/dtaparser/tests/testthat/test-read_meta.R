@@ -109,3 +109,16 @@ test_that("read_meta reads no rows and checks its file", {
   expect_identical(read_meta(path)$nobs, 1e5)
   expect_error(read_meta(tempfile(fileext = ".dta")))
 })
+
+test_that("a row count past 2^53 is an error, not rounded", {
+  # R counts rows in doubles: 2^53 + 1 read as 2^53.
+  path <- tempfile(fileext = ".dta")
+  save_dta(data.frame(), path)
+  bytes <- readBin(path, "raw", file.size(path))
+  at <- grepRaw("<N>", bytes, fixed = TRUE) + 3
+  # Release 118 from save_dta is little-endian: 2^53 + 1 is 01 00 .. 00 20 00.
+  bytes[at:(at + 7)] <- as.raw(c(1, 0, 0, 0, 0, 0, 0x20, 0))
+  writeBin(bytes, path)
+  expect_error(read_meta(path), "more than R can count")
+  expect_error(read_dta(path), "more than R can count")
+})

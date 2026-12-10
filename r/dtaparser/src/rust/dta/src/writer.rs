@@ -9,7 +9,6 @@
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
-use std::hash::{BuildHasherDefault, Hasher};
 use std::io::Write;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -167,8 +166,10 @@ struct Plan<'a> {
     /// For each strL variable (empty for others), the first row holding
     /// each distinct text: identical texts share one strL entry. Keys
     /// borrow the caller's data, so this costs a table entry per
-    /// distinct text and nothing per row.
-    strl_first: Vec<HashMap<StrlText<'a>, usize, BuildHasherDefault<FastHash>>>,
+    /// distinct text and nothing per row. The table hashes with std's
+    /// random keys: texts can be chosen so that a fixed hash gives them
+    /// one value, and each would then be compared with all the others.
+    strl_first: Vec<HashMap<StrlText<'a>, usize>>,
     /// For each strL variable, the rows whose text is written to the
     /// strL section (the first of each distinct text), in order.
     strl_rows: Vec<Vec<usize>>,
@@ -304,8 +305,8 @@ impl<'a> Plan<'a> {
         head.extend_from_slice(data.label.as_bytes());
         head.extend_from_slice(b"</label><timestamp>");
         let stamp = data.timestamp.as_bytes();
-        if stamp.len() > 255 {
-            return Err(Error::invalid("the timestamp is too long"));
+        if stamp.len() > 255 || stamp.contains(&0) {
+            return Err(Error::invalid("the timestamp is too long or has a NUL"));
         }
         head.push(stamp.len() as u8);
         head.extend_from_slice(stamp);
@@ -556,7 +557,7 @@ impl<'a> Plan<'a> {
 struct StringPlan<'a> {
     storage: StorageType,
     strl_bytes: u64,
-    strl_first: HashMap<StrlText<'a>, usize, BuildHasherDefault<FastHash>>,
+    strl_first: HashMap<StrlText<'a>, usize>,
     strl_rows: Vec<usize>,
 }
 
@@ -564,8 +565,8 @@ struct StringPlan<'a> {
 fn check_metadata(v: &WriteVariable) -> Result<()> {
     check_name(&v.name)?;
     check_text(&format!("the label of {}", v.name), &v.label, 80, VAR_LABEL_LEN - 1)?;
-    if v.format.len() >= FORMAT_LEN {
-        return Err(Error::invalid(format!("the format of {} is too long", v.name)));
+    if v.format.len() >= FORMAT_LEN || v.format.contains('\0') {
+        return Err(Error::invalid(format!("the format of {} is too long or has a NUL", v.name)));
     }
     if !v.value_labels.is_empty() {
         check_name(&v.value_labels)?;
@@ -993,6 +994,9 @@ fn value_labels(sets: &[ValueLabelSet]) -> Result<Vec<u8>> {
                 }
                 0 => return Err(Error::invalid(format!("value label {} in {} is not an integer Stata can label", l.value, set.name))),
                 missing::SYSTEM => return Err(Error::invalid(format!("{} labels `.`, which Stata does not allow", set.name))),
+                code if code > missing::LAST => {
+                    return Err(Error::invalid(format!("{} labels missing code {code}, past .z", set.name)))
+                }
                 code => LONG_MISSING + (code - 1) as i32,
             };
             check_text(&format!("a label in {}", set.name), &l.text, 32000, 32000)?;
@@ -1057,38 +1061,6 @@ fn characteristics(chars: &[Characteristic]) -> Result<Vec<u8>> {
         out.extend_from_slice(b"</ch>");
     }
     Ok(out)
-}
-
-/// A fast hash for strL texts, which can be kilobytes each: eight bytes
-/// at a time, multiply and rotate (as rustc's FxHash). Not resistant to
-/// crafted collisions, which do not matter for data a caller writes.
-#[derive(Default)]
-struct FastHash(u64);
-
-impl Hasher for FastHash {
-    fn write(&mut self, bytes: &[u8]) {
-        let mut chunks = bytes.chunks_exact(8);
-        for c in &mut chunks {
-            self.add(u64::from_le_bytes(c.try_into().unwrap_or_default()));
-        }
-        for &b in chunks.remainder() {
-            self.add(b as u64);
-        }
-    }
-
-    fn write_usize(&mut self, n: usize) {
-        self.add(n as u64);
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-impl FastHash {
-    fn add(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-    }
 }
 
 /// Texts seen lately, by address and length. Callers such as R hand over

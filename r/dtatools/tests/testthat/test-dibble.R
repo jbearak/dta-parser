@@ -56,3 +56,16 @@ test_that("read_dta returns a dibble, and save_dta writes one", {
   expect_s3_class(again, "dibble")
   expect_identical(again$x == .z, c(FALSE, TRUE))
 })
+
+test_that("columns of one name keep their own data and labels", {
+  # By name, the second column got the first one's data and labels.
+  d <- as_dibble(data.frame(x = "first", x = "second", check.names = FALSE))
+  expect_identical(unname(unlist(as.list(d))), c("first", "second"))
+  a <- dta_num(1, labels = c(one = 1))
+  b <- dta_num(2, labels = c(two = 2))
+  df <- data.frame(a = 1, b = 1)
+  df[[1]] <- a
+  df[[2]] <- b
+  names(df) <- c("x", "x")
+  expect_identical(labelbook(df)$mappings$text, c("one", "two"))
+})

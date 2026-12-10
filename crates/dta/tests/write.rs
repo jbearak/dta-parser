@@ -729,3 +729,54 @@ fn a_reader_refusing_binary_strls_stops_before_reading_one() {
     let err = reader.read(&[0], 0, 2).unwrap_err();
     assert!(err.message.contains("s holds binary strLs"), "{err}");
 }
+
+#[test]
+fn texts_built_to_share_a_hash_are_written_in_linear_time() {
+    // With a multiply-and-rotate hash, flipping the top bit of one word
+    // and bit 4 of the next leaves the hash as it was, whatever the
+    // starting state. 16 such pairs give 65,536 distinct strLs of one
+    // hash, which the writer once compared each with every other.
+    const PAIRS: usize = 16;
+    let n = 1usize << PAIRS;
+    let texts: Vec<Vec<u8>> = (0..n)
+        .map(|i| {
+            let mut t = Vec::with_capacity(16 * PAIRS);
+            for p in 0..PAIRS {
+                let flip = (i >> p) & 1 == 1;
+                let a: u64 = 0x2121_2121_2121_2121 ^ if flip { 1 << 63 } else { 0 };
+                let b: u64 = 0x2121_2121_2121_2121 ^ if flip { 1 << 4 } else { 0 };
+                t.extend_from_slice(&a.to_le_bytes());
+                t.extend_from_slice(&b.to_le_bytes());
+            }
+            t
+        })
+        .collect();
+    let rows: Vec<(&[u8], bool)> = texts.iter().map(|t| (t.as_slice(), true)).collect();
+    let data = Dataset {
+        nobs: n,
+        label: String::new(),
+        timestamp: String::new(),
+        variables: vec![WriteVariable {
+            name: "s".into(),
+            storage: StorageType::StrL,
+            format: String::new(),
+            label: String::new(),
+            value_labels: String::new(),
+            values: Values::StrLs(Box::new(move |i| rows[i])),
+        }],
+        value_labels: vec![],
+        characteristics: vec![],
+        sort_order: vec![],
+    };
+    let start = std::time::Instant::now();
+    let mut out = Vec::new();
+    write(&data, &mut out).unwrap();
+    let took = start.elapsed();
+    let mut reader = Reader::open(Bytes(out), Options::default()).unwrap();
+    let column = &reader.read(&[0], 0, n as u64).unwrap()[0];
+    for (i, t) in texts.iter().enumerate().step_by(997) {
+        assert_eq!(column.bytes(i), t.as_slice(), "row {i}");
+    }
+    // Linear, this takes milliseconds; quadratic, a minute or more.
+    assert!(took.as_secs() < 10, "writing took {took:?}");
+}

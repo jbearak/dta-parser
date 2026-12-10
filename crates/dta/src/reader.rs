@@ -893,13 +893,14 @@ impl<S: Source> Reader<S> {
     }
 
     /// How many threads [`Reader::read_chunks_with`] would use for this
-    /// read: 1 unless it is large, has no `budget`, selects no strL, has
-    /// rows that fit a chunk, and the source can be read from several
-    /// threads. A caller can prepare for workers with it (dtaparser
-    /// touches the pages of R vectors first).
+    /// read: 1 unless it is large, has no `budget` and no preview cap
+    /// (workers neither cut values nor keep stored lengths), selects no
+    /// strL, has rows that fit a chunk, and the source can be read from
+    /// several threads. A caller can prepare for workers with it
+    /// (dtaparser touches the pages of R vectors first).
     pub fn threads_for(&self, columns: &[usize], count: u64, budget: Option<usize>) -> usize {
         let vars = &self.meta.variables;
-        if budget.is_some() || columns.iter().any(|&c| vars.get(c).is_none_or(|v| v.storage == StorageType::StrL)) {
+        if budget.is_some() || self.preview.is_some() || columns.iter().any(|&c| vars.get(c).is_none_or(|v| v.storage == StorageType::StrL)) {
             return 1;
         }
         let (rows_per_chunk, decoded_row) = self.chunk_rows(columns, budget);

@@ -38,6 +38,18 @@ test("a file of no variables claiming 2^46 rows reads no columns at once", () =>
   }
 });
 
+test("a row count past 2^53 is DTA_TOO_LARGE, not rounded", () => {
+  // A number holds whole numbers exactly to 2^53: 2^53 + 1 read as 2^53.
+  const bytes = writeDta({ variables: [] });
+  const order = Buffer.from(bytes.subarray(find(bytes, "<byteorder>") + 11, find(bytes, "</byteorder>"))).toString();
+  const n = (count) => {
+    new DataView(bytes.buffer, bytes.byteOffset).setBigUint64(find(bytes, "<N>") + 3, count, order === "LSF");
+    return bytes;
+  };
+  assert.equal(openDta(n(1n << 53n)).info.nobs, 2 ** 53);
+  assert.throws(() => openDta(n((1n << 53n) + 1n)), (e) => e.code === "DTA_TOO_LARGE");
+});
+
 const tooLarge = (e) => {
   assert.equal(e.code, "DTA_TOO_LARGE", `${e.message} (${e.code})`);
   return true;

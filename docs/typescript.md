@@ -602,7 +602,7 @@ back.close();
 `writeDtaFile(path, dataset)` streams a release 118 file to disk;
 `writeDta(dataset)` returns its bytes as a `Uint8Array`, and
 `writeDtaTo(dataset, sink)` hands them to `sink` in pieces (for a
-stream or an upload). `writeDtaFile` writes beside `path` and renames
+stream or an upload), each a copy the sink may keep. `writeDtaFile` writes beside `path` and renames
 the file over it once whole, so a failed write leaves the file that was
 there. A link at `path` is followed, and a file replaced keeps its
 permissions. A device or pipe (such as `/dev/null`), or a file in a

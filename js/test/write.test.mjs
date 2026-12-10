@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 
 import { nanPayloads } from "./engine.mjs";
 const require = createRequire(import.meta.url);
-const { openDta, writeDta, MISSING, missingCodes } = require("../dist/index.js");
+const { openDta, writeDta, writeDtaTo, MISSING, missingCodes } = require("../dist/index.js");
 const { writeDtaFile, openDtaFile } = require("../dist/node.js");
 
 const compat = new URL("../../compat/", import.meta.url);
@@ -319,6 +319,56 @@ test("a numeric value that is not a number, a missing value or null is refused, 
   // Missing values, as the frozen constants or plain objects, and null still go in.
   const r = openDta(writeDta({ variables: [{ name: "x", values: [MISSING[".a"], { missing: ".b" }, null, 5] }] }));
   assert.deepEqual(r.readRows(0, 4).map(([v]) => v), [MISSING[".a"], MISSING[".b"], MISSING["."], 5]);
+});
+
+test("writeDtaTo hands pieces the sink may keep", () => {
+  // The pieces were views of the module's memory, which the next piece
+  // overwrote: a sink that kept them (as a stream may) got other bytes.
+  const data = { variables: [{ name: "x", values: Float64Array.from({ length: 50_000 }, (_, i) => i) }], timestamp: "01 Jan 2026 00:00" };
+  const kept = [];
+  writeDtaTo(data, (bytes) => kept.push(bytes));
+  assert.deepEqual(Buffer.concat(kept), Buffer.from(writeDta(data)));
+});
+
+test("a hole in strings, a label that is not a string, or a timestamp that is not a date is refused", () => {
+  const invalid = (e) => e.code === "DTA_INVALID" && e instanceof TypeError;
+  // every() skips holes, so a hole reached the packer as undefined.
+  assert.throws(() => writeDta({ variables: [{ name: "s", values: ["x", , "y"] }] }), invalid);
+  // A number among the labels emptied every label of the set.
+  const labelled = (labels) => ({ variables: [{ name: "x", type: "byte", values: [1], valueLabels: "l" }], valueLabels: { l: labels } });
+  assert.throws(() => writeDta(labelled(new Map([[1, 5], [2, "two"]]))), invalid);
+  assert.throws(() => writeDta(labelled(new Map([[1, undefined]]))), invalid);
+  // An invalid Date was written as "NaN undefined NaN NaN:NaN".
+  for (const timestamp of [new Date(NaN), 0]) {
+    assert.throws(() => writeDta({ variables: [], timestamp }), invalid, String(timestamp));
+  }
+  // A Date from another realm is still a Date.
+  const other = require("node:vm").runInNewContext("new Date(2024, 0, 31, 12, 34)");
+  assert.equal(openDta(writeDta({ variables: [], timestamp: other })).info.timestamp, "31 Jan 2024 12:34");
+});
+
+test("a preview column is refused, and an empty string column stays a string", () => {
+  const r = openDta(writeDta({ variables: [{ name: "s", values: ["abcdef"] }] }));
+  const [preview] = r.readColumns(["s"], { maxStringBytes: 2 });
+  // Its values are cut short; they were written as the whole text.
+  assert.throws(() => writeDta({ variables: [{ name: "s", values: preview }] }), /preview/);
+  // With no rows to show it, the column was written as double.
+  for (const values of [{ kind: "string", values: [] }, { kind: "dictionary", codes: new Uint32Array(0), values: [] }]) {
+    const back = openDta(writeDta({ variables: [{ name: "s", values }] }));
+    assert.match(back.variables[0].type, /^str/, values.kind);
+  }
+});
+
+test("two readers sharing a read function are closed apart", () => {
+  // Closing one forgot every file opened with the function.
+  const bytes = writeDta({ variables: [{ name: "x", values: [1, 2] }] });
+  const read = (into, offset) => into.set(bytes.subarray(offset, offset + into.length));
+  const { DtaReader } = require("../dist/index.js");
+  const a = new DtaReader(read, bytes.length);
+  const b = new DtaReader(read, bytes.length);
+  a.close();
+  assert.deepEqual(Array.from(b.readColumns(["x"])[0].values), [1, 2]);
+  b.close();
 });
 
 test("a storage type is one of the five, not a name every object has", () => {

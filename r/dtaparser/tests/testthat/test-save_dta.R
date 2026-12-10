@@ -332,3 +332,26 @@ test_that("a label set named in latin1 stays attached to its column", {
   back <- read_dta(saved(data.frame(x = x)))
   expect_identical(val_labels(back$x), c(one = 1))
 })
+
+test_that("a POSIXct keeps its milliseconds", {
+  # Dividing before taking 1960 off lost them to the size of the number:
+  # 0.001 s after 1970 came back as 0.00099998712539672852.
+  t <- as.POSIXct(c(0.001, 1.5, -0.25, 1700000000.123), origin = "1970-01-01", tz = "UTC")
+  expect_identical(unclass(read_dta(saved(data.frame(t = t)))$t), unclass(t))
+})
+
+test_that("a factor with NA as a level is refused", {
+  # The level was written with a label of NA and came back as "".
+  f <- factor(c("A", NA), exclude = NULL)
+  expect_error(save_dta(data.frame(f = f), tempfile(fileext = ".dta")), "NA as a level")
+})
+
+test_that("factors of one label set share their levels", {
+  # Each column got its own copy, costing columns times labels.
+  f <- factor(c("a", "b", "a"), levels = c("a", "b", "c"))
+  attr(f, "label_set") <- "s"
+  back <- read_dta(saved(data.frame(f1 = f, f2 = rev(f), f3 = f)))
+  attr(f, "label_set") <- NULL
+  expect_identical(back$f2, rev(f))
+  expect_identical(.Internal(address(levels(back$f1))), .Internal(address(levels(back$f3))))
+})

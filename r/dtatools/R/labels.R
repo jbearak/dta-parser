@@ -37,12 +37,14 @@ val_label <- function(x, values = x) {
 #' @param data A data frame.
 #' @export
 labelbook <- function(data) {
-  rows <- lapply(names(data), function(name) {
-    labels <- val_labels(data[[name]])
+  # By position, so a second column of one name gives its own labels.
+  rows <- lapply(seq_along(data), function(i) {
+    name <- names(data)[[i]]
+    labels <- val_labels(data[[i]])
     if (is.null(labels)) return(NULL)
     labels <- labels[order(dta_keys(labels))]
     list(variable = rep(name, length(labels)),
-         label_set = rep(attr(data[[name]], "label_set", exact = TRUE) %||% name, length(labels)),
+         label_set = rep(attr(data[[i]], "label_set", exact = TRUE) %||% name, length(labels)),
          code = labels, text = unname(names(labels)))
   })
   rows <- Filter(Negate(is.null), rows)

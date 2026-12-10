@@ -137,6 +137,8 @@ read_dta <- function(file, col_select = NULL, encoding = NULL, skip = 0, n_max =
   # Valid categoricals left as labelled numbers for their .a to .z, which
   # the factors = TRUE pass leaves alone.
   keep <- logical(length(values))
+  # Factor levels by value label set (labelled_factor).
+  shared <- new.env(parent = emptyenv())
   for (i in which(!is.na(marks$factor) | !is.na(marks$categorical))) {
     # The bridge gives labelled columns their class; check and convert
     # the plain numbers.
@@ -159,7 +161,7 @@ read_dta <- function(file, col_select = NULL, encoding = NULL, skip = 0, n_max =
     } else if (categorical && .Call(C_dta_has_letters, x)) {
       keep[i] <- TRUE
     } else {
-      x <- labelled_factor(x, integer)
+      x <- labelled_factor(x, integer, shared, meta$label_sets[cols[i]])
       if (startsWith(mark, "ordered ")) class(x) <- c("ordered", "factor")
       values[[i]] <- x
     }
@@ -171,7 +173,8 @@ read_dta <- function(file, col_select = NULL, encoding = NULL, skip = 0, n_max =
     for (i in seq_along(values)) {
       if (keep[i] || is.factor(values[[i]]) || !any(!is.na(attr(values[[i]], "labels", exact = TRUE)))) next
       if (warn_extended_missing && .Call(C_dta_has_letters, values[[i]])) lost <- c(lost, names(values)[i])
-      values[[i]] <- labelled_factor(unclass(values[[i]]), meta$storage[cols[i]] %in% c("byte", "int", "long"))
+      values[[i]] <- labelled_factor(unclass(values[[i]]), meta$storage[cols[i]] %in% c("byte", "int", "long"),
+                                     shared, meta$label_sets[cols[i]])
     }
     if (length(lost)) warn_lost(lost)
   }
@@ -278,16 +281,26 @@ warn_lost <- function(cols) {
 # as.character() (of the integer when `integer`, the file's storage
 # being byte, int or long, though x is double when it held .a to .z);
 # repeated texts are one level. Missing values, labelled or not, are NA.
-labelled_factor <- function(x, integer) {
+labelled_factor <- function(x, integer, shared = NULL, set = "") {
   labels <- attr(x, "labels", exact = TRUE)
   labels <- labels[!is.na(labels)]
-  values <- sort(unique(c(unname(labels), as.double(unique(x[!is.na(x)])))))
-  # %.0f, not as.integer(): a long can hold -2,147,483,648, R's NA.
-  text <- if (integer) sprintf("%.0f", values) else as.character(values)
-  text[match(labels, values)] <- names(labels)
-  levels <- unique(text)
-  out <- match(text, levels)[match(x, values)]
-  attr(out, "levels") <- levels
+  seen <- as.double(unique(x[!is.na(x)]))
+  # Columns of one set whose values all have labels share one set of
+  # levels, made once: made per column, they cost columns times labels.
+  cached <- if (!is.null(shared) && nzchar(set)) shared[[set]]
+  if (is.null(cached) || !identical(cached$labels, labels) || !all(seen %in% cached$values)) {
+    values <- sort(unique(c(unname(labels), seen)))
+    # %.0f, not as.integer(): a long can hold -2,147,483,648, R's NA.
+    text <- if (integer) sprintf("%.0f", values) else as.character(values)
+    text[match(labels, values)] <- names(labels)
+    levels <- unique(text)
+    made <- list(labels = labels, values = values, codes = match(text, levels), levels = levels)
+    # Only levels made from the labels alone are the set's.
+    if (!is.null(shared) && nzchar(set) && all(values %in% labels)) shared[[set]] <- made
+    cached <- made
+  }
+  out <- cached$codes[match(x, cached$values)]
+  attr(out, "levels") <- cached$levels
   class(out) <- "factor"
   attr(out, "label") <- attr(x, "label", exact = TRUE)
   out

@@ -141,6 +141,36 @@ fn duplicate_names_are_refused() {
     assert!(err.to_string().contains("two value label sets are named lab"), "{err}");
 }
 
+#[test]
+fn a_nul_in_a_format_or_the_timestamp_is_refused() {
+    // Readers stop these fields at a NUL: "%3s\0tail" read back as "%3s".
+    let mut data = dataset(&[1.0], &["a"]);
+    data.variables[0].format = "%9.0g\0tail".into();
+    let err = write(&data, &mut Vec::new()).unwrap_err();
+    assert!(err.to_string().contains("has a NUL"), "{err}");
+    let mut data = dataset(&[1.0], &["a"]);
+    data.timestamp = "abc\0def".into();
+    let err = write(&data, &mut Vec::new()).unwrap_err();
+    assert!(err.to_string().contains("has a NUL"), "{err}");
+}
+
+#[test]
+fn a_label_of_a_missing_code_past_z_is_refused() {
+    // Code 28 and up are no missing value; they wrapped the label's value.
+    let set = |missing: u8| ValueLabelSet {
+        name: "lab".into(),
+        labels: vec![ValueLabel { value: f64::NAN, missing, text: "x".into() }],
+    };
+    let mut data = dataset(&[1.0], &["a"]);
+    data.value_labels = vec![set(27)];
+    write(&data, &mut Vec::new()).unwrap();
+    for missing in [28, 255] {
+        data.value_labels = vec![set(missing)];
+        let err = write(&data, &mut Vec::new()).unwrap_err();
+        assert!(err.to_string().contains("past .z"), "{err}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_link_is_followed_as_the_filesystem_does_and_a_read_only_file_stays_unwritten() {
