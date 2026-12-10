@@ -86,8 +86,8 @@ fn staging_file(dest: &Path, existing: Option<&fs::Permissions>) -> io::Result<(
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         // Short, so it fits wherever the destination's own name does.
         let name = format!(".dta-{}-{n}.tmp", std::process::id());
-        // Never the destination's own name.
-        if dest.file_name().is_some_and(|f| f == name.as_str()) {
+        // Never the destination's own name, in any case.
+        if dest.file_name().is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(&name)) {
             continue;
         }
         let staged = dir.join(name);

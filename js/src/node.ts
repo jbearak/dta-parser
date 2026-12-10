@@ -107,10 +107,19 @@ function followLinks(path: string): string {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return at;
       throw e;
     }
-    // Not path.join, which would resolve `..` before the links do.
-    at = nodePath.isAbsolute(target) ? target : `${nodePath.dirname(at)}${nodePath.sep}${target}`;
+    at = nodePath.isAbsolute(target) ? target : beside(at, target);
   }
   throw dtaError("DTA_IO", `${path}: too many levels of symbolic links`);
+}
+
+/**
+ * `name` in the directory of `path`: its basename replaced, so its
+ * directory part stays as written. path.join would resolve `..` before
+ * the links do, and turn Windows' `C:out.dta` (relative to the drive's
+ * working directory) into one at the drive's root.
+ */
+function beside(path: string, name: string): string {
+  return path.slice(0, path.length - nodePath.basename(path).length) + name;
 }
 
 let staging = 0;
@@ -121,14 +130,12 @@ let staging = 0;
  * file, whose permissions it takes at the end; else with a new file's.
  */
 function stagingFile(dest: string, replacing: boolean): { fd: number; staged: string } {
-  const dir = nodePath.dirname(dest);
   for (let i = 0; i < 100; i++) {
     // Short, so it fits wherever the destination's own name does.
-    // Not path.join, which would resolve `..` before the links do; and
-    // never the destination's own name.
+    // Never the destination's own name, in any case.
     const name = `.dta-${process.pid}-${staging++}.tmp`;
-    if (name === nodePath.basename(dest)) continue;
-    const staged = `${dir}${nodePath.sep}${name}`;
+    if (name.toLowerCase() === nodePath.basename(dest).toLowerCase()) continue;
+    const staged = beside(dest, name);
     try {
       return { fd: fs.openSync(staged, "wx", replacing ? 0o600 : 0o666), staged };
     } catch (e) {
