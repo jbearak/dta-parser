@@ -481,7 +481,8 @@ export class DtaReader implements TableReader {
             applyCodes(column.values, wasm.part(handle, k, 1, "u8"), done);
             continue;
           }
-          if (wasm.mode(handle, k) === 2) {
+          const mode = wasm.mode(handle, k);
+          if (mode === 2 || mode === 3) {
             const values = seen[k];
             const fresh = wasm.part(handle, k, 1, "u32");
             if (fresh.length > 0) {
@@ -494,12 +495,21 @@ export class DtaReader implements TableReader {
               }
             }
             const codes = wasm.part(handle, k, 5, "u32");
-            if (column.kind === "dictionary") {
+            if (column.kind === "dictionary" && mode === 2) {
               column.codes.set(codes, done);
               column.values = values;
-            } else {
-              for (let i = 0; i < n; i++) column.values[done + i] = values[codes[i]];
+              continue;
             }
+            // Mode 3: a strL column coded by strL, whose values may
+            // repeat a text, so not a dictionary: a dictionary column
+            // becomes a string column, as when one gives up.
+            let target = column;
+            if (target.kind === "dictionary") {
+              const strings = new Array<string | Uint8Array>(count);
+              for (let i = 0; i < done; i++) strings[i] = target.values[target.codes[i]];
+              target = out[k] = { kind: "string", values: strings };
+            }
+            for (let i = 0; i < n; i++) target.values[done + i] = values[codes[i]];
             continue;
           }
           // Plain from here on. A dictionary column that gave up becomes

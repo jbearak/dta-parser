@@ -443,8 +443,10 @@ formats, data label, notes, characteristics and sort order. The
 the current time. String columns are written as narrow as their values allow ([storage types](guide/storage-types.md)).
 The file is written beside `file` and renamed over it once whole, so a
 failed write leaves the file that was there; a link at `file` is
-followed, and a file replaced keeps its permissions. Two columns of one
-name are an error.
+followed, and a file replaced keeps its permissions. A device or pipe
+(such as `/dev/null`), or a file in a directory where no other file can
+be made, is written in place once the data has been checked. Two
+columns of one name are an error.
 
 How columns map to storage types:
 

@@ -37,27 +37,35 @@ export function openDtaFile(file: string | number, options: Options = {}): DtaRe
  * file is written beside `path` and renamed over it once whole, so a
  * failed write leaves any file already there as it was. A symbolic link
  * at `path` is followed: the file it points to is replaced and the link
- * kept. A `path` that exists but is not a regular file is an error. A
- * replaced file keeps its permissions.
+ * kept. A replaced file keeps its permissions. A destination that is not
+ * a regular file (`/dev/null`, a pipe), or a file in a directory where no
+ * other file can be made, is written in place, opened only once the data
+ * has been checked. A directory is an error.
  */
 export function writeDtaFile(path: string, data: WriteDataset): void {
   const dest = followLinks(path);
   let mode: number | undefined;
   try {
     const stat = fs.statSync(dest);
-    if (!stat.isFile()) throw dtaError("DTA_INVALID", `${dest} exists and is not a regular file`, undefined, TypeError);
+    if (stat.isDirectory()) throw dtaError("DTA_INVALID", `${dest} is a directory`, undefined, TypeError);
+    if (!stat.isFile()) return writeInPlace(dest, data);
     mode = stat.mode & 0o7777;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
-  const { fd, staged } = stagingFile(dest, mode !== undefined);
+  let made: { fd: number; staged: string };
+  try {
+    made = stagingFile(dest, mode !== undefined);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (mode !== undefined && (code === "EACCES" || code === "EPERM")) return writeInPlace(dest, data);
+    throw e;
+  }
+  const { fd, staged } = made;
   let kept = false;
   try {
     try {
-      writeDtaTo(data, (bytes) => {
-        let done = 0;
-        while (done < bytes.length) done += fs.writeSync(fd, bytes, done, bytes.length - done);
-      });
+      writeDtaTo(data, (bytes) => writeAll(fd, bytes));
     } finally {
       fs.closeSync(fd);
     }
@@ -66,6 +74,21 @@ export function writeDtaFile(path: string, data: WriteDataset): void {
     kept = true;
   } finally {
     if (!kept) fs.rmSync(staged, { force: true });
+  }
+}
+
+function writeAll(fd: number, bytes: Uint8Array): void {
+  let done = 0;
+  while (done < bytes.length) done += fs.writeSync(fd, bytes, done, bytes.length - done);
+}
+
+/** Write to `dest` itself, opened at the first bytes: the data is checked before any are written. */
+function writeInPlace(dest: string, data: WriteDataset): void {
+  let fd: number | undefined;
+  try {
+    writeDtaTo(data, (bytes) => writeAll((fd ??= fs.openSync(dest, "w")), bytes));
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 

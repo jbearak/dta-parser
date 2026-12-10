@@ -279,13 +279,14 @@ fn read_call(
             strings.push(match column {
                 Column::Numbers { .. } => None,
                 Column::Strings { bytes, ends, binary, ids } => Some(
-                    match (flags & DICTIONARY != 0).then(|| dict.code(bytes, ends, binary, ids)).flatten() {
-                        Some((codes, new_bytes, new_utf16)) => Strings::Coded { codes, new_bytes, new_utf16 },
+                    match (flags & DICTIONARY != 0).then(|| dict.code_or_ids(bytes, ends, binary, ids)).flatten() {
+                        Some(coded) => coded,
                         None => {
                             if !ids.is_empty() && !dict.filled {
-                                // Given up in this call: from now on the
-                                // column's repeated strLs come in full, and
-                                // those this call left out get their bytes.
+                                // A binary row (or no memory): from now on
+                                // the column's repeated strLs come in full,
+                                // and those this call left out get their
+                                // bytes from the dictionary.
                                 reader.give_strls_in_full(k);
                                 dict.filled = true;
                                 if ids.iter().any(|&id| id & dta::SKIPPED != 0) {
@@ -322,14 +323,16 @@ pub extern "C" fn dta_read_end(h: u32) {
 }
 
 /// What read column `k` holds after `dta_read`: 0 numbers, 1 plain
-/// strings, 2 dictionary codes.
+/// strings, 2 dictionary codes, 3 codes of a strL column whose values
+/// may repeat a text (see `Dict::code_ids`).
 #[no_mangle]
 pub extern "C" fn dta_column_mode(h: u32, k: usize) -> u32 {
     call(0, |state| {
         Ok(match handle(state, h)?.strings.get(k).ok_or("no such column")? {
             None => 0,
             Some(Strings::Plain { .. }) => 1,
-            Some(Strings::Coded { .. }) => 2,
+            Some(Strings::Coded { distinct: true, .. }) => 2,
+            Some(Strings::Coded { distinct: false, .. }) => 3,
         })
     })
 }

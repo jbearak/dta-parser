@@ -266,7 +266,7 @@ test("a failed writeDtaFile leaves the file that was there, and nothing beside i
   assert.deepEqual(readdirSync(dir), ["x.dta"]);
 });
 
-test("writeDtaFile follows a link, keeps permissions, and refuses what is not a file", { skip: process.platform === "win32" }, () => {
+test("writeDtaFile follows a link, keeps permissions, writes devices and locked directories in place, and refuses a directory", { skip: process.platform === "win32" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "dta-"));
   writeFileSync(join(dir, "target.dta"), "old");
   chmodSync(join(dir, "target.dta"), 0o640);
@@ -276,8 +276,26 @@ test("writeDtaFile follows a link, keeps permissions, and refuses what is not a 
   assert.deepEqual(openDtaFile(join(dir, "target.dta")).readColumns(["x"])[0].values, Float64Array.of(3));
   assert.equal(statSync(join(dir, "target.dta")).mode & 0o777, 0o640);
   mkdirSync(join(dir, "sub.dta"));
-  assert.throws(() => writeDtaFile(join(dir, "sub.dta"), { variables: [{ name: "x", values: [1] }] }), /not a regular file/);
+  assert.throws(() => writeDtaFile(join(dir, "sub.dta"), { variables: [{ name: "x", values: [1] }] }), /is a directory/);
   assert.deepEqual(readdirSync(dir).sort(), ["link.dta", "sub.dta", "target.dta"]);
+  // A device is written to, not replaced.
+  writeDtaFile("/dev/null", { variables: [{ name: "x", values: [1] }] });
+  assert.ok(statSync("/dev/null").isCharacterDevice());
+  // A file in a directory that takes no new files is written in place,
+  // once its data passes the checks.
+  const locked = mkdtempSync(join(tmpdir(), "dta-"));
+  const path = join(locked, "x.dta");
+  writeFileSync(path, "precious");
+  chmodSync(locked, 0o555);
+  try {
+    assert.throws(() => writeDtaFile(path, { variables: [{ name: "x", type: "byte", values: [1000] }] }), /does not fit/);
+    assert.equal(readFileSync(path, "utf8"), "precious");
+    writeDtaFile(path, { variables: [{ name: "x", values: [5] }] });
+    assert.deepEqual(openDtaFile(path).readColumns(["x"])[0].values, Float64Array.of(5));
+    assert.deepEqual(readdirSync(locked), ["x.dta"]);
+  } finally {
+    chmodSync(locked, 0o755);
+  }
 });
 
 test("two variables of one name are refused; names differing in case are not", () => {

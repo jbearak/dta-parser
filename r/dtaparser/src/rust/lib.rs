@@ -8,9 +8,10 @@
 //! already reachable (a list element or an attribute) as soon as it is
 //! made, so nothing here needs PROTECT.
 
+use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr};
-use std::hash::{BuildHasherDefault, Hasher};
+use std::hash::{BuildHasher, BuildHasherDefault, Hasher};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use dta::{
@@ -790,8 +791,11 @@ struct Strings {
     has_na: bool,
     /// A strL column: each strL's code by its id. Rows repeating a strL
     /// come without its bytes (`identify_strls`), so the column is coded
-    /// by id and never gives its dictionary up.
-    ids: Option<HashMap<u64, u32, BuildHasherDefault<Mixed>>>,
+    /// by id and never gives its dictionary up. A strL met for the first
+    /// time is looked up by its text, hashed with random keys (so a file
+    /// cannot make texts collide): two strLs of one text share a code,
+    /// and the values stay distinct, as dtatools' `tab()` needs.
+    ids: Option<(HashMap<u64, u32, BuildHasherDefault<Mixed>>, RandomState)>,
 }
 
 struct Dict {
@@ -835,7 +839,7 @@ impl Strings {
     /// A strL column, coded by strL id.
     fn by_id(limits: DictLimits, rows: usize) -> Self {
         let dict = Dict { codes: Vec::with_capacity(rows), front: Vec::new(), table: HashMap::default(), next: Vec::new() };
-        Strings { bytes: Vec::new(), ends: Vec::new(), dict: Some(dict), limits, rows, nas: None, has_na: false, ids: Some(HashMap::default()) }
+        Strings { bytes: Vec::new(), ends: Vec::new(), dict: Some(dict), limits, rows, nas: None, has_na: false, ids: Some((HashMap::default(), RandomState::new())) }
     }
 
     /// A code per row, when the column has them: its dictionary's, or
@@ -888,37 +892,10 @@ impl Strings {
         if bytes.contains(&0) {
             return Err(Fail::Message(format!("{name} holds a string with an embedded nul, which R cannot hold")));
         }
-        if let Some(by_id) = self.ids.as_mut() {
-            if ids.len() != ends.len() {
-                return Err(Fail::Message(format!("internal: {name} came without its strL ids")));
-            }
-            let d = self.dict.as_mut().expect("a dictionary");
-            let mut from = 0;
-            for (&id, &end) in ids.iter().zip(ends) {
-                let v = &bytes[from..end];
-                from = end;
-                // Ids are small and dense: mixed, they key the table. A
-                // row repeating a strL (`SKIPPED`) is always found.
-                let id = mix(id & !dta::SKIPPED);
-                let code = match by_id.get(&id) {
-                    Some(&code) => code,
-                    None => {
-                        if v.len() > i32::MAX as usize {
-                            return Err(Fail::Message(format!("{name} holds a string longer than R allows")));
-                        }
-                        let code = self.ends.len();
-                        if code >= i32::MAX as usize {
-                            return Err(Fail::Message(format!("{name} holds more distinct strLs than R can count")));
-                        }
-                        self.bytes.extend_from_slice(v);
-                        self.ends.push(self.bytes.len());
-                        by_id.insert(id, code as u32);
-                        code as u32
-                    }
-                };
-                d.codes.push(code as i32);
-            }
-            return Ok(());
+        if let Some((mut by_id, keys)) = self.ids.take() {
+            let result = self.gather_ids(name, bytes, ends, ids, &mut by_id, &keys);
+            self.ids = Some((by_id, keys));
+            return result;
         }
         let mut from = 0;
         for (k, &end) in ends.iter().enumerate() {
@@ -943,6 +920,62 @@ impl Strings {
             if !self.add_coded(v) {
                 self.push(v);
             }
+        }
+        Ok(())
+    }
+
+    /// `gather` for a strL column, coded by strL id.
+    fn gather_ids(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        ends: &[usize],
+        ids: &[u64],
+        by_id: &mut HashMap<u64, u32, BuildHasherDefault<Mixed>>,
+        keys: &RandomState,
+    ) -> Res<()> {
+        if ids.len() != ends.len() {
+            return Err(Fail::Message(format!("internal: {name} came without its strL ids")));
+        }
+        let mut from = 0;
+        for (&id, &end) in ids.iter().zip(ends) {
+            let v = &bytes[from..end];
+            from = end;
+            // Ids are small and dense: mixed, they key the table. A row
+            // repeating a strL (`SKIPPED`) is always found.
+            let id = mix(id & !dta::SKIPPED);
+            let code = match by_id.get(&id) {
+                Some(&code) => code,
+                None => {
+                    if v.len() > i32::MAX as usize {
+                        return Err(Fail::Message(format!("{name} holds a string longer than R allows")));
+                    }
+                    let hash = keys.hash_one(v);
+                    let code = match self.lookup(v, hash) {
+                        Some(Some(code)) => code,
+                        // A new text (or, past all odds, a chain too long
+                        // to walk: then the text is kept twice).
+                        found => {
+                            let code = self.ends.len();
+                            if code >= i32::MAX as usize {
+                                return Err(Fail::Message(format!("{name} holds more distinct strLs than R can count")));
+                            }
+                            self.bytes.extend_from_slice(v);
+                            self.ends.push(self.bytes.len());
+                            let d = self.dict.as_mut().expect("a dictionary");
+                            if found.is_some() {
+                                d.next.push(d.table.insert(hash, code as u32).unwrap_or(NONE));
+                            } else {
+                                d.next.push(NONE);
+                            }
+                            code as u32
+                        }
+                    };
+                    by_id.insert(id, code);
+                    code
+                }
+            };
+            self.dict.as_mut().expect("a dictionary").codes.push(code as i32);
         }
         Ok(())
     }

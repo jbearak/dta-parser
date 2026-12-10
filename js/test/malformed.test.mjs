@@ -43,22 +43,28 @@ const tooLarge = (e) => {
   return true;
 };
 
-test("rows that repeat a strL too large for a dictionary are DTA_TOO_LARGE before they outgrow the file", () => {
+test("rows that repeat a strL too large for a dictionary share one string", () => {
   // The file holds the 17 MiB value once (strLs that repeat share a
   // record); a dictionary holds at most 16 MiB, so each row's string was
   // a copy: 40 rows held 680 MiB, and 4,096 rows of a 21 MB file would
-  // pass any JavaScript heap.
+  // pass any JavaScript heap, until such a read became DTA_TOO_LARGE.
+  // Rows now take a strL met before by its id, so all share one string.
   const big = "t".repeat(17 << 20);
-  const bytes = writeDta({ variables: [{ name: "l", type: "strL", values: [big, ...Array(39).fill("x")] }] });
+  const bytes = writeDta({ variables: [{ name: "l", type: "strL", values: [big, ...Array(4095).fill("x")] }] });
   // Point every row at row 0's strL.
   const data = find(bytes, "<data>") + 6;
-  for (let i = 1; i < 40; i++) bytes.copyWithin(data + 8 * i, data, data + 8);
+  for (let i = 1; i < 4096; i++) bytes.copyWithin(data + 8 * i, data, data + 8);
   assert.ok(bytes.length < 18 << 20, `${bytes.length} bytes`);
   const r = openDta(bytes);
-  assert.equal(r.readColumns(["l"], { count: 2 })[0].values[1], big);
-  assert.throws(() => r.readColumns(["l"]), tooLarge);
+  const before = process.memoryUsage().rss;
+  const [l] = r.readColumns(["l"]);
+  // One string, shared: comparing each row with row 0 takes no time.
+  assert.equal(l.values[0], big);
+  assert.ok(l.values.every((v) => v === l.values[0]));
+  const grew = process.memoryUsage().rss - before;
+  assert.ok(grew < 1 << 30, `RSS grew ${grew} bytes`);
   const [preview] = r.readColumns(["l"], { maxStringBytes: 3 });
-  assert.deepEqual(preview.values, Array(40).fill("ttt"));
+  assert.deepEqual(preview.values, Array(4096).fill("ttt"));
   r.close();
 });
 
@@ -96,7 +102,8 @@ test("rows repeating one long strL read at the cost of one", () => {
   const [plain] = r.readColumns(["l"]);
   const [dict] = r.readColumns(["l"], { strings: "dictionary" });
   const ms = performance.now() - t0;
-  assert.ok(plain.values.every((v) => v === big));
+  assert.equal(plain.values[0], big);
+  assert.ok(plain.values.every((v) => v === plain.values[0]));
   assert.deepEqual([dict.values.length, dict.codes.every((c) => c === 0)], [1, true]);
   assert.ok(ms < 2000, `${ms} ms`);
   r.close();

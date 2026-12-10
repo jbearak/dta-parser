@@ -223,7 +223,7 @@ test_that("a failed save_dta leaves the file that was there, and nothing beside 
   expect_identical(list.files(dir, all.files = TRUE, no.. = TRUE), "x.dta")
 })
 
-test_that("save_dta follows a link to the file it replaces, keeping its permissions", {
+test_that("save_dta follows a link, keeps permissions, writes devices and locked directories in place", {
   skip_on_os("windows")
   dir <- tempfile("dta-")
   dir.create(dir)
@@ -238,7 +238,23 @@ test_that("save_dta follows a link to the file it replaces, keeping its permissi
   expect_identical(format(file.mode(target)), "640")
   sub <- file.path(dir, "sub.dta")
   dir.create(sub)
-  expect_error(save_dta(data.frame(x = 1), sub), "not a regular file")
+  expect_error(save_dta(data.frame(x = 1), sub), "is a directory")
+  # A device is written to, not replaced.
+  save_dta(data.frame(x = 1), "/dev/null")
+  # A file in a directory that takes no new files is written in place,
+  # once its data passes the checks.
+  locked <- tempfile("dta-")
+  dir.create(locked)
+  path <- file.path(locked, "x.dta")
+  writeLines("precious", path)
+  Sys.chmod(locked, "555", use_umask = FALSE)
+  on.exit(Sys.chmod(locked, "755", use_umask = FALSE))
+  x <- structure(1, labels = stats::setNames(1, strrep("a", 33000)))
+  expect_error(save_dta(data.frame(x = x), path), "longer than 32000")
+  expect_identical(readLines(path), "precious")
+  save_dta(data.frame(x = 5), path)
+  expect_identical(read_dta(path)$x, 5)
+  expect_identical(list.files(locked, all.files = TRUE, no.. = TRUE), "x.dta")
 })
 
 test_that("two columns of one name are an error; names differing in case are not", {

@@ -205,10 +205,15 @@ enum Seen {
 }
 
 impl Seen {
-    /// For a file of `strls` strLs and a read of `rows` rows.
+    /// For a file of `strls` strLs and a read of `rows` rows. The bits
+    /// are reserved fallibly (wasm traps when out of memory); without
+    /// room, a set, which grows only as strLs are met.
     fn new(strls: usize, rows: u64) -> Seen {
-        if strls as u64 <= rows.saturating_mul(64) {
-            Seen::Bits(vec![0; strls / 64 + 1])
+        let words = strls / 64 + 1;
+        let mut bits = Vec::new();
+        if strls as u64 <= rows.saturating_mul(64) && bits.try_reserve_exact(words).is_ok() {
+            bits.extend(std::iter::repeat_n(0, words));
+            Seen::Bits(bits)
         } else {
             Seen::Ids(HashSet::default())
         }

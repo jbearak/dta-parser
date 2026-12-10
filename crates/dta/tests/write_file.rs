@@ -87,13 +87,39 @@ fn links_are_followed_and_permissions_kept() {
     symlink("made.dta", &dangling).unwrap();
     write_file(&dangling, &dataset(&[4.0], &["x"]), &WriteOptions::default()).unwrap();
     assert_eq!(first_value(&d.join("made.dta")), 4.0);
-    // Not a regular file: refused, not replaced.
+    // A directory is refused, not replaced.
     let sub = d.join("sub.dta");
     fs::create_dir(&sub).unwrap();
     let err = write_file(&sub, &dataset(&[1.0], &["x"]), &WriteOptions::default()).unwrap_err();
-    assert!(err.to_string().contains("not a regular file"), "{err}");
+    assert!(err.to_string().contains("is a directory"), "{err}");
     assert!(sub.is_dir());
     assert_eq!(entries(&d), ["dangling.dta", "link.dta", "made.dta", "sub.dta", "target.dta"]);
+    // A device is written to, not replaced.
+    write_file("/dev/null", &dataset(&[1.0], &["x"]), &WriteOptions::default()).unwrap();
+    assert!(!fs::metadata("/dev/null").unwrap().is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_in_a_directory_that_takes_no_new_files_is_written_in_place() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir("readonly");
+    let path = d.join("x.dta");
+    fs::write(&path, b"precious").unwrap();
+    fs::set_permissions(&d, fs::Permissions::from_mode(0o555)).unwrap();
+    // Data that cannot be written leaves the file alone; data that can
+    // replaces it in place.
+    let failed = write_file(&path, &dataset(&[1000.0], &["x"]), &WriteOptions::default());
+    let kept = fs::read(&path).unwrap();
+    let written = write_file(&path, &dataset(&[5.0], &["x"]), &WriteOptions::default());
+    let value = written.as_ref().ok().map(|_| first_value(&path));
+    let listed = entries(&d);
+    fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(failed.is_err());
+    assert_eq!(kept, b"precious");
+    written.unwrap();
+    assert_eq!(value, Some(5.0));
+    assert_eq!(listed, ["x.dta"]);
 }
 
 #[test]

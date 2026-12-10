@@ -298,3 +298,27 @@ test("a reader dropped without close() releases its handle, never a borrowed fd"
     fs.closeSync(fd);
   }
 });
+
+test("a strL column that outgrows its dictionary keeps reading rows that repeat a long strL", { skip }, () => {
+  // Rows repeating a strL come without its bytes. A column that gave its
+  // dictionary up (here at row 65,536, mostly distinct) had to copy the
+  // strL back into each of the call's repeating rows: 30,000 rows of a
+  // 4 KB value, 120 MB, more than the module holds.
+  const long = "L".repeat(4096);
+  const rows = 100_000;
+  const values = [long, ...Array.from({ length: rows - 1 }, (_, i) => `v${i}`)];
+  const bytes = ordinary.writeDta({ variables: [{ name: "l", type: "strL", values }] });
+  const data = Buffer.from(bytes).indexOf("<data>") + 6;
+  for (let i = 70_000; i < rows; i++) bytes.copyWithin(data + 8 * i, data, data + 8);
+  const r = capped.openDta(bytes);
+  for (const strings of ["plain", "dictionary"]) {
+    const [l] = r.readColumns(["l"], { strings });
+    assert.equal(l.kind, "string");
+    for (let i = 0; i < rows; i++) {
+      const want = i === 0 || i >= 70_000 ? long : `v${i - 1}`;
+      if (l.values[i] !== want) assert.fail(`${strings} row ${i}`);
+    }
+  }
+  r.close();
+  survivorReads();
+});

@@ -605,8 +605,10 @@ back.close();
 stream or an upload). `writeDtaFile` writes beside `path` and renames
 the file over it once whole, so a failed write leaves the file that was
 there. A link at `path` is followed, and a file replaced keeps its
-permissions. Two variables of one name are an error (names differing
-in case are different names). The dataset:
+permissions. A device or pipe (such as `/dev/null`), or a file in a
+directory where no other file can be made, is written in place once
+the data has been checked. Two variables of one name are an error
+(names differing in case are different names). The dataset:
 
 | field | meaning |
 |---|---|

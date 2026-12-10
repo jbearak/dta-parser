@@ -217,4 +217,22 @@ test_that("rows repeating strLs are coded by strL, not given a copy each", {
   expect_identical(.Call(dtaparser:::C_dta_packed_state, x)[[2]], 1)
   big <- strrep("b", 1e6)
   expect_identical(read_dta(saved_strl(rep(big, 50)))$s, rep(big, 50))
+  # Two strL records of one text (as a writer storing one per row has
+  # them) share a dictionary value: dtatools' tab() counts by it.
+  long_a <- strrep("a", 3000)
+  path <- saved_strl(c(long_a, strrep("b", 3000), "c", "d", long_a, "c"))
+  raw <- readBin(path, "raw", file.size(path))
+  patch <- function(raw, from, to) {
+    at <- which(vapply(seq_len(length(raw) - length(from) + 1), function(i) all(raw[i - 1 + seq_along(from)] == from), NA))
+    raw[at - 1 + seq_along(to)] <- to
+    raw
+  }
+  raw <- patch(raw, charToRaw(strrep("b", 3000)), charToRaw(long_a))
+  raw <- patch(raw, as.raw(c(0x82, 2, 0, 0, 0, 0x64, 0)), as.raw(c(0x82, 2, 0, 0, 0, 0x63, 0)))
+  writeBin(raw, path)
+  x <- read_dta(path)$s
+  expect_identical(x[seq_along(x)], c(long_a, long_a, "c", "c", long_a, "c"))
+  dict <- .Call(dtaparser:::C_dta_dictionary, x)
+  expect_identical(dict[[1]], c(long_a, "c"))
+  expect_identical(dict[[2]], c(0L, 0L, 1L, 1L, 0L, 1L))
 })
