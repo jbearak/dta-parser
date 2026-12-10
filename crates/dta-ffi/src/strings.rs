@@ -3,12 +3,12 @@
 //! call, or plain text with UTF-16 ends, so JavaScript makes each string
 //! with one `decode` per call and a `substring` per value.
 
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
 
 /// Rows a column must have shown before the half-distinct rule applies
 /// (ADR 0011).
 const MIN_ROWS: u64 = 65_536;
+/// A strL id with no code yet (`Dict::by_id`).
+const NO_CODE: u32 = u32::MAX;
 /// Most bytes of distinct values a dictionary holds.
 const MAX_VALUE_BYTES: usize = 16 << 20;
 /// Longest probe sequence before the values count as colliding more than
@@ -59,29 +59,6 @@ fn hash(bytes: &[u8]) -> u64 {
     h ^ (h >> 32)
 }
 
-/// Hashes strL ids, which are small and dense (`Reader::identify_strls`)
-/// and not of a file's choosing, with a cheap mix rather than SipHash.
-#[derive(Default)]
-pub struct IdHasher(u64);
-
-impl Hasher for IdHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        bytes.iter().for_each(|&b| self.write_u64(b as u64));
-    }
-
-    fn write_u64(&mut self, n: u64) {
-        let mut h = self.0.rotate_left(5) ^ n;
-        h ^= h >> 33;
-        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
-        self.0 = h ^ (h >> 33);
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-type IdMap<V> = HashMap<u64, V, BuildHasherDefault<IdHasher>>;
 
 /// One column's dictionary over one read: distinct values in order of
 /// first appearance.
@@ -100,7 +77,9 @@ pub struct Dict {
     /// For a strL column read with ids (`Reader::identify_strls`): the
     /// code of each strL id met, so a row repeating a strL, which comes
     /// with no bytes, is coded without hashing its text.
-    by_id: IdMap<u32>,
+    /// Indexed by id (ids are dense, one per strL in the file, so this
+    /// takes four bytes a strL at most); `NO_CODE` where none is yet.
+    by_id: Vec<u32>,
     /// A strL column whose values outgrew the dictionary, or that holds a
     /// binary strL: it codes each strL by id alone, no longer by text
     /// (`code_ids`).
@@ -270,11 +249,19 @@ impl Dict {
         let mut start = 0;
         for (i, &end) in ends.iter().enumerate() {
             self.rows += 1;
-            self.by_id.try_reserve(1).ok()?;
             let is_binary = binary.get(i).copied().unwrap_or(false);
             let id = ids.get(i).copied().unwrap_or(0) & !dta::SKIPPED;
-            let code = match self.by_id.get(&id) {
-                Some(&code) => code,
+            let slot = usize::try_from(id).ok()?;
+            if slot >= self.by_id.len() {
+                self.by_id.try_reserve(slot + 1 - self.by_id.len()).ok()?;
+                self.by_id.resize(slot + 1, NO_CODE);
+            }
+            let code = match self.by_id[slot] {
+                NO_CODE => None,
+                code => Some(code),
+            };
+            let code = match code {
+                Some(code) => code,
                 None => {
                     let value = &bytes[start..end];
                     if is_binary {
@@ -288,7 +275,10 @@ impl Dict {
                                 self.by_id_only = true;
                             }
                             let code = self.total;
-                            self.total = self.total.checked_add(1)?;
+                            if code == NO_CODE {
+                                return None;
+                            }
+                            self.total += 1;
                             new_utf16.try_reserve(1).ok()?;
                             if is_binary || !bin.new_binary.is_empty() {
                                 // Flags for the values before the first binary one.
@@ -310,7 +300,7 @@ impl Dict {
                             code
                         }
                     };
-                    self.by_id.insert(id, code);
+                    self.by_id[slot] = code;
                     code
                 }
             };
