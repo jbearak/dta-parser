@@ -266,6 +266,15 @@ test("a failed writeDtaFile leaves the file that was there, and nothing beside i
   assert.deepEqual(readdirSync(dir), ["x.dta"]);
 });
 
+test("writeDtaFile refuses a link whose target is not UTF-8, and leaves the file its name decodes to alone", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "dta-"));
+  writeFileSync(join(dir, "x\uFFFD"), "precious");
+  symlinkSync(Buffer.from([0x78, 0xff]), join(dir, "link.dta"));
+  assert.throws(() => writeDtaFile(join(dir, "link.dta"), { variables: [{ name: "x", values: [1] }] }), (e) => e.code === "DTA_IO");
+  assert.equal(readFileSync(join(dir, "x\uFFFD"), "utf8"), "precious");
+  assert.deepEqual(readdirSync(dir).sort(), ["link.dta", "x\uFFFD"]);
+});
+
 test("writeDtaFile follows a link, keeps permissions, writes devices and locked directories in place, and refuses a directory", { skip: process.platform === "win32" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "dta-"));
   writeFileSync(join(dir, "target.dta"), "old");

@@ -665,8 +665,10 @@ const variables: WriteVariable[] = r.variables.map((v, i) => {
     ? { ...meta, type: v.type as WriteVariable["type"], values: c.values }
     : { ...meta, values: c.values };
 });
-const valueLabels: Record<string, ValueLabels> = {};
-for (const name of r.valueLabelNames()) valueLabels[name] = r.valueLabels(name)!;
+// fromEntries, not assignment: a set may be named __proto__.
+const valueLabels: Record<string, ValueLabels> = Object.fromEntries(
+  r.valueLabelNames().map((name) => [name, r.valueLabels(name)!]),
+);
 writeDtaFile("copy.dta", { label: r.info.label, notes: r.notes(), valueLabels, variables });
 r.close();
 ```

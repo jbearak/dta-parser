@@ -200,6 +200,16 @@ written_column <- function(x, name) {
     stop("save_dta: cannot write ", name, ", a column of class ", class(x)[[1]])
   }
   label_set <- if (is.null(labels)) "" else label_set %||% name
+  if (!is.null(labels)) {
+    # An empty set name would write the column without its labels, and
+    # an NA label as "".
+    if (!is.character(label_set) || length(label_set) != 1 || is.na(label_set) || !nzchar(label_set)) {
+      stop("save_dta: ", name, " has labels but its label_set is not a set name")
+    }
+    if (anyNA(names(labels))) {
+      stop("save_dta: ", name, " has a value label that is NA; give it a text")
+    }
+  }
   list(x = x, storage = storage, format = format %||% "", labels = labels, label_set = label_set)
 }
 

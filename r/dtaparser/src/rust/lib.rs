@@ -204,9 +204,30 @@ unsafe fn c_str(s: *const c_char) -> Option<String> {
     (!s.is_null()).then(|| CStr::from_ptr(s).to_string_lossy().into_owned())
 }
 
+/// A path's bytes as they are: a lossy `String` would name another file
+/// when they are not UTF-8.
+///
+/// # Safety
+/// `s` is NULL or a NUL-terminated string.
+unsafe fn c_path(s: *const c_char) -> std::path::PathBuf {
+    if s.is_null() {
+        return std::path::PathBuf::new();
+    }
+    let s = CStr::from_ptr(s);
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(s.to_bytes()).into()
+    }
+    #[cfg(not(unix))]
+    {
+        s.to_string_lossy().into_owned().into()
+    }
+}
+
 /// With no `encoding`, labels are read with `Auto` and string values
 /// as Windows-1252 (the core's defaults); an encoding given is used for both.
-fn open(path: &str, encoding: Option<String>, threads: usize) -> Res<Reader<FileSource>> {
+fn open(path: &std::path::Path, encoding: Option<String>, threads: usize) -> Res<Reader<FileSource>> {
     let defaults = Options { threads, ..Options::default() };
     let options = match encoding {
         Some(name) => {
@@ -215,11 +236,12 @@ fn open(path: &str, encoding: Option<String>, threads: usize) -> Res<Reader<File
         }
         None => defaults,
     };
-    let source = FileSource::open(path).map_err(|e| Fail::Message(format!("{path}: {e}")))?;
-    let reader = Reader::open(source, options).map_err(|e| Fail::Message(format!("{path}: {e}")))?;
+    let shown = path.display();
+    let source = FileSource::open(path).map_err(|e| Fail::Message(format!("{shown}: {e}")))?;
+    let reader = Reader::open(source, options).map_err(|e| Fail::Message(format!("{shown}: {e}")))?;
     // R counts rows in doubles, which hold whole numbers exactly to 2^53.
     if reader.metadata().nobs > 1 << 53 {
-        return Err(Fail::Message(format!("{path}: {} rows are more than R can count", reader.metadata().nobs)));
+        return Err(Fail::Message(format!("{shown}: {} rows are more than R can count", reader.metadata().nobs)));
     }
     Ok(reader)
 }
@@ -256,7 +278,7 @@ pub unsafe extern "C" fn dtaparser_meta(
     err: *mut c_char,
     err_len: usize,
 ) -> c_int {
-    let path = c_str(path).unwrap_or_default();
+    let path = c_path(path);
     let encoding = c_str(encoding);
     guard(err, err_len, || {
         let mut reader = open(&path, encoding, 1)?;
@@ -607,7 +629,7 @@ pub unsafe extern "C" fn dtaparser_read(
     err: *mut c_char,
     err_len: usize,
 ) -> c_int {
-    let path = c_str(path).unwrap_or_default();
+    let path = c_path(path);
     let encoding = c_str(encoding);
     let cols = std::slice::from_raw_parts(cols, ncols.max(0) as usize).to_vec();
     guard(err, err_len, || {
@@ -1276,7 +1298,7 @@ pub unsafe extern "C" fn dtaparser_write(
     err: *mut c_char,
     err_len: usize,
 ) -> c_int {
-    let path = c_str(path).unwrap_or_default();
+    let path = c_path(path);
     guard(err, err_len, || {
         if Rf_xlength(spec) < 13 {
             return Err(Fail::Message("internal: the write spec is too short".into()));
@@ -1391,7 +1413,7 @@ pub unsafe extern "C" fn dtaparser_write(
         // Written beside the file and renamed over it when whole, so a
         // failed write leaves the file that was there.
         let options = WriteOptions { threads: threads.max(0) as usize, ..WriteOptions::default() };
-        dta::write_file(&path, &data, &options).map_err(|e| Fail::Message(format!("{path}: {e}")))?;
+        dta::write_file(&path, &data, &options).map_err(|e| Fail::Message(format!("{}: {e}", path.display())))?;
         Ok(())
     })
 }

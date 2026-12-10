@@ -43,10 +43,12 @@ pub fn write_file(path: impl AsRef<Path>, data: &Dataset, options: &WriteOptions
         }
         Err(e) => return Err(e.into()),
     };
-    write_with(data, file, options)?;
+    write_with(data, &file, options)?;
+    // On the open file, not its path: another name could be put there.
     if let Some(permissions) = existing {
-        fs::set_permissions(&staged.0, permissions)?;
+        file.set_permissions(permissions)?;
     }
+    drop(file);
     fs::rename(&staged.0, &dest)?;
     staged.keep();
     Ok(())

@@ -69,10 +69,11 @@ export function writeDtaFile(path: string, data: WriteDataset): void {
   try {
     try {
       writeDtaTo(data, (bytes) => writeAll(fd, bytes));
+      // On the open file, not its path: another name could be put there.
+      if (mode !== undefined) fs.fchmodSync(fd, mode);
     } finally {
       fs.closeSync(fd);
     }
-    if (mode !== undefined) fs.chmodSync(staged, mode);
     fs.renameSync(staged, dest);
     kept = true;
   } finally {
@@ -102,7 +103,12 @@ function followLinks(path: string): string {
     let target: string;
     try {
       if (!fs.lstatSync(at).isSymbolicLink()) return at;
-      target = fs.readlinkSync(at);
+      const raw = fs.readlinkSync(at, { encoding: "buffer" });
+      target = raw.toString("utf8");
+      // A target that is not UTF-8 would decode to another file's name.
+      if (!Buffer.from(target, "utf8").equals(raw)) {
+        throw dtaError("DTA_IO", `${at}: the link's target is not valid UTF-8`);
+      }
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return at;
       throw e;

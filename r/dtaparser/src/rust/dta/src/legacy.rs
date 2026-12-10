@@ -133,9 +133,19 @@ pub(crate) fn parse_binary<S: Source + ?Sized>(src: &mut S, encoding: Encoding, 
     let mut pos = chars_start;
     if release >= 105 {
         let len_width = if release >= 110 { 4 } else { 2 };
+        // Heads are read through a window: one read each made a file of
+        // many empty records take seconds a megabyte.
+        let (mut window, mut window_at) = (Vec::new(), pos);
         loop {
-            let head = read_vec(src, pos, 1 + len_width)?;
-            let mut c = Cursor::new(&head, pos, order);
+            let head_len = 1 + len_width as u64;
+            if pos < window_at || pos + head_len > window_at + window.len() as u64 {
+                let want = (len.saturating_sub(pos)).clamp(head_len, 1 << 16);
+                window = read_vec(src, pos, want)?;
+                window_at = pos;
+            }
+            let at = (pos - window_at) as usize;
+            let head = &window[at..at + head_len as usize];
+            let mut c = Cursor::new(head, pos, order);
             let kind = c.u8()?;
             let body = if len_width == 4 { c.i32()? as i64 } else { c.i16()? as i64 };
             if body < 0 {

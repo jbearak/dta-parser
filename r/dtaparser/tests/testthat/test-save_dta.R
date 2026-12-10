@@ -346,6 +346,30 @@ test_that("a factor with NA as a level is refused", {
   expect_error(save_dta(data.frame(f = f), tempfile(fileext = ".dta")), "NA as a level")
 })
 
+test_that("labels under an empty set name, or with an NA text, are refused", {
+  # The column was written without its labels, or the label as "".
+  x <- structure(c(1, 2), labels = c(Yes = 1, No = 2), label_set = "")
+  d <- data.frame(x = 1:2)
+  d$x <- x
+  expect_error(save_dta(d, tempfile(fileext = ".dta")), "not a set name")
+  y <- structure(c(1, 2), labels = stats::setNames(c(1, 2), c("Yes", NA)))
+  d$x <- y
+  expect_error(save_dta(d, tempfile(fileext = ".dta")), "is NA")
+})
+
+test_that("a path that is not UTF-8 names its own file, not the one its lossy text would", {
+  skip_on_os("windows")
+  dir <- tempfile()
+  dir.create(dir)
+  other <- file.path(dir, "a\ufffd.dta")
+  save_dta(data.frame(x = 1), other)
+  before <- readBin(other, "raw", file.size(other))
+  bad <- file.path(dir, rawToChar(as.raw(c(0x61, 0xe9, 0x2e, 0x64, 0x74, 0x61))))
+  # The file system may refuse the name; it must not write "a\ufffd.dta".
+  try(save_dta(data.frame(x = 2), bad), silent = TRUE)
+  expect_identical(readBin(other, "raw", file.size(other)), before)
+})
+
 test_that("factors of one label set share their levels", {
   # Each column got its own copy, costing columns times labels.
   f <- factor(c("a", "b", "a"), levels = c("a", "b", "c"))
