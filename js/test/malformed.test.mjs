@@ -46,7 +46,10 @@ test("a row count past 2^53 is DTA_TOO_LARGE, not rounded", () => {
     new DataView(bytes.buffer, bytes.byteOffset).setBigUint64(find(bytes, "<N>") + 3, count, order === "LSF");
     return bytes;
   };
-  assert.equal(openDta(n(1n << 53n)).info.nobs, 2 ** 53);
+  const r = openDta(n(1n << 53n));
+  assert.equal(r.info.nobs, 2 ** 53);
+  // 1 + 2^53 rounds to 2^53, so a sum of start and count passed.
+  assert.throws(() => r.readColumns([], { start: 1, count: 2 ** 53 }), (e) => e.code === "DTA_OUT_OF_RANGE");
   assert.throws(() => openDta(n((1n << 53n) + 1n)), (e) => e.code === "DTA_TOO_LARGE");
 });
 

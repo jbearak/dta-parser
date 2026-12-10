@@ -339,7 +339,7 @@ test("a hole in strings, a label that is not a string, or a timestamp that is no
   assert.throws(() => writeDta(labelled(new Map([[1, 5], [2, "two"]]))), invalid);
   assert.throws(() => writeDta(labelled(new Map([[1, undefined]]))), invalid);
   // An invalid Date was written as "NaN undefined NaN NaN:NaN".
-  for (const timestamp of [new Date(NaN), 0]) {
+  for (const timestamp of [new Date(NaN), 0, { [Symbol.toStringTag]: "Date" }]) {
     assert.throws(() => writeDta({ variables: [], timestamp }), invalid, String(timestamp));
   }
   // A Date from another realm is still a Date.

@@ -422,7 +422,7 @@ export class DtaReader implements TableReader {
     const indices = columns.map((c) => this.index(c));
     const start = range.start ?? 0;
     const count = range.count ?? this.info.nobs - start;
-    if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 0 || start + count > this.info.nobs) {
+    if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 0 || start > this.info.nobs || count > this.info.nobs - start) {
       throw dtaError("DTA_OUT_OF_RANGE", `rows ${start} to ${start + count} are outside 0 to ${this.info.nobs}`, undefined, RangeError);
     }
     return this.gather(indices, count, range, (handle, done, n, flags, cap) => wasm.read(handle, indices, start + done, n, flags, cap));
@@ -748,14 +748,6 @@ const isText = (x: unknown): x is string | Uint8Array => typeof x === "string" |
  * storage type is an error.
  */
 export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void): void {
-  writeViews(data, (bytes) => sink(bytes.slice()));
-}
-
-/**
- * `writeDtaTo`, but each piece is a view of the module's memory, valid
- * only until `sink` returns: the next piece reuses it.
- */
-function writeViews(data: WriteDataset, sink: (bytes: Uint8Array) => void): void {
   // Fields cross into the module separated by NULs, so none may hold one.
   const field = (text: string | undefined, what: string): string => {
     if (text?.includes("\0")) throw dtaError("DTA_INVALID", `${what} contains a NUL`, undefined, TypeError);
@@ -833,8 +825,14 @@ function writeViews(data: WriteDataset, sink: (bytes: Uint8Array) => void): void
   const t = data.timestamp ?? new Date();
   // A Date of any realm (not instanceof, which fails across them); an
   // invalid one was written as "NaN undefined NaN NaN:NaN".
-  const isDate = Object.prototype.toString.call(t) === "[object Date]";
-  if (typeof t !== "string" && !(isDate && !Number.isNaN(Date.prototype.getTime.call(t)))) {
+  const time = (): number => {
+    try {
+      return Date.prototype.getTime.call(t);
+    } catch {
+      return NaN;
+    }
+  };
+  if (typeof t !== "string" && Number.isNaN(time())) {
     throw dtaError("DTA_INVALID", "the timestamp must be a string or a valid Date", undefined, TypeError);
   }
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -843,7 +841,8 @@ function writeViews(data: WriteDataset, sink: (bytes: Uint8Array) => void): void
       ? field(t, "the timestamp")
       : `${pad(t.getDate())} ${MONTHS[t.getMonth()]} ${t.getFullYear()} ${pad(t.getHours())}:${pad(t.getMinutes())}`;
   const notes = (data.notes ?? []).map((n) => field(n, "a note"));
-  wasm.write(nobs, parts, [field(data.label, "the data label"), stamp, ...notes], sink);
+  // Each piece is a view of module memory that the next one reuses.
+  wasm.write(nobs, parts, [field(data.label, "the data label"), stamp, ...notes], (bytes) => sink(bytes.slice()));
 }
 
 /**
@@ -922,7 +921,7 @@ function asDtaVariable(v: WriteVariable): DtaVariable {
 /** Write a .dta file (release 118) into memory. */
 export function writeDta(data: WriteDataset): Uint8Array {
   const chunks: Uint8Array[] = [];
-  writeViews(data, (bytes) => chunks.push(bytes.slice()));
+  writeDtaTo(data, (bytes) => chunks.push(bytes));
   const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
   let at = 0;
   for (const c of chunks) {
