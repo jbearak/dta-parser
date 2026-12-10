@@ -62,7 +62,12 @@ export function formatValue(cell: Cell, format: string, labels?: ValueLabels): s
   }
   if (typeof cell === "string") return cell;
   if (cell instanceof Uint8Array) return `<${cell.length} bytes>`;
-  if (typeof cell !== "number") return cell.missing;
+  // null, undefined or another object a caller passed as a cell: shown
+  // as missing, since formatValue never throws.
+  if (typeof cell !== "number") {
+    const name = (cell as { missing?: unknown } | null | undefined)?.missing;
+    return typeof name === "string" ? name : ".";
+  }
   if (!Number.isFinite(cell)) return ".";
   try {
     return formatter(format)(cell);

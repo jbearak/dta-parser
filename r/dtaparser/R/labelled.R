@@ -130,10 +130,11 @@ in_code_order <- function(labels) {
 }
 
 # Each code as text, ".r" for a tagged NA, to match codes by: match()
-# pairs every NA with every other.
+# pairs every NA with every other. Adding 0 makes -0 "0", as == and the
+# writer take it.
 label_keys <- function(codes) {
   tags <- na_tag(codes)
-  unname(ifelse(is.na(tags), sprintf("%.17g", codes), paste0(".", tags)))
+  unname(ifelse(is.na(tags), sprintf("%.17g", codes + 0), paste0(".", tags)))
 }
 
 labels_of <- function(x) attr(x, "labels", exact = TRUE)

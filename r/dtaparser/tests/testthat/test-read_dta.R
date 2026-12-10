@@ -275,3 +275,14 @@ test_that("a binary strL is refused before rows repeating it are copied", {
   writeBin(raw, path)
   expect_error(read_dta(path), "s holds binary strLs")
 })
+
+test_that("2^31 rows or more are refused before they are read", {
+  path <- tempfile(fileext = ".dta")
+  save_dta(data.frame(), path)
+  bytes <- readBin(path, "raw", file.size(path))
+  at <- grepRaw("<N>", bytes) + 3
+  bytes[at:(at + 7)] <- as.raw(c(0, 0, 0, 0x80, 0, 0, 0, 0))
+  writeBin(bytes, path)
+  expect_error(read_dta(path), "more than a data frame holds")
+  expect_identical(nrow(read_dta(path, n_max = 5)), 5L)
+})

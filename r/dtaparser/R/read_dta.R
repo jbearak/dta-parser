@@ -129,6 +129,9 @@ read_dta <- function(file, col_select = NULL, encoding = NULL, skip = 0, n_max =
     cols <- unname(tidyselect::eval_select(select, stats::setNames(as.list(cols), names)))
   }
   mode <- if (dates) 2L else 0L
+  rows <- min(max(meta$nobs - floor(skip), 0), floor(n_max))
+  # A tibble holds fewer than 2^31 rows: say so before reading them all.
+  if (rows >= 2^31) stop("read_dta: ", format(rows, big.mark = ","), " rows are more than a data frame holds; read fewer with skip and n_max")
   values <- .Call(C_dta_read, file, as.integer(cols - 1L), floor(skip), floor(n_max), encoding, mode)
   names(values) <- names[cols]
   marks <- factor_marks(meta$characteristics, names(values))
@@ -187,7 +190,6 @@ read_dta <- function(file, col_select = NULL, encoding = NULL, skip = 0, n_max =
       }
     }
   }
-  rows <- min(max(meta$nobs - floor(skip), 0), floor(n_max))
   out <- tibble::new_tibble(values, nrow = rows)
   attr(out, "label") <- nonempty(meta$label)
   attr(out, "notes") <- if (length(meta$notes)) meta$notes

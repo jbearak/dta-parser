@@ -13,6 +13,7 @@ import { dtaError } from "./errors";
  */
 export function openDtaFile(file: string | number, options: Options = {}): DtaReader {
   const owned = typeof file === "string";
+  if (owned) wellFormed(file);
   const fd = owned ? fs.openSync(file, "r") : file;
   try {
     const length = fs.fstatSync(fd).size;
@@ -43,6 +44,7 @@ export function openDtaFile(file: string | number, options: Options = {}): DtaRe
  * has been checked. A directory is an error.
  */
 export function writeDtaFile(path: string, data: WriteDataset): void {
+  wellFormed(path);
   const dest = followLinks(path);
   let mode: number | undefined;
   try {
@@ -78,6 +80,17 @@ export function writeDtaFile(path: string, data: WriteDataset): void {
     kept = true;
   } finally {
     if (!kept) fs.rmSync(staged, { force: true });
+  }
+}
+
+/**
+ * A path with a lone surrogate (half a UTF-16 pair) is an error: Node
+ * spells it as U+FFFD, the name of another file, which a write would
+ * replace.
+ */
+function wellFormed(path: unknown): void {
+  if (typeof path === "string" && !(path as string & { isWellFormed(): boolean }).isWellFormed()) {
+    throw dtaError("DTA_INVALID", `${JSON.stringify(path)} holds half a UTF-16 surrogate pair, which names another file`, undefined, TypeError);
   }
 }
 

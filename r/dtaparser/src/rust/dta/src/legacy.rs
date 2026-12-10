@@ -108,6 +108,9 @@ pub(crate) fn parse_binary<S: Source + ?Sized>(src: &mut S, encoding: Encoding, 
     let field = |c: &mut Cursor, width: usize| -> Result<String> { Ok(text(c.bytes(width)?, encoding)) };
     let names = (0..nvar).map(|_| field(&mut c, layout.name_len)).collect::<Result<Vec<_>>>()?;
     let mut sort_order = Vec::new();
+    // A key named again ends the list: the leading keys still say how
+    // the data is sorted, and the writers refuse a repeat.
+    let mut seen = vec![false; nvar];
     let mut ended = false;
     for _ in 0..=nvar {
         let at = c.offset();
@@ -118,7 +121,11 @@ pub(crate) fn parse_binary<S: Source + ?Sized>(src: &mut S, encoding: Encoding, 
             if v > nvar {
                 return Err(Error::at(at, "sort list names a variable that does not exist"));
             }
-            sort_order.push(v - 1);
+            if std::mem::replace(&mut seen[v - 1], true) {
+                ended = true;
+            } else {
+                sort_order.push(v - 1);
+            }
         }
     }
     let formats = (0..nvar).map(|_| field(&mut c, layout.format_len)).collect::<Result<Vec<_>>>()?;

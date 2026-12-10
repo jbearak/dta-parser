@@ -220,3 +220,9 @@ test("formatValue never throws", () => {
     for (const f of [...units, "%9.0g", "%400.300f", "%1.0e", "%0.0gc"]) assert.equal(typeof formatValue(v, f), "string");
   }
 });
+
+test("formatValue does not throw on a cell that is not one", () => {
+  assert.equal(formatValue(null, "%9.0g"), ".");
+  assert.equal(formatValue(undefined, "%9.0g"), ".");
+  assert.equal(formatValue({}, "%9.0g"), ".");
+});
