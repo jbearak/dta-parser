@@ -89,6 +89,8 @@ impl Source for FileSource {
         if offset != self.position {
             self.file.seek(SeekFrom::Start(offset))?;
         }
+        // A failed read leaves the file position unknown; the next read seeks.
+        self.position = u64::MAX;
         self.file.read_exact(buf)?;
         self.position = offset + buf.len() as u64;
         Ok(())
@@ -152,4 +154,28 @@ pub fn ensure_room(bytes: usize) -> Result<()> {
         std::hint::black_box(&probe);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_after_a_short_read_seeks() {
+        let path = std::env::temp_dir().join(format!("dta-source-{}.bin", std::process::id()));
+        let bytes: Vec<u8> = (0..200u32).map(|i| i as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let mut src = FileSource::open(&path).unwrap();
+        let mut buf = [0u8; 10];
+        src.read_at(0, &mut buf).unwrap();
+        // The file shrinks under the reader, so the next read comes up short
+        // after moving the file position, then grows back.
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(50).unwrap();
+        assert!(src.read_at(10, &mut [0u8; 100]).is_err());
+        std::fs::write(&path, &bytes).unwrap();
+        let mut four = [0u8; 4];
+        src.read_at(10, &mut four).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(four, [10, 11, 12, 13]);
+    }
 }

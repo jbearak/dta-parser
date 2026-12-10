@@ -346,6 +346,58 @@ test_that("a factor with NA as a level is refused", {
   expect_error(save_dta(data.frame(f = f), tempfile(fileext = ".dta")), "NA as a level")
 })
 
+test_that("labels under an empty set name, or with an NA text, are refused", {
+  # The column was written without its labels, or the label as "".
+  x <- structure(c(1, 2), labels = c(Yes = 1, No = 2), label_set = "")
+  d <- data.frame(x = 1:2)
+  d$x <- x
+  expect_error(save_dta(d, tempfile(fileext = ".dta")), "not a set name")
+  y <- structure(c(1, 2), labels = stats::setNames(c(1, 2), c("Yes", NA)))
+  d$x <- y
+  expect_error(save_dta(d, tempfile(fileext = ".dta")), "is NA")
+})
+
+test_that("a path that is not UTF-8 names its own file, not the one its lossy text would", {
+  skip_on_os("windows")
+  dir <- tempfile()
+  dir.create(dir)
+  other <- file.path(dir, "a\ufffd.dta")
+  save_dta(data.frame(x = 1), other)
+  before <- readBin(other, "raw", file.size(other))
+  bad <- file.path(dir, rawToChar(as.raw(c(0x61, 0xe9, 0x2e, 0x64, 0x74, 0x61))))
+  # The file system may refuse the name; it must not write "a\ufffd.dta".
+  try(save_dta(data.frame(x = 2), bad), silent = TRUE)
+  expect_identical(readBin(other, "raw", file.size(other)), before)
+})
+
+test_that("in the C locale, a path's bytes are not converted to UTF-8 text", {
+  skip_on_os("windows")
+  dir <- tempfile()
+  dir.create(dir)
+  # R's UTF-8 text for the byte e9 in the C locale is "<e9>".
+  out <- fresh_r(c(
+    'invisible(Sys.setlocale("LC_ALL", "C"))',
+    sprintf('setwd("%s")', dir),
+    'bad <- rawToChar(as.raw(c(0x61, 0xe9, 0x2e, 0x64, 0x74, 0x61)))',
+    'try(dtaparser::save_dta(data.frame(x = 2), bad), silent = TRUE)',
+    'try(dtaparser::read_meta(bad), silent = TRUE)',
+    # A path marked UTF-8 that the locale cannot spell is refused, not
+    # written as "a<U+00E9>.dta".
+    'dtaparser::save_dta(data.frame(x = 1), "a<U+00E9>.dta")',
+    'before <- readBin("a<U+00E9>.dta", "raw", 1e4)',
+    'marked <- rawToChar(as.raw(c(0x61, 0xc3, 0xa9, 0x2e, 0x64, 0x74, 0x61)))',
+    'Encoding(marked) <- "UTF-8"',
+    'r <- try(dtaparser::save_dta(data.frame(x = 2), marked), silent = TRUE)',
+    'cat(if (inherits(r, "try-error")) "refused" else "written", "\\n")',
+    'cat(if (identical(readBin("a<U+00E9>.dta", "raw", 1e4), before)) "kept" else "replaced", "\\n")',
+    'cat("done\\n")'
+  ))
+  expect_true("done" %in% out)
+  expect_false(file.exists(file.path(dir, "a<e9>.dta")))
+  expect_true(any(grepl("refused", out)))
+  expect_true(any(grepl("kept", out)))
+})
+
 test_that("factors of one label set share their levels", {
   # Each column got its own copy, costing columns times labels.
   f <- factor(c("a", "b", "a"), levels = c("a", "b", "c"))

@@ -209,6 +209,28 @@ static const char *string_arg(SEXP x, const char *what) {
   return Rf_translateCharUTF8(STRING_ELT(x, 0));
 }
 
+// A path as the file system takes it: native bytes on Unix, where a
+// conversion to UTF-8 would name another file (lib.rs, c_path); UTF-8 on
+// Windows, where Rust converts it to UTF-16.
+static const char *path_arg(SEXP x) {
+  string_arg(x, "file");
+  SEXP s = STRING_ELT(x, 0);
+#ifdef _WIN32
+  return Rf_translateCharUTF8(s);
+#else
+  const char *p = Rf_translateChar(s);
+  // A marked path the locale cannot spell comes back with <U+00E9> and
+  // the like in its place, which names another file: refuse it.
+  if (Rf_getCharCE(s) != CE_NATIVE && strcmp(p, CHAR(s)) != 0) {
+    SEXP back = PROTECT(Rf_mkCharCE(p, CE_NATIVE));
+    int same = strcmp(Rf_translateCharUTF8(back), Rf_translateCharUTF8(s)) == 0;
+    UNPROTECT(1);
+    if (!same) Rf_error("the file's path cannot be written in this locale's encoding");
+  }
+  return p;
+#endif
+}
+
 static SEXP finish(int status, SEXP holder, const char *err) {
   if (status == 2) R_ContinueUnwind(token);
   if (status == 1) Rf_error("%s", err);
@@ -220,7 +242,7 @@ static SEXP finish(int status, SEXP holder, const char *err) {
 // meta, read and dtaparser_dictionary are .Call routines and also
 // dtatools' callables; their errors leave by R's jumps through C frames.
 static SEXP meta(SEXP path, SEXP encoding) {
-  const char *p = string_arg(path, "file");
+  const char *p = path_arg(path);
   const char *enc = Rf_isNull(encoding) ? NULL : string_arg(encoding, "encoding");
   SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
   char err[1024] = "";
@@ -230,7 +252,7 @@ static SEXP meta(SEXP path, SEXP encoding) {
 // mode: 0 plain R types, 1 dtatools' dta_num columns, 2 plain with dates
 // converted (Mode in lib.rs).
 static SEXP read(SEXP path, SEXP cols, SEXP skip, SEXP n_max, SEXP encoding, SEXP mode) {
-  const char *p = string_arg(path, "file");
+  const char *p = path_arg(path);
   const char *enc = Rf_isNull(encoding) ? NULL : string_arg(encoding, "encoding");
   if (TYPEOF(cols) != INTSXP) Rf_error("column indices must be integers");
   double s = Rf_asReal(skip), n = Rf_asReal(n_max);
@@ -260,7 +282,7 @@ static void materialize(SEXP x) {
 int dtaparser_packed_parts(SEXP x, SEXP *bytes, SEXP *ends, SEXP *codes);
 
 static SEXP write(SEXP path, SEXP spec) {
-  const char *p = string_arg(path, "file");
+  const char *p = path_arg(path);
   if (TYPEOF(spec) != VECSXP || XLENGTH(spec) < 1 || TYPEOF(VECTOR_ELT(spec, 0)) != VECSXP)
     Rf_error("internal: the write spec must be a list starting with the columns");
   // Data columns that are packed stay packed: Rust reads their text

@@ -242,3 +242,56 @@ fn identified_strls_give_a_repeated_strl_once_per_read() {
         assert_eq!(cols[0].bytes(i), &values[i % 3][..]);
     }
 }
+
+/// Counts the source's reads.
+struct Calls {
+    bytes: Vec<u8>,
+    calls: Arc<AtomicU64>,
+}
+
+impl Source for Calls {
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> dta::Result<()> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Bytes(&self.bytes[..]).read_at(offset, buf)
+    }
+}
+
+#[test]
+fn many_characteristics_before_117_are_found_in_few_reads() {
+    // One read per record took seconds a megabyte of empty records.
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../compat/fixtures/haven_114.dta");
+    let fixture = std::fs::read(path).unwrap();
+    let nvar = u16::from_le_bytes([fixture[4], fixture[5]]) as usize;
+    assert_eq!((fixture[0], fixture[1]), (114, 2), "a little-endian 114 file");
+    let at = 109 + nvar * (1 + 33 + 49 + 33 + 81) + 2 * (nvar + 1);
+    assert_eq!(fixture[at], 0, "no characteristics");
+    let mut records = Vec::new();
+    for _ in 0..200_000 {
+        records.extend_from_slice(&[2, 0, 0, 0, 0]);
+    }
+    for i in 0..3000 {
+        let mut body = vec![0u8; 66];
+        body[..5].copy_from_slice(b"_dta\0");
+        let name = format!("c{i}");
+        body[33..33 + name.len()].copy_from_slice(name.as_bytes());
+        body.extend_from_slice(b"text\0");
+        records.push(1);
+        records.extend_from_slice(&(body.len() as i32).to_le_bytes());
+        records.extend_from_slice(&body);
+    }
+    let bytes = [&fixture[..at], &records[..], &fixture[at..]].concat();
+    let calls = Arc::new(AtomicU64::new(0));
+    let mut r = Reader::open(Calls { bytes, calls: calls.clone() }, Options::default()).unwrap();
+    let opened = calls.load(Ordering::Relaxed);
+    assert!(opened < 1000, "{opened} reads to open");
+    let chars = r.characteristics().unwrap();
+    assert_eq!(chars.len(), 3000);
+    assert_eq!((chars[2999].variable.as_str(), chars[2999].name.as_str(), chars[2999].value.as_str()), ("_dta", "c2999", "text"));
+    let nobs = r.metadata().nobs;
+    let all: Vec<usize> = (0..nvar).collect();
+    r.read(&all, 0, nobs).unwrap();
+}
