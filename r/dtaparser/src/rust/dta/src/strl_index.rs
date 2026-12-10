@@ -235,6 +235,22 @@ impl StrlIndex {
         self.cursor.store(i + 1, Ordering::Relaxed);
         Some(self.entry(i))
     }
+
+    /// How many strLs the index holds.
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Where `key` is among the entries (sorted by key), if it is there:
+    /// usually the entry `get` found last.
+    pub fn position(&self, key: u64) -> Option<usize> {
+        let last = self.cursor.load(Ordering::Relaxed).checked_sub(1);
+        match last.filter(|&i| self.keys.get(i) == Some(&key)) {
+            Some(i) => Some(i),
+            None => self.keys.binary_search(&key).ok(),
+        }
+    }
+
 }
 
 #[cfg(test)]

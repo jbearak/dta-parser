@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -77,7 +78,11 @@ pub enum Column {
     /// A string variable, as UTF-8: row `i` is `bytes[ends[i-1]..ends[i]]`.
     /// `binary` is empty unless the variable is a strL, where it marks the
     /// rows whose strL is binary rather than text (their bytes are raw).
-    Strings { bytes: Vec<u8>, ends: Vec<usize>, binary: Vec<bool> },
+    /// `ids` is empty unless the reader identifies strLs
+    /// ([`Reader::identify_strls`]): then it holds each row's strL id, 0
+    /// for the empty strL. A row whose id has [`SKIPPED`] set repeats a
+    /// text strL given earlier in the read, and comes with no bytes.
+    Strings { bytes: Vec<u8>, ends: Vec<usize>, binary: Vec<bool>, ids: Vec<u64> },
 }
 
 impl Column {
@@ -98,10 +103,11 @@ impl Column {
                 values.clear();
                 missing.clear();
             }
-            Column::Strings { bytes, ends, binary } => {
+            Column::Strings { bytes, ends, binary, ids } => {
                 bytes.clear();
                 ends.clear();
                 binary.clear();
+                ids.clear();
             }
         }
     }
@@ -113,11 +119,12 @@ impl Column {
                 values.extend_from_slice(v);
                 missing.extend_from_slice(m);
             }
-            (Column::Strings { bytes, ends, binary }, Column::Strings { bytes: b, ends: e, binary: bin }) => {
+            (Column::Strings { bytes, ends, binary, ids }, Column::Strings { bytes: b, ends: e, binary: bin, ids: i }) => {
                 let base = bytes.len();
                 bytes.extend_from_slice(b);
                 ends.extend(e.iter().map(|&x| x + base));
                 binary.extend_from_slice(bin);
+                ids.extend_from_slice(i);
             }
             _ => {}
         }
@@ -160,6 +167,89 @@ pub struct Characteristic {
     pub name: String,
     pub value: String,
 }
+
+/// Hashes strL ids, which are small and dense (`Reader::strl_id`), with
+/// a multiply-and-shift mix: much cheaper than the default hasher, which
+/// a read touches once per row, and safe because ids are not of a file's
+/// choosing.
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|&b| self.write_u64(b as u64));
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        let mut h = self.0.rotate_left(5) ^ n;
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        self.0 = h ^ (h >> 33);
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// The text strLs a column of an identifying read has given, by id: a
+/// bit per strL in the file when that takes no more than the read's
+/// strL cells (8 bytes a row), else a set.
+enum Seen {
+    Bits(Vec<u64>),
+    Ids(HashSet<u64, BuildHasherDefault<IdHasher>>),
+}
+
+impl Seen {
+    /// For a file of `strls` strLs and a read of `rows` rows.
+    fn new(strls: usize, rows: u64) -> Seen {
+        if strls as u64 <= rows.saturating_mul(64) {
+            Seen::Bits(vec![0; strls / 64 + 1])
+        } else {
+            Seen::Ids(HashSet::default())
+        }
+    }
+
+    fn contains(&self, id: u64) -> bool {
+        match self {
+            Seen::Bits(bits) => bits.get((id / 64) as usize).is_some_and(|w| w >> (id % 64) & 1 == 1),
+            Seen::Ids(set) => set.contains(&id),
+        }
+    }
+
+    fn insert(&mut self, id: u64) {
+        match self {
+            Seen::Bits(bits) => {
+                if let Some(w) = bits.get_mut((id / 64) as usize) {
+                    *w |= 1 << (id % 64);
+                }
+            }
+            Seen::Ids(set) => {
+                set.insert(id);
+            }
+        }
+    }
+}
+
+/// A column of an identifying read: still leaving repeated strLs out,
+/// with those it has given (once it has given one), or giving all in full.
+enum ColumnIds {
+    Open(Option<Seen>),
+    Full,
+}
+
+/// Set in a row's strL id when the row repeats a strL given earlier in
+/// the read and so comes without its bytes ([`Reader::identify_strls`]).
+pub const SKIPPED: u64 = 1 << 63;
+
+/// strLs shorter than this are given in every row that has them: a
+/// repeat then costs at most eight times its cell, no more than keeping
+/// track of it would.
+const SKIP_MIN: u32 = 64;
 
 /// The bits of 2^333.
 const OLD_DOUBLE_MISSING: u64 = (1023 + 333) << 52;
@@ -205,6 +295,12 @@ pub struct Reader<S: Source> {
     preview: Option<usize>,
     /// Per column read, the stored lengths of the last preview read.
     stored: Vec<Vec<u32>>,
+    /// With `Some`, strLs are identified (see [`Reader::identify_strls`]):
+    /// per column read, the ids of the text strLs given so far, or None
+    /// once the column gives every strL in full.
+    strl_ids: Option<Vec<ColumnIds>>,
+    /// Rows the current read asks for, to size a `Seen`.
+    read_rows: u64,
     options: Options,
 }
 
@@ -234,6 +330,8 @@ impl<S: Source> Reader<S> {
             adopted: false,
             preview: None,
             stored: Vec::new(),
+            strl_ids: None,
+            read_rows: 0,
             options,
         })
     }
@@ -335,6 +433,74 @@ impl<S: Source> Reader<S> {
     pub fn stored_lengths(&self, k: usize) -> &[u32] {
         self.stored.get(k).map_or(&[], Vec::as_slice)
     }
+
+    /// From now on (`true`), give each strL row its strL's id in the
+    /// column's `ids`, and give the bytes of a text strL only the first
+    /// time a read (every call since this one) meets it in that column:
+    /// a later row repeating it comes with no bytes and [`SKIPPED`] set
+    /// in its id, and the caller takes its value from that first row by
+    /// the id. Rows that repeat one long strL then cost nothing each,
+    /// where copying it to every row could turn a file of a megabyte into
+    /// gigabytes. Binary strLs, strLs under 64 bytes, and reads with a
+    /// preview cap are given in full. Call it again to start a new read;
+    /// `false` stops identifying.
+    #[doc(hidden)]
+    pub fn identify_strls(&mut self, on: bool) {
+        self.strl_ids = on.then(Vec::new);
+    }
+
+    /// Stop leaving out repeated strLs in column `k` (by position in the
+    /// read's `columns`) for the rest of the read: its caller can no
+    /// longer fill them in. Its rows keep their ids.
+    #[doc(hidden)]
+    pub fn give_strls_in_full(&mut self, k: usize) {
+        if let Some(seen) = self.strl_ids.as_mut() {
+            if seen.len() <= k {
+                seen.resize_with(k + 1, || ColumnIds::Open(None));
+            }
+            seen[k] = ColumnIds::Full;
+        }
+    }
+
+    /// The id of strL `key`: one more than its place in the index, so ids
+    /// are small, never 0, and not of the file's choosing (sets of them
+    /// cannot be made to collide where hashing is not randomised).
+    fn strl_id(&self, key: u64) -> u64 {
+        self.strls.as_ref().and_then(|index| index.position(key)).map_or(0, |p| p as u64 + 1)
+    }
+
+    /// Whether column `k` of an identifying read has given text strL `id`
+    /// already, so a row repeating it gets no bytes.
+    fn strl_given(&self, k: usize, id: u64) -> bool {
+        matches!(self.strl_ids.as_ref().and_then(|seen| seen.get(k)), Some(ColumnIds::Open(Some(s))) if s.contains(id))
+    }
+
+    /// Whether column `k` leaves out repeats of `entry`: an identifying
+    /// read without a preview cap, of a text strL of `SKIP_MIN` bytes or
+    /// more, in a column still leaving repeats out.
+    fn strl_skips(&self, k: usize, entry: StrlEntry) -> bool {
+        !entry.binary
+            && entry.len >= SKIP_MIN
+            && self.preview.is_none()
+            && self.strl_ids.as_ref().is_some_and(|seen| !matches!(seen.get(k), Some(ColumnIds::Full)))
+    }
+
+    /// Record that column `k` has given text strL `id`.
+    fn strl_note(&mut self, k: usize, id: u64) {
+        let strls = self.strls.as_ref().map_or(0, StrlIndex::len);
+        let rows = self.read_rows;
+        if let Some(seen) = self.strl_ids.as_mut() {
+            if seen.len() <= k {
+                seen.resize_with(k + 1, || ColumnIds::Open(None));
+            }
+            if let ColumnIds::Open(slot) = &mut seen[k] {
+                slot.get_or_insert_with(|| Seen::new(strls, rows)).insert(id);
+            }
+        }
+    }
+
+
+
 
     /// The strL index as bytes, for another reader of this file (in
     /// another thread or process) to adopt with
@@ -538,6 +704,7 @@ impl<S: Source> Reader<S> {
         mut into: Option<&mut [Column]>,
     ) -> Result<u64> {
         let count = self.check(columns, start, count)?;
+        self.read_rows = count as u64;
         self.stored.clear();
         if self.preview.is_some() {
             self.stored.resize_with(columns.len(), Vec::new);
@@ -592,7 +759,8 @@ impl<S: Source> Reader<S> {
         // Each column's text so far this call, in decoded bytes (at least
         // its UTF-16 units), against `max_text_units`.
         // Only string columns need looking at row by row.
-        let strings: Vec<usize> = columns.iter().copied().filter(|&c| !self.meta.variables[c].storage.is_numeric()).collect();
+        let strings: Vec<(usize, usize)> =
+            columns.iter().copied().enumerate().filter(|&(_, c)| !self.meta.variables[c].storage.is_numeric()).collect();
         let mut text = vec![0usize; strings.len()];
         let mut text_full = false;
         let mut row_text = Vec::with_capacity(strings.len());
@@ -613,12 +781,18 @@ impl<S: Source> Reader<S> {
                     let row = &buf[take * self.row_len..(take + 1) * self.row_len];
                     let mut row_bytes = decoded_row;
                     row_text.clear();
-                    for &c in &strings {
+                    for &(k, c) in &strings {
                         row_text.push(match self.meta.variables[c].storage {
                             StorageType::Str(w) => 3 * w as usize,
                             StorageType::StrL => {
                                 let cell = <[u8; 8]>::try_from(&row[self.offsets[c]..self.offsets[c] + 8]).unwrap_or_default();
-                                let len = self.strl_entry(&cell)?.map_or(0, |(e, _)| e.len as usize);
+                                let found = self.strl_entry(&cell)?;
+                                // A strL given in an earlier call or chunk of
+                                // an identifying read costs nothing; one first
+                                // met in this chunk counts in full each time,
+                                // which at worst ends the call early.
+                                let repeat = found.is_some_and(|(e, key)| self.strl_skips(k, e) && self.strl_given(k, self.strl_id(key)));
+                                let len = if repeat { 0 } else { found.map_or(0, |(e, _)| e.len as usize) };
                                 let len = self.preview.map_or(len, |cap| len.min(cap));
                                 // UTF-8 text decodes to its own length
                                 // (more only where bytes are invalid);
@@ -661,7 +835,7 @@ impl<S: Source> Reader<S> {
                         refs.clear();
                         refs.extend(cells.iter(8).map(|b| <[u8; 8]>::try_from(b).unwrap_or_default()));
                         let stored = self.preview.map(|_| std::mem::take(&mut self.stored[k]));
-                        let got = self.resolve_strls(&refs, &mut out[k], stored);
+                        let got = self.resolve_strls(k, &refs, &mut out[k], stored);
                         if let Some(stored) = got? {
                             self.stored[k] = stored;
                         }
@@ -777,7 +951,7 @@ impl<S: Source> Reader<S> {
         if self.meta.variables[c].storage.is_numeric() {
             Column::Numbers { values: Vec::with_capacity(rows), missing: Vec::with_capacity(rows) }
         } else {
-            Column::Strings { bytes: Vec::new(), ends: Vec::with_capacity(rows), binary: Vec::new() }
+            Column::Strings { bytes: Vec::new(), ends: Vec::with_capacity(rows), binary: Vec::new(), ids: Vec::new() }
         }
     }
 
@@ -857,38 +1031,65 @@ impl<S: Source> Reader<S> {
     ///
     /// Each distinct strL is read once per call: a cell that repeats one
     /// (files point every copy of a value at one record) copies what was
-    /// decoded. Small payloads are read in batches of neighbours.
-    fn resolve_strls(&mut self, refs: &[[u8; 8]], out: &mut Column, mut stored: Option<Vec<u32>>) -> Result<Option<Vec<u32>>> {
+    /// decoded. Small payloads are read in batches of neighbours. When
+    /// strLs are identified, a text strL column `k` (by position in the
+    /// read) has given before comes with no bytes (`identify_strls`).
+    fn resolve_strls(&mut self, k: usize, refs: &[[u8; 8]], out: &mut Column, mut stored: Option<Vec<u32>>) -> Result<Option<Vec<u32>>> {
         if self.strls.is_none() {
             self.strls = Some(self.index_strls()?);
         }
-        let Column::Strings { bytes, ends, binary } = out else { return Ok(stored) };
+        let Column::Strings { bytes, ends, binary, ids } = out else { return Ok(stored) };
         binary.reserve(refs.len());
+        let identifying = self.strl_ids.is_some();
+        let skipped = |r: &Self, e: StrlEntry, id: u64| r.strl_skips(k, e) && r.strl_given(k, id);
         let enc = self.meta.encoding;
         let max_units = self.options.max_text_units;
         let no_memory = || Error::new(format!("no memory to resolve {} strLs", refs.len())).of(ErrorKind::TooLarge);
         let mut found_all = Vec::new();
         found_all.try_reserve_exact(refs.len()).map_err(|_| no_memory())?;
+        // Each row's strL id (0 for none), once.
+        let mut row_ids = Vec::new();
+        row_ids.try_reserve_exact(refs.len()).map_err(|_| no_memory())?;
         for cell in refs {
-            found_all.push(self.strl_entry(cell)?);
+            let found = self.strl_entry(cell)?;
+            row_ids.push(found.map_or(0, |(_, key)| self.strl_id(key)));
+            found_all.push(found);
         }
         let mut batch = Batch { plan: Vec::new(), at: 0, buf: Vec::new(), read: 0, used: 0 };
         batch.plan.try_reserve_exact(refs.len()).map_err(|_| no_memory())?;
         // Values read in full only: a preview reads no more of a longer
         // value than it shows.
         let cap = self.preview.unwrap_or(usize::MAX);
-        batch.plan.extend(found_all.iter().flatten().filter(|(e, _)| e.len as usize <= BATCH_MAX.min(cap)));
+        batch.plan.extend(
+            found_all
+                .iter()
+                .zip(&row_ids)
+                .filter_map(|(f, &id)| f.filter(|f| f.0.len as usize <= BATCH_MAX.min(cap) && !skipped(self, f.0, id))),
+        );
+        if identifying {
+            ids.try_reserve(refs.len()).map_err(|_| no_memory())?;
+        }
         batch.plan.sort_unstable_by_key(|(e, _)| e.offset);
         batch.plan.dedup_by_key(|(e, _)| e.offset);
         // Each value decoded so far: its bytes in `bytes`, stored length
         // and kind.
-        let mut done: HashMap<u64, (usize, usize, usize, bool)> = HashMap::new();
+        let mut done: HashMap<u64, (usize, usize, usize, bool), BuildHasherDefault<IdHasher>> = HashMap::default();
         done.try_reserve(refs.len()).map_err(|_| no_memory())?;
         let mut payload = Vec::new();
-        for found in found_all {
+        for (found, id) in found_all.into_iter().zip(row_ids) {
             let mut is_binary = false;
             let mut stored_len = 0usize;
-            if let Some(&(from, to, len, kind)) = found.and_then(|(_, key)| done.get(&key)) {
+            // Given already in this read: the caller has its value.
+            let skip = found.is_some_and(|f| skipped(self, f.0, id));
+            if identifying {
+                ids.push(if skip { id | SKIPPED } else { id });
+            }
+            if skip {
+                ends.push(bytes.len());
+                binary.push(false);
+                continue;
+            }
+            if let Some(&(from, to, len, kind)) = done.get(&id).filter(|_| found.is_some()) {
                 bytes.try_reserve_exact(to - from).map_err(|_| no_memory())?;
                 bytes.extend_from_within(from..to);
                 if let Some(stored) = stored.as_mut() {
@@ -927,7 +1128,7 @@ impl<S: Source> Reader<S> {
                     ends.push(bytes.len());
                     binary.push(is_binary);
                     if done.len() < done.capacity() {
-                        done.insert(found.1, (at, bytes.len(), stored_len, is_binary));
+                        done.insert(id, (at, bytes.len(), stored_len, is_binary));
                     }
                     continue;
                 }
@@ -978,10 +1179,15 @@ impl<S: Source> Reader<S> {
                     enc.decode_into(text, bytes);
                 }
                 if done.len() < done.capacity() {
-                    done.insert(found.1, (at, bytes.len(), stored_len, is_binary));
+                    done.insert(id, (at, bytes.len(), stored_len, is_binary));
                 }
+                if self.strl_skips(k, entry) {
+                    self.strl_note(k, id);
+                }
+
             }
             if let Some(stored) = stored.as_mut() {
+
                 stored.push(stored_len as u32);
             }
             ends.push(bytes.len());
@@ -1359,7 +1565,7 @@ impl ParallelRead<'_> {
                 StorageType::Str(w) => {
                     // Room for the most a chunk can decode to, so the
                     // buffer never grows past the chunk size.
-                    Column::Strings { bytes: Vec::with_capacity(3 * *w as usize * rows), ends: Vec::with_capacity(rows), binary: Vec::new() }
+                    Column::Strings { bytes: Vec::with_capacity(3 * *w as usize * rows), ends: Vec::with_capacity(rows), binary: Vec::new(), ids: Vec::new() }
                 }
                 _ => Column::Numbers { values: Vec::with_capacity(rows), missing: Vec::with_capacity(rows) },
             })

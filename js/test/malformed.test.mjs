@@ -80,3 +80,37 @@ test("value labels sharing one long text are DTA_CORRUPT, every time they are as
   assert.throws(() => r.valueLabelNames(), corrupt);
   assert.throws(() => r.valueLabels("big"), corrupt);
 });
+
+test("rows repeating one long strL read at the cost of one", () => {
+  // Every row copied the strL inside the module and hashed it again:
+  // 20,000 rows of a 1 MB value (a 1.2 MB file, which writeDta makes
+  // from a column of one repeated text) took some 8 seconds. Rows now
+  // take a strL met before by its id.
+  const big = "r".repeat(1 << 20);
+  const n = 20_000;
+  const bytes = writeDta({ variables: [{ name: "l", type: "strL", values: [big, ...Array(n - 1).fill("x")] }] });
+  const data = find(bytes, "<data>") + 6;
+  for (let i = 1; i < n; i++) bytes.copyWithin(data + 8 * i, data, data + 8);
+  const r = openDta(bytes);
+  const t0 = performance.now();
+  const [plain] = r.readColumns(["l"]);
+  const [dict] = r.readColumns(["l"], { strings: "dictionary" });
+  const ms = performance.now() - t0;
+  assert.ok(plain.values.every((v) => v === big));
+  assert.deepEqual([dict.values.length, dict.codes.every((c) => c === 0)], [1, true]);
+  assert.ok(ms < 2000, `${ms} ms`);
+  r.close();
+});
+
+test("of two value label sets with one name, the first is used, as in R", () => {
+  // writeDta refuses two sets of one name, so rename one in the file.
+  const bytes = writeDta({
+    variables: [{ name: "x", values: [1], valueLabels: "laa" }],
+    valueLabels: { laa: new Map([[1, "first"]]), lab: new Map([[1, "second"]]) },
+  });
+  bytes.set(Buffer.from("laa"), find(bytes, "lab\0"));
+  const r = openDta(bytes);
+  assert.deepEqual(r.valueLabelNames(), ["laa"]);
+  assert.equal(r.valueLabels("laa").get(1), "first");
+  r.close();
+});

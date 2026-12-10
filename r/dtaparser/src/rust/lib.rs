@@ -574,6 +574,8 @@ pub unsafe extern "C" fn dtaparser_read(
             .map(|&i| usize::try_from(i).map_err(|_| Fail::Message("negative column index".into())))
             .collect::<Res<_>>()?;
         let mut reader = open(&path, encoding, threads.max(0) as usize)?;
+        // Rows repeating a strL come by its id, not with a copy of it each.
+        reader.identify_strls(true);
         let sets = reader.value_labels()?;
         let meta = reader.metadata().clone();
         // The rows wanted, clamped to the file (R checked they are >= 0).
@@ -607,6 +609,8 @@ pub unsafe extern "C" fn dtaparser_read(
                     _ => set_plain_attributes(x, var, kind, set)?,
                 }
                 Target::Numbers(x, kind, set)
+            } else if var.storage == StorageType::StrL {
+                Target::Strings(Strings::by_id(limits, nobs))
             } else {
                 Target::Strings(Strings::new(limits, nobs))
             };
@@ -695,8 +699,8 @@ pub unsafe extern "C" fn dtaparser_read(
                         };
                         promoted.map(|()| fill(*x, *kind, first, values, missing))
                     }
-                    (Target::Strings(s), Column::Strings { bytes, ends, binary }) => {
-                        s.gather(&var.name, bytes, ends, binary)
+                    (Target::Strings(s), Column::Strings { bytes, ends, binary, ids }) => {
+                        s.gather(&var.name, bytes, ends, binary, ids)
                     }
                     _ => Err(Fail::Message("internal: column kinds differ".into())),
                 };
@@ -784,6 +788,10 @@ struct Strings {
     rows: usize,
     nas: Option<Vec<i32>>,
     has_na: bool,
+    /// A strL column: each strL's code by its id. Rows repeating a strL
+    /// come without its bytes (`identify_strls`), so the column is coded
+    /// by id and never gives its dictionary up.
+    ids: Option<HashMap<u64, u32, BuildHasherDefault<Mixed>>>,
 }
 
 struct Dict {
@@ -817,8 +825,17 @@ const FRONT: usize = 4096;
 
 impl Strings {
     fn new(limits: DictLimits, rows: usize) -> Self {
-        let dict = Dict { codes: Vec::with_capacity(rows), front: vec![Front { index: NONE, len: 0, word: 0 }; FRONT], table: HashMap::default(), next: Vec::new() };
-        Strings { bytes: Vec::new(), ends: Vec::new(), dict: Some(dict), limits, rows, nas: None, has_na: false }
+        // No more front slots than rows: a file of many string variables
+        // and few rows would otherwise take 64 KiB a variable.
+        let front = FRONT.min(rows.next_power_of_two().max(1));
+        let dict = Dict { codes: Vec::with_capacity(rows), front: vec![Front { index: NONE, len: 0, word: 0 }; front], table: HashMap::default(), next: Vec::new() };
+        Strings { bytes: Vec::new(), ends: Vec::new(), dict: Some(dict), limits, rows, nas: None, has_na: false, ids: None }
+    }
+
+    /// A strL column, coded by strL id.
+    fn by_id(limits: DictLimits, rows: usize) -> Self {
+        let dict = Dict { codes: Vec::with_capacity(rows), front: Vec::new(), table: HashMap::default(), next: Vec::new() };
+        Strings { bytes: Vec::new(), ends: Vec::new(), dict: Some(dict), limits, rows, nas: None, has_na: false, ids: Some(HashMap::default()) }
     }
 
     /// A code per row, when the column has them: its dictionary's, or
@@ -862,13 +879,46 @@ impl Strings {
         }
     }
 
-    /// Append a chunk, checking that R can hold every value.
-    fn gather(&mut self, name: &str, bytes: &[u8], ends: &[usize], binary: &[bool]) -> Res<()> {
+    /// Append a chunk, checking that R can hold every value. `ids` is
+    /// each row's strL id for a strL column, else empty.
+    fn gather(&mut self, name: &str, bytes: &[u8], ends: &[usize], binary: &[bool], ids: &[u64]) -> Res<()> {
         if binary.iter().any(|&b| b) {
             return Err(Fail::Message(format!("{name} holds binary strLs, which dtaparser does not read")));
         }
         if bytes.contains(&0) {
             return Err(Fail::Message(format!("{name} holds a string with an embedded nul, which R cannot hold")));
+        }
+        if let Some(by_id) = self.ids.as_mut() {
+            if ids.len() != ends.len() {
+                return Err(Fail::Message(format!("internal: {name} came without its strL ids")));
+            }
+            let d = self.dict.as_mut().expect("a dictionary");
+            let mut from = 0;
+            for (&id, &end) in ids.iter().zip(ends) {
+                let v = &bytes[from..end];
+                from = end;
+                // Ids are small and dense: mixed, they key the table. A
+                // row repeating a strL (`SKIPPED`) is always found.
+                let id = mix(id & !dta::SKIPPED);
+                let code = match by_id.get(&id) {
+                    Some(&code) => code,
+                    None => {
+                        if v.len() > i32::MAX as usize {
+                            return Err(Fail::Message(format!("{name} holds a string longer than R allows")));
+                        }
+                        let code = self.ends.len();
+                        if code >= i32::MAX as usize {
+                            return Err(Fail::Message(format!("{name} holds more distinct strLs than R can count")));
+                        }
+                        self.bytes.extend_from_slice(v);
+                        self.ends.push(self.bytes.len());
+                        by_id.insert(id, code as u32);
+                        code as u32
+                    }
+                };
+                d.codes.push(code as i32);
+            }
+            return Ok(());
         }
         let mut from = 0;
         for (k, &end) in ends.iter().enumerate() {
@@ -902,7 +952,9 @@ impl Strings {
     fn add_coded(&mut self, v: &[u8]) -> bool {
         let word = if v.len() <= 8 { short_word(v) } else { 0 };
         let quick = quick_hash(v, word);
-        let slot = (quick.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - FRONT.trailing_zeros())) as usize;
+        // The front's size is a power of two: take that many top bits.
+        let bits = self.dict.as_ref().expect("a dictionary").front.len().trailing_zeros();
+        let slot = quick.wrapping_mul(0x9e37_79b9_7f4a_7c15).checked_shr(64 - bits).unwrap_or(0) as usize;
         let cached = self.dict.as_ref().expect("a dictionary").front[slot];
         let short = v.len() <= 8;
         if cached.index != NONE
@@ -969,7 +1021,9 @@ impl Strings {
             rows: self.rows,
             nas: None,
             has_na: false,
+            ids: None,
         };
+
         for &c in &d.codes {
             if c == NA_INTEGER {
                 plain.push_na();
@@ -1233,12 +1287,10 @@ pub unsafe extern "C" fn dtaparser_write(
             characteristics,
             sort_order,
         };
-        let file = std::fs::File::create(&path).map_err(|e| Fail::Message(format!("{path}: {e}")))?;
+        // Written beside the file and renamed over it when whole, so a
+        // failed write leaves the file that was there.
         let options = WriteOptions { threads: threads.max(0) as usize, ..WriteOptions::default() };
-        if let Err(e) = dta::write_with(&data, file, &options) {
-            let _ = std::fs::remove_file(&path);
-            return Err(Fail::Message(format!("{path}: {e}")));
-        }
+        dta::write_file(&path, &data, &options).map_err(|e| Fail::Message(format!("{path}: {e}")))?;
         Ok(())
     })
 }

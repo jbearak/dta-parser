@@ -1,7 +1,7 @@
 // writeDta and writeDtaFile write release 118 that reads back as written.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -250,4 +250,39 @@ test("a leading U+FEFF survives in strN, strL, variable labels and value label t
   assert.equal(r.variables[2].label, bom);
   assert.equal(r.valueLabels("set").get(1), bom);
   r.close();
+});
+
+test("a failed writeDtaFile leaves the file that was there, and nothing beside it", () => {
+  // The file was opened for writing (so emptied) before the data was
+  // checked, and removed when the check failed.
+  const dir = mkdtempSync(join(tmpdir(), "dta-"));
+  const path = join(dir, "x.dta");
+  writeFileSync(path, "precious");
+  assert.throws(() => writeDtaFile(path, { variables: [{ name: "x", type: "byte", values: [1000] }] }), /does not fit/);
+  assert.equal(readFileSync(path, "utf8"), "precious");
+  assert.deepEqual(readdirSync(dir), ["x.dta"]);
+  writeDtaFile(path, { variables: [{ name: "x", values: [7] }] });
+  assert.deepEqual(openDtaFile(path).readColumns(["x"])[0].values, Float64Array.of(7));
+  assert.deepEqual(readdirSync(dir), ["x.dta"]);
+});
+
+test("writeDtaFile follows a link, keeps permissions, and refuses what is not a file", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "dta-"));
+  writeFileSync(join(dir, "target.dta"), "old");
+  chmodSync(join(dir, "target.dta"), 0o640);
+  symlinkSync("target.dta", join(dir, "link.dta"));
+  writeDtaFile(join(dir, "link.dta"), { variables: [{ name: "x", values: [3] }] });
+  assert.ok(lstatSync(join(dir, "link.dta")).isSymbolicLink());
+  assert.deepEqual(openDtaFile(join(dir, "target.dta")).readColumns(["x"])[0].values, Float64Array.of(3));
+  assert.equal(statSync(join(dir, "target.dta")).mode & 0o777, 0o640);
+  mkdirSync(join(dir, "sub.dta"));
+  assert.throws(() => writeDtaFile(join(dir, "sub.dta"), { variables: [{ name: "x", values: [1] }] }), /not a regular file/);
+  assert.deepEqual(readdirSync(dir).sort(), ["link.dta", "sub.dta", "target.dta"]);
+});
+
+test("two variables of one name are refused; names differing in case are not", () => {
+  // Readers find a variable by name, so the second would be read as the first.
+  assert.throws(() => writeDta({ variables: [{ name: "a", values: [1] }, { name: "a", values: [2] }] }), /two variables are named a/);
+  const r = openDta(writeDta({ variables: [{ name: "a", values: [1] }, { name: "A", values: [2] }] }));
+  assert.deepEqual(r.readColumns(["a", "A"]).map((c) => c.values[0]), [1, 2]);
 });

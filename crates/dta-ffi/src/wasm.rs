@@ -236,6 +236,12 @@ fn read_call(
         let budget = state.dta.budget;
         let handle = handle(state, h)?;
         let Handle { reader, columns, dicts, strings } = handle;
+        let new_read = flags & NEW_READ != 0 || dicts.len() != cols.len();
+        if new_read {
+            // Coded reads take rows repeating a strL by its id, so the
+            // module never copies one strL to row after row.
+            reader.identify_strls(flags & DICTIONARY != 0 && max_string_bytes < 0.0);
+        }
         // Room for this call's columns and what it hands JavaScript.
         let meta = reader.metadata();
         let per_row: usize = cols
@@ -249,7 +255,7 @@ fn read_call(
         let rows_bytes = count.saturating_mul(per_row).min(budget.saturating_add(per_row));
         ensure_room(rows_bytes.saturating_mul(2))?;
         strings.clear();
-        if flags & NEW_READ != 0 || dicts.len() != cols.len() {
+        if new_read {
             dicts.clear();
             dicts.resize_with(cols.len(), Dict::default);
         }
@@ -261,7 +267,7 @@ fn read_call(
         *columns = cols
             .iter()
             .map(|&c| match meta.variables.get(c).map(|v| v.storage.is_numeric()) {
-                Some(false) => Column::Strings { bytes: Vec::new(), ends: Vec::with_capacity(rows), binary: Vec::new() },
+                Some(false) => Column::Strings { bytes: Vec::new(), ends: Vec::with_capacity(rows), binary: Vec::new(), ids: Vec::new() },
                 _ => Column::Numbers { values: Vec::with_capacity(rows), missing: Vec::with_capacity(rows) },
             })
             .collect();
@@ -269,18 +275,34 @@ fn read_call(
         // Decoded straight into the call's columns, so a large strL is
         // not held twice.
         let n = read(reader, budget, columns)?;
-        for (column, dict) in columns.iter().zip(dicts.iter_mut()) {
+        for (k, (column, dict)) in columns.iter_mut().zip(dicts.iter_mut()).enumerate() {
             strings.push(match column {
                 Column::Numbers { .. } => None,
-                Column::Strings { bytes, ends, binary } => Some(
-                    match (flags & DICTIONARY != 0).then(|| dict.code(bytes, ends, binary)).flatten() {
+                Column::Strings { bytes, ends, binary, ids } => Some(
+                    match (flags & DICTIONARY != 0).then(|| dict.code(bytes, ends, binary, ids)).flatten() {
                         Some((codes, new_bytes, new_utf16)) => Strings::Coded { codes, new_bytes, new_utf16 },
-                        None => strings::plain(bytes, ends, binary).ok_or_else(|| too_large(bytes.len()))?,
+                        None => {
+                            if !ids.is_empty() && !dict.filled {
+                                // Given up in this call: from now on the
+                                // column's repeated strLs come in full, and
+                                // those this call left out get their bytes.
+                                reader.give_strls_in_full(k);
+                                dict.filled = true;
+                                if ids.iter().any(|&id| id & dta::SKIPPED != 0) {
+                                    let (full, full_ends) = strings::fill_repeats(dict, bytes, ends, ids, 4 * BUDGET)
+                                        .ok_or_else(|| too_large(4 * BUDGET))?;
+                                    *bytes = full;
+                                    *ends = full_ends;
+                                }
+                            }
+                            strings::plain(bytes, ends, binary).ok_or_else(|| too_large(bytes.len()))?
+                        }
                     },
                 ),
             });
         }
         Ok(n as f64)
+
     })
 }
 

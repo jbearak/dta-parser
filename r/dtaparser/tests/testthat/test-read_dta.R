@@ -198,3 +198,23 @@ test_that("labels work out their encoding; string values do when asked", {
   expect_identical(read_dta(path, col_select = "text")$text[2], "caf\u00c3\u00a9")
   expect_identical(read_dta(path, col_select = "text", encoding = "auto")$text[2], "caf\u00e9")
 })
+
+test_that("rows repeating strLs are coded by strL, not given a copy each", {
+  # Each row got its own copy of its strL from the reader: rows
+  # repeating one 1 MB value (a 1 MB file, from save_dta) took gigabytes,
+  # and a column of many distinct values then gave its dictionary up and
+  # kept every row's copy. Rows now take a strL met before by its id.
+  # A column with a value past 2045 bytes is written as strL.
+  saved_strl <- function(s) {
+    path <- tempfile(fileext = ".dta")
+    save_dta(data.frame(s = s), path)
+    path
+  }
+  long <- strrep("z", 3000)
+  s <- c(sprintf("v%06d", 1:70000), rep(c(long, "v000001"), 15000))
+  x <- read_dta(saved_strl(s))$s
+  expect_identical(x[seq_along(x)], s)
+  expect_identical(.Call(dtaparser:::C_dta_packed_state, x)[[2]], 1)
+  big <- strrep("b", 1e6)
+  expect_identical(read_dta(saved_strl(rep(big, 50)))$s, rep(big, 50))
+})

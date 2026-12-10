@@ -206,3 +206,62 @@ test_that("a labelled column keeps its format through vctrs and dplyr; a plain o
   expect_null(attr(dplyr::if_else(d$y > 1, d$y, 0), "format"))
   expect_null(attr(d$y[2], "format"))
 })
+
+test_that("a failed save_dta leaves the file that was there, and nothing beside it", {
+  # The file was created (so emptied) before the writer checked the data,
+  # and removed when the check failed.
+  dir <- tempfile("dta-")
+  dir.create(dir)
+  path <- file.path(dir, "x.dta")
+  writeLines("precious", path)
+  x <- structure(1, labels = stats::setNames(1, strrep("a", 33000)))
+  expect_error(save_dta(data.frame(x = x), path), "longer than 32000")
+  expect_identical(readLines(path), "precious")
+  expect_identical(list.files(dir, all.files = TRUE, no.. = TRUE), "x.dta")
+  save_dta(data.frame(x = 7), path)
+  expect_identical(read_dta(path)$x, 7)
+  expect_identical(list.files(dir, all.files = TRUE, no.. = TRUE), "x.dta")
+})
+
+test_that("save_dta follows a link to the file it replaces, keeping its permissions", {
+  skip_on_os("windows")
+  dir <- tempfile("dta-")
+  dir.create(dir)
+  target <- file.path(dir, "target.dta")
+  writeLines("old", target)
+  Sys.chmod(target, "640", use_umask = FALSE)
+  link <- file.path(dir, "link.dta")
+  file.symlink("target.dta", link)
+  save_dta(data.frame(x = 3), link)
+  expect_identical(Sys.readlink(link), "target.dta")
+  expect_identical(read_dta(target)$x, 3)
+  expect_identical(format(file.mode(target)), "640")
+  sub <- file.path(dir, "sub.dta")
+  dir.create(sub)
+  expect_error(save_dta(data.frame(x = 1), sub), "not a regular file")
+})
+
+test_that("two columns of one name are an error; names differing in case are not", {
+  # read_dta and other readers find a variable by name, so the second
+  # would be read as the first.
+  df <- data.frame(a = 1, a = 2, check.names = FALSE)
+  expect_error(save_dta(df, tempfile(fileext = ".dta")), "two variables are named a")
+  back <- read_dta(saved(data.frame(a = 1, A = 2)))
+  expect_identical(c(back$a, back$A), c(1, 2))
+})
+
+test_that("strings marked latin1 are written as the text they hold", {
+  # "Ã©" in latin1 is the bytes c3 a9, which are UTF-8 for
+  # "é": taken as UTF-8, it was written as "é".
+  x <- rawToChar(as.raw(c(0xc3, 0xa9)))
+  Encoding(x) <- "latin1"
+  y <- rawToChar(as.raw(c(0x63, 0x61, 0x66, 0xe9)))
+  Encoding(y) <- "latin1"
+  back <- read_dta(saved(data.frame(x = x, y = y)))
+  expect_identical(back$x, "Ã©")
+  expect_identical(back$y, "café")
+  # A column read_dta packed stays packed when written.
+  s <- read_dta(saved(data.frame(s = c("a", "b", "a"))))$s
+  save_dta(data.frame(s = s), tempfile(fileext = ".dta"))
+  expect_gte(state(s), 0)
+})

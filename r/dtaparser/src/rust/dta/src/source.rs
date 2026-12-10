@@ -122,11 +122,16 @@ pub(crate) fn read_vec<S: Source + ?Sized>(src: &mut S, offset: u64, len: u64) -
     if offset.checked_add(len).is_none_or(|end| end > src.len()) {
         return Err(Error::at(offset, "unexpected end of file"));
     }
+    // On wasm32 a length of 4 GiB or more does not fit a usize; cast, it
+    // would wrap and read a short piece of the section as if it were all.
+    let too_large = || Error::at(offset, format!("{len} bytes do not fit in memory here")).of(ErrorKind::TooLarge);
+    let n = usize::try_from(len).map_err(|_| too_large())?;
     let mut buf = Vec::new();
-    if buf.try_reserve_exact(len as usize).is_err() {
-        return Err(Error::at(offset, format!("{len} bytes do not fit in memory here")).of(ErrorKind::TooLarge));
+    if buf.try_reserve_exact(n).is_err() {
+        return Err(too_large());
     }
-    buf.resize(len as usize, 0);
+    buf.resize(n, 0);
+
     src.read_at(offset, &mut buf)?;
     Ok(buf)
 }

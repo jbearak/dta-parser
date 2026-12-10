@@ -344,7 +344,9 @@ export class DtaReader implements TableReader {
         for (const [code, text] of set.labels) {
           map.set(typeof code === "string" ? MISSING[code] : code, text);
         }
-        labels.set(set.name, map);
+        // The first set of a name, as dtaparser takes it: a file with two
+        // would otherwise label values differently in R and here.
+        if (!labels.has(set.name)) labels.set(set.name, map);
       }
       this.labels = labels;
     }

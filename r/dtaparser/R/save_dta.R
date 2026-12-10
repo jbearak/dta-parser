@@ -44,7 +44,8 @@
 #'
 #' **Strings.** Character columns are strN, or strL beyond 2045 bytes;
 #' `NA` is written as `""`, since Stata strings have no missing value.
-#' Strings must be UTF-8 (see [enc2utf8()]).
+#' Strings are written as UTF-8: those marked latin1 are converted (see
+#' [enc2utf8()]).
 #'
 #' Other classes, such as `POSIXlt`, `difftime` or lists, are an error.
 #'
@@ -64,7 +65,9 @@
 #' time.
 #'
 #' @param data A data frame, such as one `read_dta()` returned.
-#' @param file Path to write.
+#' @param file Path to write. The file is written beside it and renamed
+#'   over it once whole, so a failed write leaves any file already there;
+#'   a link is followed to the file it points to.
 #' @return `file`, invisibly.
 #' @seealso [read_dta()] to read it back.
 #' @examples
@@ -159,6 +162,12 @@ written_column <- function(x, name) {
     format <- format %||% "%tc"
     labels <- NULL
   } else if (is.character(x)) {
+    # The writer takes each string's bytes as UTF-8, so a string marked
+    # latin1 (or native, in a locale that is not UTF-8) is converted
+    # first: else "\u00c3\u00a9" in latin1, whose bytes are also UTF-8, would
+    # be written as "\u00e9". A column read_dta packed is UTF-8 already and
+    # stays packed (converting it would make every string).
+    if (.Call(C_dta_packed_state, x)[[1]] < 0) x <- enc2utf8(x)
     storage <- "str"
     labels <- NULL
   } else if (is.numeric(x) || is.logical(x)) {
