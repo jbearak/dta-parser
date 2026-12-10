@@ -51,13 +51,18 @@ export function formatValue(cell: Cell, format: string, labels?: ValueLabels): s
   }
   const key = typeof cell === "object" && cell !== null && "missing" in cell ? cell : typeof cell === "number" ? cell : undefined;
   if (labels && key !== undefined) {
-    if (labels.has(key)) return labels.get(key)!;
-    // A missing value that is not the same object as the map's key (the
-    // two were copied apart, by postMessage say, or come from another
-    // bundle of the package): match it by name.
-    if (typeof key === "object") {
-      const own = byName(labels).get(key.missing);
-      if (own !== undefined) return labels.get(own)!;
+    // Labels that are not a Map are passed over: formatValue never throws.
+    try {
+      if (labels.has(key)) return String(labels.get(key));
+      // A missing value that is not the same object as the map's key (the
+      // two were copied apart, by postMessage say, or come from another
+      // bundle of the package): match it by name.
+      if (typeof key === "object") {
+        const own = byName(labels).get(key.missing);
+        if (own !== undefined) return String(labels.get(own));
+      }
+    } catch {
+      // Formatted as if unlabelled.
     }
   }
   if (typeof cell === "string") return cell;
@@ -66,7 +71,7 @@ export function formatValue(cell: Cell, format: string, labels?: ValueLabels): s
   // as missing, since formatValue never throws.
   if (typeof cell !== "number") {
     const name = (cell as { missing?: unknown } | null | undefined)?.missing;
-    return typeof name === "string" ? name : ".";
+    return typeof name === "string" && /^\.[a-z]?$/.test(name) ? name : ".";
   }
   if (!Number.isFinite(cell)) return ".";
   try {

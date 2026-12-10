@@ -50,4 +50,8 @@ test("rows that are not a list, and an unknown strings option, are DTA_INVALID",
   assert.throws(() => r.readRows(0, 1, new Array(1)), (e) => e.code === "DTA_OUT_OF_RANGE");
   assert.throws(() => r.readColumns(new Array(1), { count: 0 }), (e) => e.code === "DTA_OUT_OF_RANGE");
   assert.throws(() => r.readRowsAt([0], new Array(1)), (e) => e.code === "DTA_OUT_OF_RANGE");
+  // Not lists of columns: Array.from(5) is empty, so these read nothing.
+  assert.throws(() => r.readColumns(5), (e) => e.code === "DTA_INVALID");
+  assert.throws(() => r.readColumns(null), (e) => e.code === "DTA_INVALID");
+  assert.throws(() => r.readRowsAt([0], 5), (e) => e.code === "DTA_INVALID");
 });

@@ -420,7 +420,7 @@ export class DtaReader implements TableReader {
   /** The one implementation of the three forms above. */
   readColumns(columns: readonly (number | string)[], range: ReadRange = {}): (Column | DictionaryColumn)[] {
     // Array.from, not map, which skips holes and leaves them in the result.
-    const indices = Array.from(columns, (c) => this.index(c));
+    const indices = columnIndices(columns, (c) => this.index(c));
     const start = range.start ?? 0;
     const count = range.count ?? this.info.nobs - start;
     if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 0 || start > this.info.nobs || count > this.info.nobs - start) {
@@ -634,7 +634,7 @@ export class DtaReader implements TableReader {
     if (!Array.isArray(rows) && !(ArrayBuffer.isView(rows) && !(rows instanceof DataView))) {
       throw dtaError("DTA_INVALID", `rows must be an array of row numbers, not ${describeArg(rows)}`, undefined, TypeError);
     }
-    const indices = Array.from(columns ?? this.variables.map((_, i) => i), (c) => this.index(c));
+    const indices = columnIndices(columns ?? this.variables.map((_, i) => i), (c) => this.index(c));
     // Each checked as it is taken: Float64Array.from reads null as row 0.
     const at = Float64Array.from(rows, (r, i) => {
       if (!Number.isInteger(r) || r < 0 || r >= this.info.nobs) {
@@ -831,12 +831,15 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   });
   for (const [name, labels] of Object.entries(data.valueLabels ?? {})) {
     field(name, "a value label set name");
-    // A Map from any realm: a plain object has no keys() of its own.
-    if (!isObject(labels) || typeof labels.keys !== "function" || typeof labels.values !== "function") {
+    // A Map from any realm; Map's own entries() refuses anything else.
+    let entries: [unknown, unknown][] = [];
+    try {
+      entries = [...Map.prototype.entries.call(labels)];
+    } catch {
       invalid(`value label set ${name} must be a Map`, labels);
     }
-    const keys = [...labels.keys()];
-    const labelTexts = [...labels.values()];
+    const keys = entries.map((e) => e[0]) as (number | Missing | null)[];
+    const labelTexts = entries.map((e) => e[1]) as string[];
     if (!labelTexts.every((t) => typeof t === "string")) {
       throw dtaError("DTA_INVALID", `value label set ${name} has a label that is not a string`, undefined, TypeError);
     }
@@ -906,6 +909,17 @@ function untaggedNaNs(name: string, values: ArrayLike<unknown>, missing: Uint8Ar
       );
     }
   }
+}
+
+/**
+ * The indices of the columns asked for: an array, each of its places
+ * (holes too, which map skips) looked up by `index`.
+ */
+function columnIndices(columns: readonly (number | string)[], index: (c: number | string) => number): number[] {
+  if (!Array.isArray(columns)) {
+    throw dtaError("DTA_INVALID", `columns must be an array of indices or names, not ${describeArg(columns)}`, undefined, TypeError);
+  }
+  return Array.from(columns, index);
 }
 
 const isObject = (x: unknown): x is object => typeof x === "object" && x !== null;

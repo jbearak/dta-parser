@@ -128,7 +128,6 @@ save_dta <- function(data, file) {
   notes <- enc2utf8(notes)
   chars <- with_factor_marks(kept_characteristics(attr(data, "characteristics", exact = TRUE), names(data)), data, cols)
   chars <- lapply(c("variable", "name", "value"), function(n) enc2utf8(as.character(chars[[n]])))
-  if (anyNA(unlist(chars))) stop("save_dta: a characteristic's variable, name or value is NA")
   keys <- kept_sort_order(attr(data, "sort_order", exact = TRUE), names(data))
   timestamp <- one_text(attr(data, "timestamp", exact = TRUE) %||% stata_timestamp(Sys.time()), "the timestamp")
   spec <- list(
@@ -261,6 +260,11 @@ kept_characteristics <- function(chars, names) {
   if (is.null(chars)) return(NULL)
   if (!is.data.frame(chars) || !all(c("variable", "name", "value") %in% names(chars))) {
     stop("characteristics must be a data frame with columns variable, name and value")
+  }
+  # Before the filter, which drops a row whose variable is NA; the writer
+  # would take an NA name or value as "".
+  if (anyNA(chars$variable) || anyNA(chars$name) || anyNA(chars$value)) {
+    stop("save_dta: a characteristic's variable, name or value is NA")
   }
   note <- chars$variable == "_dta" & grepl("^note[0-9]+$", chars$name)
   chars <- chars[chars$variable %in% c("_dta", names) & !note, c("variable", "name", "value"), drop = FALSE]

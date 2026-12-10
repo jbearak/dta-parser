@@ -29,20 +29,23 @@ so. The error suggests `skip` and `n_max`.
 `readRowsAt(5)` read no rows, since `Float64Array.from(5)` is empty; a
 list of rows must now be an array or typed array. A `strings` option
 other than `"plain"` or `"dictionary"` read plain strings; it is now
-`DTA_INVALID`. A hole in the columns asked for is `DTA_OUT_OF_RANGE`, as
-any other unknown column is: `map` skipped it.
+`DTA_INVALID`. Columns asked for must be an array: `readColumns(5)` read
+none. A hole in that array is `DTA_OUT_OF_RANGE`, as any other unknown
+column is: `map` skipped it.
 
 **`openDta()` takes only a `Uint8Array`.** `null` gave an uncoded
 `TypeError`, and an array or a string gave `DTA_IO` at byte 0.
 
 **`formatValue()` does not throw.** `null`, `undefined` or an object
-that is not a missing value show as `.`.
+that is not a missing value show as `.`, and labels that are not a `Map`
+are passed over.
 
 ## Writing
 
 **`writeDta()` checks the shape of what it is given.** A name, label,
 format or note that is not a string, notes or a sort order that is not
-an array, a value label set that is not a `Map`, and a variable or
+an array, a value label set that is not a `Map` (a `Set` was written as
+an empty set), and a variable or
 characteristic that is `null` or a hole each gave an uncoded
 `TypeError` from inside the writer. Each is now `DTA_INVALID`. A string
 `sortedBy` was read as the list of its characters. `null` for an
@@ -83,6 +86,12 @@ refused the pair. They are now one code, so giving both is an error.
   missing value swapped in for an unrelated key at the same size is not
   seen until the map changes again. Looking again on each miss would
   rescan a large map for every unlabelled `.a`.
+- Column objects (`{ kind: "number" }` and the like) whose arrays are
+  missing, a `null` range or options object, and `type: null` on a
+  string variable still give uncoded errors or `DTA_INVALID` as before.
+  Typed callers cannot pass them.
+- A characteristic value that is a one-row matrix of several texts is
+  written as its first.
 - `dibble()` gives a whole-number column `long` storage and a `Date`
   column `%td` with `long` storage, so `.Machine$integer.max` or a
   fractional day is an error on save. It is an error, not a change, and
