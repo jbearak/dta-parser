@@ -370,6 +370,23 @@ test_that("a path that is not UTF-8 names its own file, not the one its lossy te
   expect_identical(readBin(other, "raw", file.size(other)), before)
 })
 
+test_that("in the C locale, a path's bytes are not converted to UTF-8 text", {
+  skip_on_os("windows")
+  dir <- tempfile()
+  dir.create(dir)
+  # R's UTF-8 text for the byte e9 in the C locale is "<e9>".
+  out <- fresh_r(c(
+    'invisible(Sys.setlocale("LC_ALL", "C"))',
+    sprintf('setwd("%s")', dir),
+    'bad <- rawToChar(as.raw(c(0x61, 0xe9, 0x2e, 0x64, 0x74, 0x61)))',
+    'try(dtaparser::save_dta(data.frame(x = 2), bad), silent = TRUE)',
+    'try(dtaparser::read_meta(bad), silent = TRUE)',
+    'cat("done\\n")'
+  ))
+  expect_true("done" %in% out)
+  expect_false(file.exists(file.path(dir, "a<e9>.dta")))
+})
+
 test_that("factors of one label set share their levels", {
   # Each column got its own copy, costing columns times labels.
   f <- factor(c("a", "b", "a"), levels = c("a", "b", "c"))

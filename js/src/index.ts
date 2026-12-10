@@ -627,13 +627,13 @@ export class DtaReader implements TableReader {
    */
   readRowsAt(rows: readonly number[], columns?: readonly (number | string)[]): Cell[][] {
     const indices = (columns ?? this.variables.map((_, i) => i)).map((c) => this.index(c));
-    // Each checked before Float64Array.from, which reads null as row 0.
-    for (const r of rows) {
+    // Each checked as it is taken: Float64Array.from reads null as row 0.
+    const at = Float64Array.from(rows, (r) => {
       if (!Number.isInteger(r) || r < 0 || r >= this.info.nobs) {
         throw dtaError("DTA_OUT_OF_RANGE", `row ${r} is outside 0 to ${this.info.nobs - 1}`, undefined, RangeError);
       }
-    }
-    const at = Float64Array.from(rows);
+      return r;
+    });
     const cols = this.gather(indices, at.length, {}, (handle, done, n, flags, cap) =>
       wasm.readAt(handle, indices, at.subarray(done, done + n), flags, cap),
     );

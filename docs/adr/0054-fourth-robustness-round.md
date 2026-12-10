@@ -10,8 +10,9 @@ hang.
 **A path whose bytes are not UTF-8 names its own file.** R handed the
 path to Rust as lossy text, so `a\xe9.dta` became `a�.dta`:
 `save_dta()` replaced that other file, and a second save to `a\xe8.dta`
-replaced it again. The path now goes to the file system as its bytes,
-on Unix. `writeDtaFile()` read a link's target as UTF-8 the same way
+replaced it again. In the C locale, R's conversion to UTF-8 wrote
+`a\xe9.dta` as `a<e9>.dta`. On Unix the path now goes to the file
+system as its native bytes. `writeDtaFile()` read a link's target as UTF-8 the same way
 and replaced the file its decoded name pointed to; a target that is not
 UTF-8 is now `DTA_IO`.
 
