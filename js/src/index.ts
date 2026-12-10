@@ -490,13 +490,14 @@ export class DtaReader implements TableReader {
               // substring each; binary strLs (mode 3) come apart.
               const text = utf8.decode(wasm.part(handle, k, 0, "u8"));
               const isBinary = wasm.part(handle, k, 7, "u8").slice();
-              const binary = isBinary.length ? wasm.part(handle, k, 8, "u8").slice() : undefined;
-              const binaryEnds = isBinary.length ? wasm.part(handle, k, 9, "u32").slice() : undefined;
+              // Each binary value copied once, from the column's bytes.
+              const ranges = isBinary.length ? wasm.part(handle, k, 9, "u32").slice() : undefined;
+              const bytes = isBinary.length ? wasm.part(handle, k, 8, "u8") : undefined;
               let from = 0;
               let b = 0;
               for (let i = 0; i < fresh.length; i++) {
                 if (isBinary[i]) {
-                  values.push(binary!.subarray(b === 0 ? 0 : binaryEnds![b - 1], binaryEnds![b]));
+                  values.push(bytes!.slice(ranges![2 * b], ranges![2 * b + 1]));
                   b++;
                   continue;
                 }

@@ -51,7 +51,7 @@ export function writeDtaFile(path: string, data: WriteDataset): void {
     if (!stat.isFile()) return writeInPlace(dest, data);
     // A file one may not write stays an error, as when it was opened
     // for writing, though the directory may take a new one.
-    fs.closeSync(fs.openSync(dest, "r+"));
+    fs.closeSync(fs.openSync(dest, fs.constants.O_WRONLY));
     mode = stat.mode & 0o7777;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
@@ -124,7 +124,11 @@ function stagingFile(dest: string, replacing: boolean): { fd: number; staged: st
   const dir = nodePath.dirname(dest);
   for (let i = 0; i < 100; i++) {
     // Short, so it fits wherever the destination's own name does.
-    const staged = nodePath.join(dir, `.dta-${process.pid}-${staging++}.tmp`);
+    // Not path.join, which would resolve `..` before the links do; and
+    // never the destination's own name.
+    const name = `.dta-${process.pid}-${staging++}.tmp`;
+    if (name === nodePath.basename(dest)) continue;
+    const staged = `${dir}${nodePath.sep}${name}`;
     try {
       return { fd: fs.openSync(staged, "wx", replacing ? 0o600 : 0o666), staged };
     } catch (e) {

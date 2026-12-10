@@ -7,6 +7,8 @@
 /// Rows a column must have shown before the half-distinct rule applies
 /// (ADR 0011).
 const MIN_ROWS: u64 = 65_536;
+use std::collections::HashMap;
+
 /// A strL id with no code yet (`Dict::by_id`).
 const NO_CODE: u32 = u32::MAX;
 /// Most bytes of distinct values a dictionary holds.
@@ -80,6 +82,9 @@ pub struct Dict {
     /// Indexed by id (ids are dense, one per strL in the file, so this
     /// takes four bytes a strL at most); `NO_CODE` where none is yet.
     by_id: Vec<u32>,
+    /// `by_id` as a map instead, once an id is too far past the rows
+    /// seen for a vector up to it to stay in proportion to them.
+    by_id_map: Option<HashMap<u64, u32>>,
     /// A strL column whose values outgrew the dictionary, or that holds a
     /// binary strL: it codes each strL by id alone, no longer by text
     /// (`code_ids`).
@@ -92,8 +97,9 @@ pub struct Dict {
 #[derive(Default)]
 pub struct Binary {
     pub new_binary: Vec<u8>,
-    pub binary_bytes: Vec<u8>,
-    pub binary_ends: Vec<u32>,
+    /// Where each binary value is in the call's column bytes: start and
+    /// end, so JavaScript copies it from there.
+    pub binary_ranges: Vec<u32>,
 }
 
 /// What a call hands JavaScript for one string column.
@@ -104,8 +110,8 @@ pub enum Strings {
     /// (`Dict::code_ids`): then two codes may share a text. A strL column
     /// may have binary values among the new ones: `new_binary` then
     /// marks them (1 a value; empty when none is), and they are not in
-    /// `new_bytes` but end to end in `binary_bytes`, with cumulative ends
-    /// in `binary_ends`; they add nothing to the UTF-16 ends.
+    /// `new_bytes` but at `binary_ranges` in the column's own bytes; they
+    /// add nothing to the UTF-16 ends.
     Coded { codes: Vec<u32>, new_bytes: Vec<u8>, new_utf16: Vec<u32>, distinct: bool, binary: Binary },
     /// Every row: text bytes with cumulative UTF-16 ends. With binary
     /// rows, `text` is a copy of the text rows alone; JavaScript takes
@@ -218,6 +224,47 @@ impl Dict {
         Some((codes, new_bytes, new_utf16))
     }
 
+    /// The code of strL `id` in this read, if met (`Some(None)` if not);
+    /// None when memory is short.
+    fn id_code(&mut self, id: u64) -> Option<Option<u32>> {
+        if let Some(map) = &self.by_id_map {
+            return Some(map.get(&id).copied());
+        }
+        // Ids are dense, so a vector serves while it stays within a few
+        // words of each row seen; past that, a map.
+        let slot = usize::try_from(id).ok()?;
+        if slot >= self.by_id.len() {
+            let most = (self.rows as usize).saturating_mul(8).saturating_add(4096);
+            if slot >= most {
+                let mut map = HashMap::new();
+                map.try_reserve(self.by_id.iter().filter(|&&c| c != NO_CODE).count() + 1).ok()?;
+                map.extend(self.by_id.iter().enumerate().filter(|(_, &c)| c != NO_CODE).map(|(i, &c)| (i as u64, c)));
+                self.by_id = Vec::new();
+                self.by_id_map = Some(map);
+                return Some(None);
+            }
+            self.by_id.try_reserve(slot + 1 - self.by_id.len()).ok()?;
+            self.by_id.resize(slot + 1, NO_CODE);
+        }
+        Some(match self.by_id[slot] {
+            NO_CODE => None,
+            code => Some(code),
+        })
+    }
+
+    /// Record `code` for strL `id`; None when memory is short.
+    fn set_id_code(&mut self, id: u64, code: u32) -> Option<()> {
+        match &mut self.by_id_map {
+            Some(map) => {
+                map.try_reserve(1).ok()?;
+                map.insert(id, code);
+            }
+            // `id_code` made room for it.
+            None => self.by_id[usize::try_from(id).ok()?] = code,
+        }
+        Some(())
+    }
+
     /// `code_ids` for a strL column read with ids, else `code` (whose
     /// values are always distinct).
     pub fn code_or_ids(&mut self, bytes: &[u8], ends: &[usize], binary: &[bool], ids: &[u64]) -> Option<Strings> {
@@ -251,15 +298,7 @@ impl Dict {
             self.rows += 1;
             let is_binary = binary.get(i).copied().unwrap_or(false);
             let id = ids.get(i).copied().unwrap_or(0) & !dta::SKIPPED;
-            let slot = usize::try_from(id).ok()?;
-            if slot >= self.by_id.len() {
-                self.by_id.try_reserve(slot + 1 - self.by_id.len()).ok()?;
-                self.by_id.resize(slot + 1, NO_CODE);
-            }
-            let code = match self.by_id[slot] {
-                NO_CODE => None,
-                code => Some(code),
-            };
+            let code = self.id_code(id)?;
             let code = match code {
                 Some(code) => code,
                 None => {
@@ -287,10 +326,9 @@ impl Dict {
                                 bin.new_binary.push(is_binary as u8);
                             }
                             if is_binary {
-                                bin.binary_bytes.try_reserve(value.len()).ok()?;
-                                bin.binary_bytes.extend_from_slice(value);
-                                bin.binary_ends.try_reserve(1).ok()?;
-                                bin.binary_ends.push(u32::try_from(bin.binary_bytes.len()).ok()?);
+                                bin.binary_ranges.try_reserve(2).ok()?;
+                                bin.binary_ranges.push(u32::try_from(start).ok()?);
+                                bin.binary_ranges.push(u32::try_from(end).ok()?);
                             } else {
                                 new_bytes.try_reserve(value.len()).ok()?;
                                 new_bytes.extend_from_slice(value);
@@ -300,7 +338,7 @@ impl Dict {
                             code
                         }
                     };
-                    self.by_id[slot] = code;
+                    self.set_id_code(id, code)?;
                     code
                 }
             };

@@ -337,7 +337,8 @@ const STRING_LIMIT: usize = (1 << 29) - 24;
 /// the new text values' bytes, 1 the new values' cumulative UTF-16 ends,
 /// 5 the codes (u32, one per row); for a strL column with new binary
 /// values, 7 a flag per new value (u8, 1 for binary; empty when none
-/// is), 8 the binary values' bytes and 9 their cumulative ends (u32).
+/// is), 8 the column's bytes and 9 each binary value's start and end in
+/// them (u32 pairs).
 /// Previews (plain): 6 the stored lengths (u32, one
 /// per row). Returns a pointer; `dta_result_len` gives the element count.
 #[no_mangle]
@@ -363,8 +364,8 @@ pub extern "C" fn dta_column_part(h: u32, k: usize, part: u32) -> *const u8 {
             (_, Some(Strings::Coded { new_utf16, .. }), 1) => (new_utf16.as_ptr() as *const u8, new_utf16.len()),
             (_, Some(Strings::Coded { codes, .. }), 5) => (codes.as_ptr() as *const u8, codes.len()),
             (_, Some(Strings::Coded { binary, .. }), 7) => (binary.new_binary.as_ptr(), binary.new_binary.len()),
-            (_, Some(Strings::Coded { binary, .. }), 8) => (binary.binary_bytes.as_ptr(), binary.binary_bytes.len()),
-            (_, Some(Strings::Coded { binary, .. }), 9) => (binary.binary_ends.as_ptr() as *const u8, binary.binary_ends.len()),
+            (Column::Strings { bytes, .. }, Some(Strings::Coded { .. }), 8) => (bytes.as_ptr(), bytes.len()),
+            (_, Some(Strings::Coded { binary, .. }), 9) => (binary.binary_ranges.as_ptr() as *const u8, binary.binary_ranges.len()),
             (Column::Strings { .. }, Some(_), 6) => {
                 let stored = handle.reader.stored_lengths(k);
                 (stored.as_ptr() as *const u8, stored.len())

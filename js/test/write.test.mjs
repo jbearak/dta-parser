@@ -309,12 +309,21 @@ test("writeDtaFile follows a link as the filesystem does, and leaves a read-only
   // path.join resolved alias/.. to the link's own directory; the
   // filesystem resolves it through alias.
   const dir = mkdtempSync(join(tmpdir(), "dta-"));
+  // inner exists only under real, so a file staged in dir/inner fails.
   mkdirSync(join(dir, "real", "sub"), { recursive: true });
+  mkdirSync(join(dir, "real", "inner"));
   symlinkSync("real/sub", join(dir, "alias"));
-  symlinkSync("alias/../t.dta", join(dir, "out.dta"));
+  symlinkSync("alias/../inner/t.dta", join(dir, "out.dta"));
   writeDtaFile(join(dir, "out.dta"), { variables: [{ name: "x", values: [2] }] });
-  assert.deepEqual(openDtaFile(join(dir, "real", "t.dta")).readColumns(["x"])[0].values, Float64Array.of(2));
-  assert.equal(existsSync(join(dir, "t.dta")), false);
+  assert.deepEqual(openDtaFile(join(dir, "real", "inner", "t.dta")).readColumns(["x"])[0].values, Float64Array.of(2));
+  assert.equal(existsSync(join(dir, "inner")), false);
+  // A file one may write but not read is written.
+  const wo = join(dir, "wo.dta");
+  writeFileSync(wo, "old");
+  chmodSync(wo, 0o222);
+  writeDtaFile(wo, { variables: [{ name: "x", values: [1] }] });
+  chmodSync(wo, 0o644);
+  assert.deepEqual(openDtaFile(wo).readColumns(["x"])[0].values, Float64Array.of(1));
   const ro = join(dir, "ro.dta");
   writeFileSync(ro, "keep");
   chmodSync(ro, 0o444);

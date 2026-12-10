@@ -332,3 +332,24 @@ test("a large text strL that fits once but not twice is DTA_TOO_LARGE, not a tra
   r.close();
   survivorReads();
 });
+
+test("reading the last row of many strL columns takes room for that row, not for every strL", { skip }, () => {
+  // Each column sized a vector by the highest strL id it met: one row of
+  // 224 columns of a 4.9 MB file asked for over 200 MB.
+  const rows = 1100;
+  const variables = Array.from({ length: 224 }, (_, c) => ({ name: `s${c}`, type: "strL", values: Array.from({ length: rows }, (_, i) => `${c}-${i}`) }));
+  const r = capped.openDta(ordinary.writeDta({ variables }));
+  const got = r.readColumns(variables.map((v) => v.name), { start: rows - 1 });
+  assert.deepEqual(got.map((c) => c.values[0]), variables.map((_, c) => `${c}-${rows - 1}`));
+  r.close();
+  survivorReads();
+});
+
+test("a large binary strL that fits once is read, not copied twice", { skip }, () => {
+  const big = new Uint8Array(38 << 20).fill(7);
+  const r = capped.openDta(ordinary.writeDta({ variables: [{ name: "l", type: "strL", values: [big] }] }));
+  const [l] = r.readColumns(["l"]);
+  assert.equal(l.values[0].length, big.length);
+  r.close();
+  survivorReads();
+});

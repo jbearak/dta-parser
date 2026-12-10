@@ -85,7 +85,12 @@ fn staging_file(dest: &Path, existing: Option<&fs::Permissions>) -> io::Result<(
     for _ in 0..100 {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         // Short, so it fits wherever the destination's own name does.
-        let staged = dir.join(format!(".dta-{}-{n}.tmp", std::process::id()));
+        let name = format!(".dta-{}-{n}.tmp", std::process::id());
+        // Never the destination's own name.
+        if dest.file_name().is_some_and(|f| f == name.as_str()) {
+            continue;
+        }
+        let staged = dir.join(name);
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]

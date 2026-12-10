@@ -147,12 +147,14 @@ fn a_link_is_followed_as_the_filesystem_does_and_a_read_only_file_stays_unwritte
     use std::os::unix::fs::{symlink, PermissionsExt};
     let d = dir("dotdot");
     // alias -> real/sub, so alias/.. is real, not d.
+    // inner exists only under real, so a file staged in d/inner fails.
     fs::create_dir_all(d.join("real/sub")).unwrap();
+    fs::create_dir_all(d.join("real/inner")).unwrap();
     symlink("real/sub", d.join("alias")).unwrap();
-    symlink("alias/../t.dta", d.join("out.dta")).unwrap();
+    symlink("alias/../inner/t.dta", d.join("out.dta")).unwrap();
     write_file(d.join("out.dta"), &dataset(&[2.0], &["x"]), &WriteOptions::default()).unwrap();
-    assert_eq!(first_value(&d.join("real/t.dta")), 2.0);
-    assert!(!d.join("t.dta").exists());
+    assert_eq!(first_value(&d.join("real/inner/t.dta")), 2.0);
+    assert!(!d.join("inner").exists());
     // A file one may not write, in a directory one may.
     let ro = d.join("ro.dta");
     fs::write(&ro, b"keep").unwrap();
