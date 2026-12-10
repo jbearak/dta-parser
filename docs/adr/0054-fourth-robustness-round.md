@@ -12,7 +12,9 @@ path to Rust as lossy text, so `a\xe9.dta` became `a�.dta`:
 `save_dta()` replaced that other file, and a second save to `a\xe8.dta`
 replaced it again. In the C locale, R's conversion to UTF-8 wrote
 `a\xe9.dta` as `a<e9>.dta`. On Unix the path now goes to the file
-system as its native bytes. `writeDtaFile()` read a link's target as UTF-8 the same way
+system as its native bytes. A path marked UTF-8 that the locale cannot
+spell, such as `aé.dta` in the C locale, is an error: its native text
+would be `a<U+00E9>.dta`, another file. `writeDtaFile()` read a link's target as UTF-8 the same way
 and replaced the file its decoded name pointed to; a target that is not
 UTF-8 is now `DTA_IO`.
 

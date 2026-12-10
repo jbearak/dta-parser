@@ -32,7 +32,7 @@ test("rows in any order, with repeats, match readRows", () => {
 test("rows outside the file are DTA_OUT_OF_RANGE", () => {
   const r = openDta(bytes);
   // null, true and "1" were read as rows 0, 1 and 1.
-  for (const bad of [-1, N, 1.5, NaN, null, true, "1", undefined]) {
+  for (const bad of [-1, N, 1.5, NaN, null, true, "1", undefined, Symbol("r")]) {
     assert.throws(() => r.readRowsAt([0, bad]), (e) => e instanceof RangeError && e.code === "DTA_OUT_OF_RANGE");
   }
   assert.equal(r.readRowsAt([N - 1])[0][0], (N - 1) * 1.5);

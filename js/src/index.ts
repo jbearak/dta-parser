@@ -628,9 +628,11 @@ export class DtaReader implements TableReader {
   readRowsAt(rows: readonly number[], columns?: readonly (number | string)[]): Cell[][] {
     const indices = (columns ?? this.variables.map((_, i) => i)).map((c) => this.index(c));
     // Each checked as it is taken: Float64Array.from reads null as row 0.
-    const at = Float64Array.from(rows, (r) => {
+    const at = Float64Array.from(rows, (r, i) => {
       if (!Number.isInteger(r) || r < 0 || r >= this.info.nobs) {
-        throw dtaError("DTA_OUT_OF_RANGE", `row ${r} is outside 0 to ${this.info.nobs - 1}`, undefined, RangeError);
+        // A Symbol cannot be put in a message.
+        const shown = typeof r === "number" ? `row ${r}` : `row ${i} of the list (a ${typeof r})`;
+        throw dtaError("DTA_OUT_OF_RANGE", `${shown} is outside 0 to ${this.info.nobs - 1}`, undefined, RangeError);
       }
       return r;
     });

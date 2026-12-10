@@ -381,10 +381,21 @@ test_that("in the C locale, a path's bytes are not converted to UTF-8 text", {
     'bad <- rawToChar(as.raw(c(0x61, 0xe9, 0x2e, 0x64, 0x74, 0x61)))',
     'try(dtaparser::save_dta(data.frame(x = 2), bad), silent = TRUE)',
     'try(dtaparser::read_meta(bad), silent = TRUE)',
+    # A path marked UTF-8 that the locale cannot spell is refused, not
+    # written as "a<U+00E9>.dta".
+    'dtaparser::save_dta(data.frame(x = 1), "a<U+00E9>.dta")',
+    'before <- readBin("a<U+00E9>.dta", "raw", 1e4)',
+    'marked <- rawToChar(as.raw(c(0x61, 0xc3, 0xa9, 0x2e, 0x64, 0x74, 0x61)))',
+    'Encoding(marked) <- "UTF-8"',
+    'r <- try(dtaparser::save_dta(data.frame(x = 2), marked), silent = TRUE)',
+    'cat(if (inherits(r, "try-error")) "refused" else "written", "\\n")',
+    'cat(if (identical(readBin("a<U+00E9>.dta", "raw", 1e4), before)) "kept" else "replaced", "\\n")',
     'cat("done\\n")'
   ))
   expect_true("done" %in% out)
   expect_false(file.exists(file.path(dir, "a<e9>.dta")))
+  expect_true(any(grepl("refused", out)))
+  expect_true(any(grepl("kept", out)))
 })
 
 test_that("factors of one label set share their levels", {

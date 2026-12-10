@@ -214,10 +214,20 @@ static const char *string_arg(SEXP x, const char *what) {
 // Windows, where Rust converts it to UTF-16.
 static const char *path_arg(SEXP x) {
   string_arg(x, "file");
+  SEXP s = STRING_ELT(x, 0);
 #ifdef _WIN32
-  return Rf_translateCharUTF8(STRING_ELT(x, 0));
+  return Rf_translateCharUTF8(s);
 #else
-  return Rf_translateChar(STRING_ELT(x, 0));
+  const char *p = Rf_translateChar(s);
+  // A marked path the locale cannot spell comes back with <U+00E9> and
+  // the like in its place, which names another file: refuse it.
+  if (Rf_getCharCE(s) != CE_NATIVE && strcmp(p, CHAR(s)) != 0) {
+    SEXP back = PROTECT(Rf_mkCharCE(p, CE_NATIVE));
+    int same = strcmp(Rf_translateCharUTF8(back), Rf_translateCharUTF8(s)) == 0;
+    UNPROTECT(1);
+    if (!same) Rf_error("the file's path cannot be written in this locale's encoding");
+  }
+  return p;
 #endif
 }
 
