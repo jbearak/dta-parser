@@ -1270,6 +1270,9 @@ pub unsafe extern "C" fn dtaparser_write(
 ) -> c_int {
     let path = c_str(path).unwrap_or_default();
     guard(err, err_len, || {
+        if Rf_xlength(spec) < 13 {
+            return Err(Fail::Message("internal: the write spec is too short".into()));
+        }
         let elt = |i: isize| unsafe { VECTOR_ELT(spec, i) };
         let (columns, names, storage, formats, labels, label_sets) = (elt(0), elt(1), elt(2), elt(3), elt(4), elt(5));
         let (sets, data_label, timestamp, notes) = (elt(6), elt(7), elt(8), elt(9));
@@ -1278,9 +1281,9 @@ pub unsafe extern "C" fn dtaparser_write(
         let storage = r_strings(storage)?;
         let (formats, labels, label_sets) = (r_strings(formats)?, r_strings(labels)?, r_strings(label_sets)?);
         // nrow(data): a data frame of no columns has rows too.
-        let nobs = *REAL(rows);
-        if !(nobs >= 0.0 && nobs.fract() == 0.0) {
-            return Err(Fail::Message("internal: the row count is not a count".into()));
+        let nobs = if TYPEOF(rows) == REALSXP && Rf_xlength(rows) == 1 { *REAL(rows) } else { f64::NAN };
+        if !(nobs >= 0.0 && nobs.fract() == 0.0 && nobs < 2f64.powi(53)) {
+            return Err(Fail::Message("the data frame's row count is not a count".into()));
         }
         let nobs = nobs as usize;
 

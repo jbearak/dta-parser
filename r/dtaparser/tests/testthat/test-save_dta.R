@@ -304,6 +304,10 @@ test_that("a data frame of no columns keeps its rows", {
   # The row count came from the first column, so 0 here.
   back <- read_dta(saved(data.frame(row.names = 1:3)))
   expect_identical(dim(back), c(3L, 0L))
+  # A data frame class whose dim() says nothing is an error, not a crash.
+  registerS3method("dim", "dtaparser_test_nodim", function(x) NULL)
+  odd <- structure(data.frame(a = 1), class = c("dtaparser_test_nodim", "data.frame"))
+  expect_error(save_dta(odd, tempfile(fileext = ".dta")), "row count")
 })
 
 test_that("columns sharing a label set must agree on .a to .z too", {

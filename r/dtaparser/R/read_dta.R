@@ -282,7 +282,8 @@ labelled_factor <- function(x, integer) {
   labels <- attr(x, "labels", exact = TRUE)
   labels <- labels[!is.na(labels)]
   values <- sort(unique(c(unname(labels), as.double(unique(x[!is.na(x)])))))
-  text <- if (integer) as.character(as.integer(values)) else as.character(values)
+  # %.0f, not as.integer(): a long can hold -2,147,483,648, R's NA.
+  text <- if (integer) sprintf("%.0f", values) else as.character(values)
   text[match(labels, values)] <- names(labels)
   levels <- unique(text)
   out <- match(text, levels)[match(x, values)]

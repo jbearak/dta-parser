@@ -253,6 +253,14 @@ test_that("a long of -2,147,483,648 is read as that number, not NA", {
   if (requireNamespace("haven", quietly = TRUE)) {
     expect_identical(as.double(haven::read_dta(path)$x), x)
   }
+  # As a factor's level too, not an NA level with a warning.
+  save_dta(data.frame(x = with_labels(c(-5L, 5L), c(five = 5))), path)
+  raw <- readBin(path, "raw", file.size(path))
+  at <- grepRaw("<data>", raw, fixed = TRUE) + 6
+  raw[at + 0:3] <- as.raw(c(0, 0, 0, 0x80))
+  writeBin(raw, path)
+  expect_no_warning(f <- read_dta(path, factors = TRUE)$x)
+  expect_identical(as.character(f), c("-2147483648", "five"))
 })
 
 test_that("a binary strL is refused before rows repeating it are copied", {
