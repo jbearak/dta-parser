@@ -76,7 +76,7 @@ refused the pair. They are now one code, so giving both is an error.
   the writers take that name as given. Files hold such names, and a
   file read and written back keeps them.
 - If the module cannot make room for the last of a write's metadata,
-  the write's sink stays registered until the next write. Seen in the
+  the write's sink stays registered, and what it holds stays reachable. Seen in the
   code only.
 - `characteristics()` checks for room for four times its section on
   wasm32, which may be short for a large file before release 110 of
