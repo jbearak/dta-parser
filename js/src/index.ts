@@ -724,6 +724,11 @@ export interface WriteDataset {
 }
 
 const STORAGE = { byte: 0, int: 1, long: 2, float: 3, double: 4 } as const;
+/** A numeric storage type's code, or undefined: only STORAGE's own keys, not "constructor" and the like. */
+const storageCode = (type: string | undefined): number | undefined => {
+  const name = type ?? "double";
+  return Object.hasOwn(STORAGE, name) ? STORAGE[name as keyof typeof STORAGE] : undefined;
+};
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const isText = (x: unknown): x is string | Uint8Array => typeof x === "string" || x instanceof Uint8Array;
 
@@ -749,7 +754,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
       field(v.valueLabels, `the value label set of ${v.name}`),
     ].join("\0");
     if (v.values instanceof Float64Array) {
-      const storage = STORAGE[(v.type ?? "double") as keyof typeof STORAGE];
+      const storage = storageCode(v.type);
       if (storage === undefined) throw dtaError("DTA_INVALID", `${v.name}: a Float64Array cannot be ${v.type}`, undefined, TypeError);
       const missing = codesOf(v.values);
       untaggedNaNs(v.name, v.values, missing);
@@ -764,7 +769,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
       const binary = strL ? Uint8Array.from(values, (x) => (x instanceof Uint8Array ? 1 : 0)) : undefined;
       return { kind: "strings", meta, ...packTexts(values), binary };
     }
-    const storage = STORAGE[(v.type ?? "double") as keyof typeof STORAGE];
+    const storage = storageCode(v.type);
     if (storage === undefined) throw dtaError("DTA_INVALID", `${v.name}: unknown type ${v.type}`, undefined, TypeError);
     if (v.values.some(isText)) throw dtaError("DTA_INVALID", `${v.name} is ${v.type} but holds strings`, undefined, TypeError);
     const packed = packNumbers(v.values as readonly (number | Missing | null)[], v.name);

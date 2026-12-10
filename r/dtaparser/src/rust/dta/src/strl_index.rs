@@ -171,7 +171,7 @@ impl StrlIndex {
     /// An index exported by `to_bytes`, checked against `shape` and for
     /// consistency: the header matches, the version is known, the arrays
     /// have the stated lengths, keys strictly increase, and each payload
-    /// lies inside the strL section. Any failure is a `Corrupt` error.
+    /// lies inside the strL section, apart from every other. Any failure is a `Corrupt` error.
     pub fn from_bytes(bytes: &[u8], shape: &Shape) -> Result<StrlIndex> {
         let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap_or_default());
         let half = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap_or_default());
@@ -219,6 +219,16 @@ impl StrlIndex {
             index.keys.push(k);
             index.offsets.push(o);
             index.lens.push(l);
+        }
+        // Records never share bytes: two entries that did would let one
+        // key be read with another's checked header.
+        let mut order: Vec<usize> = Vec::new();
+        order.try_reserve_exact(n).map_err(|_| too_large())?;
+        order.extend(0..n);
+        order.sort_unstable_by_key(|&i| index.offsets[i]);
+        let (offsets, lens) = (&index.offsets, &index.lens);
+        if order.windows(2).any(|w| offsets[w[0]] == offsets[w[1]] || offsets[w[0]] + lens[w[0]] as u64 > offsets[w[1]]) {
+            return Err(mismatch("two of its entries overlap"));
         }
         index.binary.extend((0..words).map(|w| word(bits + w * 8)));
         Ok(index)
@@ -283,6 +293,16 @@ mod tests {
         let mut outside = bytes.clone();
         outside[HEAD + 24..HEAD + 32].copy_from_slice(&900u64.to_le_bytes());
         assert!(StrlIndex::from_bytes(&outside, &shape()).is_err());
+        // Two keys may not share a payload's bytes.
+        let mut shared = bytes.clone();
+        shared[HEAD + 32..HEAD + 40].copy_from_slice(&110u64.to_le_bytes());
+        assert!(StrlIndex::from_bytes(&shared, &shape()).is_err());
+        let mut overlapping = bytes.clone();
+        overlapping[HEAD + 48..HEAD + 52].copy_from_slice(&15u32.to_le_bytes());
+        assert!(StrlIndex::from_bytes(&overlapping, &shape()).is_err());
+        let mut touching = bytes.clone();
+        touching[HEAD + 48..HEAD + 52].copy_from_slice(&10u32.to_le_bytes());
+        assert!(StrlIndex::from_bytes(&touching, &shape()).is_ok());
     }
 
     use super::*;

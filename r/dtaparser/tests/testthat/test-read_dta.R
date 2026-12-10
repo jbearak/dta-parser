@@ -236,3 +236,34 @@ test_that("rows repeating strLs are coded by strL, not given a copy each", {
   expect_identical(dict[[1]], c(long_a, "c"))
   expect_identical(dict[[2]], c(0L, 0L, 1L, 1L, 0L, 1L))
 })
+
+test_that("a long of -2,147,483,648 is read as that number, not NA", {
+  # Stata's longs stop at -2,147,483,647, but a file can hold the number
+  # below, which is R's integer NA; haven reads it as the number, as
+  # @jbearak/dta-parser does. The column becomes doubles.
+  path <- tempfile(fileext = ".dta")
+  save_dta(data.frame(x = c(-5L, 5L, NA)), path)
+  raw <- readBin(path, "raw", file.size(path))
+  at <- grepRaw("<data>", raw, fixed = TRUE) + 6
+  expect_identical(raw[at + 0:3], as.raw(c(0xfb, 0xff, 0xff, 0xff)))
+  raw[at + 0:3] <- as.raw(c(0, 0, 0, 0x80))
+  writeBin(raw, path)
+  x <- read_dta(path)$x
+  expect_identical(x, c(-2147483648, 5, NA))
+  if (requireNamespace("haven", quietly = TRUE)) {
+    expect_identical(as.double(haven::read_dta(path)$x), x)
+  }
+})
+
+test_that("a binary strL is refused before rows repeating it are copied", {
+  # Binary strLs come in full on every row: a 1 MB file whose 4,000 rows
+  # point at one 1 MB binary strL took 4.3 GB before the error.
+  path <- tempfile(fileext = ".dta")
+  save_dta(data.frame(s = c(strrep("z", 3000), "a")), path)
+  raw <- readBin(path, "raw", file.size(path))
+  gso <- grepRaw("GSO", raw, fixed = TRUE)
+  expect_identical(raw[gso + 15], as.raw(130))
+  raw[gso + 15] <- as.raw(129)
+  writeBin(raw, path)
+  expect_error(read_dta(path), "s holds binary strLs")
+})

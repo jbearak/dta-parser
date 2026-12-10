@@ -43,6 +43,7 @@ extern "C" {
     // The shims in init.c; each returns 0, or 1 if R raised an error.
     fn dtaparser_alloc_elt(parent: Sexp, i: isize, kind: c_int, n: isize, out: *mut Sexp) -> c_int;
     fn dtaparser_alloc_attr(x: Sexp, name: *const c_char, kind: c_int, n: isize, out: *mut Sexp) -> c_int;
+    fn dtaparser_set_attr(x: Sexp, name: *const c_char, value: Sexp) -> c_int;
     fn dtaparser_set_strings(x: Sexp, first: isize, bytes: *const u8, ends: *const usize, n: isize) -> c_int;
     #[allow(clippy::too_many_arguments)]
     fn dtaparser_packed_elt(
@@ -434,6 +435,7 @@ fn promote(
     nobs: usize,
     var: &Variable,
     set: Option<&ValueLabelSet>,
+    shared: &mut SharedLabels,
 ) -> Res<Sexp> {
     // Rows `..first` are done: `rest` sees chunks in row order, each
     // after its worker has finished it. Nothing allocates while they
@@ -444,8 +446,30 @@ fn promote(
     for (d, &v) in dst.iter_mut().zip(src) {
         *d = if v == i32::MIN { f64::from_bits(NA_BITS) } else { v as f64 };
     }
-    set_plain_attributes(y, var, Kind::Double, set)?;
+    set_plain_attributes(y, var, Kind::Double, set, shared)?;
     Ok(y)
+}
+
+/// Each value label set's `labels` attribute, made once per read and
+/// shared by the columns it labels: a file stores a set once, and many
+/// variables naming one large set would otherwise cost a copy each.
+/// Every attribute made stays reachable from a column in the read's
+/// output (a promoted column gets it before it replaces the integers).
+#[derive(Default)]
+struct SharedLabels(HashMap<*const ValueLabelSet, Sexp>);
+
+impl SharedLabels {
+    /// Set `x`'s `labels` to `set`'s, made by `fill` (given a vector of
+    /// the set's length) the first time.
+    fn attach(&mut self, x: Sexp, set: &ValueLabelSet, fill: impl FnOnce(Sexp) -> Res<()>) -> Res<()> {
+        if let Some(&codes) = self.0.get(&(set as *const _)) {
+            return status(unsafe { dtaparser_set_attr(x, c"labels".as_ptr(), codes) });
+        }
+        let codes = alloc_attr(x, c"labels", REALSXP, set.labels.len())?;
+        fill(codes)?;
+        self.0.insert(set, codes);
+        Ok(())
+    }
 }
 
 /// Plain mode's attributes, in the order `vctrs::new_vctr()` gives them:
@@ -455,17 +479,19 @@ fn promote(
 /// the default (`plain_format`), and the class: `dtaparser_labelled` on
 /// a labelled column, which R would otherwise copy the column to set,
 /// or that of a date or datetime.
-fn set_plain_attributes(x: Sexp, var: &Variable, kind: Kind, set: Option<&ValueLabelSet>) -> Res<()> {
+fn set_plain_attributes(x: Sexp, var: &Variable, kind: Kind, set: Option<&ValueLabelSet>, shared: &mut SharedLabels) -> Res<()> {
     if let Some(set) = set {
-        let labels = code_order(&set.labels);
-        let codes = alloc_attr(x, c"labels", REALSXP, labels.len())?;
-        let values: Vec<f64> = labels.iter().map(|l| r_double(l.value, l.missing)).collect();
-        unsafe { std::slice::from_raw_parts_mut(REAL(codes), values.len()) }.copy_from_slice(&values);
-        // An empty set's codes have no names, as R's subsetting leaves them.
-        if !labels.is_empty() {
-            let texts = alloc_attr(codes, c"names", STRSXP, labels.len())?;
-            set_strs(texts, &labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>())?;
-        }
+        shared.attach(x, set, |codes| {
+            let labels = code_order(&set.labels);
+            let values: Vec<f64> = labels.iter().map(|l| r_double(l.value, l.missing)).collect();
+            unsafe { std::slice::from_raw_parts_mut(REAL(codes), values.len()) }.copy_from_slice(&values);
+            // An empty set's codes have no names, as R's subsetting leaves them.
+            if !labels.is_empty() {
+                let texts = alloc_attr(codes, c"names", STRSXP, labels.len())?;
+                set_strs(texts, &labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>())?;
+            }
+            Ok(())
+        })?;
     }
     if !var.label.is_empty() {
         string_attr(x, c"label", &var.label)?;
@@ -532,7 +558,7 @@ fn is_general(f: &str) -> bool {
 /// every column; `storage`, `labels`, `label_set` and class `dta_num` on
 /// numeric ones. Set here rather than in R so R does not copy the
 /// column to change them.
-fn set_attributes(x: Sexp, var: &Variable, set: Option<&ValueLabelSet>) -> Res<()> {
+fn set_attributes(x: Sexp, var: &Variable, set: Option<&ValueLabelSet>, shared: &mut SharedLabels) -> Res<()> {
     if !var.label.is_empty() {
         string_attr(x, c"label", &var.label)?;
     }
@@ -540,11 +566,12 @@ fn set_attributes(x: Sexp, var: &Variable, set: Option<&ValueLabelSet>) -> Res<(
     if var.storage.is_numeric() {
         string_attr(x, c"storage", &var.storage.name())?;
         if let Some(set) = set {
-            let codes = alloc_attr(x, c"labels", REALSXP, set.labels.len())?;
-            let values: Vec<f64> = set.labels.iter().map(|l| r_double(l.value, l.missing)).collect();
-            unsafe { std::slice::from_raw_parts_mut(REAL(codes), values.len()) }.copy_from_slice(&values);
-            let texts = alloc_attr(codes, c"names", STRSXP, set.labels.len())?;
-            set_strs(texts, &set.labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>())?;
+            shared.attach(x, set, |codes| {
+                let values: Vec<f64> = set.labels.iter().map(|l| r_double(l.value, l.missing)).collect();
+                unsafe { std::slice::from_raw_parts_mut(REAL(codes), values.len()) }.copy_from_slice(&values);
+                let texts = alloc_attr(codes, c"names", STRSXP, set.labels.len())?;
+                set_strs(texts, &set.labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>())
+            })?;
             string_attr(x, c"label_set", &set.name)?;
         }
         string_attr(x, c"class", "dta_num")?;
@@ -589,6 +616,9 @@ pub unsafe extern "C" fn dtaparser_read(
         let mut reader = open(&path, encoding, threads.max(0) as usize)?;
         // Rows repeating a strL come by its id, not with a copy of it each.
         reader.identify_strls(true);
+        // R holds no binary strLs: refuse one before it is read, not
+        // after a chunk has copied it to each row (`Strings::gather`).
+        reader.refuse_binary_strls(true);
         let sets = reader.value_labels()?;
         let meta = reader.metadata().clone();
         // The rows wanted, clamped to the file (R checked they are >= 0).
@@ -602,6 +632,7 @@ pub unsafe extern "C" fn dtaparser_read(
         for s in &sets {
             by_name.entry(s.name.as_str()).or_insert(s);
         }
+        let mut shared = SharedLabels::default();
         let mut targets = Vec::with_capacity(cols.len());
         for (k, &c) in cols.iter().enumerate() {
             let var = meta.variables.get(c).ok_or_else(|| Fail::Message(format!("there is no column {}", c + 1)))?;
@@ -618,8 +649,8 @@ pub unsafe extern "C" fn dtaparser_read(
                 }
                 let x = alloc_elt(out, k, kind.sexptype(), nobs)?;
                 match mode {
-                    Mode::Stata => set_attributes(x, var, set)?,
-                    _ => set_plain_attributes(x, var, kind, set)?,
+                    Mode::Stata => set_attributes(x, var, set, &mut shared)?,
+                    _ => set_plain_attributes(x, var, kind, set, &mut shared)?,
                 }
                 Target::Numbers(x, kind, set)
             } else if var.storage == StorageType::StrL {
@@ -697,7 +728,7 @@ pub unsafe extern "C" fn dtaparser_read(
                 let step = match (target, column) {
                     (Target::Numbers(x, kind, set), Column::Numbers { values, missing }) => {
                         let promoted = if needs_doubles(*kind, values, missing) {
-                            promote(*x, first, nobs, var, *set).map(|y| {
+                            promote(*x, first, nobs, var, *set, &mut shared).map(|y| {
                                 // Without `parallel`, `each` never fills
                                 // integers, so nothing writes `x` again:
                                 // let R free it now.
@@ -745,8 +776,8 @@ pub unsafe extern "C" fn dtaparser_read(
                 let x = packed_elt(out, k, &s)?;
                 drop(s);
                 match mode {
-                    Mode::Stata => set_attributes(x, var, None)?,
-                    _ => set_plain_attributes(x, var, Kind::Double, None)?,
+                    Mode::Stata => set_attributes(x, var, None, &mut shared)?,
+                    _ => set_plain_attributes(x, var, Kind::Double, None, &mut shared)?,
                 }
             }
         }
@@ -1211,10 +1242,18 @@ unsafe fn string_values<'a>(x: Sexp, nobs: usize) -> Values<'a> {
     }
 }
 
+/// The strings of a character vector save_dta made UTF-8; one that is
+/// not (marked "bytes", say) is an error, not "".
+///
 /// # Safety
 /// `x` is a character vector, alive for 'a.
-unsafe fn r_strings<'a>(x: Sexp) -> Vec<&'a str> {
-    (0..Rf_xlength(x).max(0) as usize).map(|i| std::str::from_utf8(r_string(x, i)).unwrap_or("")).collect()
+unsafe fn r_strings<'a>(x: Sexp) -> Res<Vec<&'a str>> {
+    (0..Rf_xlength(x).max(0) as usize)
+        .map(|i| {
+            let b = r_string(x, i);
+            std::str::from_utf8(b).map_err(|_| Fail::Message(format!("\"{}\" is not UTF-8", String::from_utf8_lossy(b))))
+        })
+        .collect()
 }
 
 /// Write the data frame `spec` describes (see save_dta.R) to `path`.
@@ -1234,11 +1273,16 @@ pub unsafe extern "C" fn dtaparser_write(
         let elt = |i: isize| unsafe { VECTOR_ELT(spec, i) };
         let (columns, names, storage, formats, labels, label_sets) = (elt(0), elt(1), elt(2), elt(3), elt(4), elt(5));
         let (sets, data_label, timestamp, notes) = (elt(6), elt(7), elt(8), elt(9));
-        let (chars, sort_order) = (elt(10), elt(11));
-        let names = r_strings(names);
-        let storage = r_strings(storage);
-        let (formats, labels, label_sets) = (r_strings(formats), r_strings(labels), r_strings(label_sets));
-        let nobs = if names.is_empty() { 0 } else { Rf_xlength(VECTOR_ELT(columns, 0)).max(0) as usize };
+        let (chars, sort_order, rows) = (elt(10), elt(11), elt(12));
+        let names = r_strings(names)?;
+        let storage = r_strings(storage)?;
+        let (formats, labels, label_sets) = (r_strings(formats)?, r_strings(labels)?, r_strings(label_sets)?);
+        // nrow(data): a data frame of no columns has rows too.
+        let nobs = *REAL(rows);
+        if !(nobs >= 0.0 && nobs.fract() == 0.0) {
+            return Err(Fail::Message("internal: the row count is not a count".into()));
+        }
+        let nobs = nobs as usize;
 
         let mut variables = Vec::with_capacity(names.len());
         for (i, name) in names.iter().enumerate() {
@@ -1287,10 +1331,10 @@ pub unsafe extern "C" fn dtaparser_write(
         let mut value_labels = Vec::new();
         for s in 0..Rf_xlength(sets).max(0) {
             let set = VECTOR_ELT(sets, s);
-            let name = r_strings(VECTOR_ELT(set, 0)).first().copied().unwrap_or("").to_string();
+            let name = r_strings(VECTOR_ELT(set, 0))?.first().copied().unwrap_or("").to_string();
             let codes = VECTOR_ELT(set, 1);
             let codes = std::slice::from_raw_parts(REAL(codes), Rf_xlength(codes).max(0) as usize);
-            let texts = r_strings(VECTOR_ELT(set, 2));
+            let texts = r_strings(VECTOR_ELT(set, 2))?;
             let labels = codes
                 .iter()
                 .zip(texts)
@@ -1299,9 +1343,9 @@ pub unsafe extern "C" fn dtaparser_write(
             value_labels.push(ValueLabelSet { name, labels });
         }
 
-        let notes = r_strings(notes);
+        let notes = r_strings(notes)?;
         let (char_vars, char_names, char_values) =
-            (r_strings(VECTOR_ELT(chars, 0)), r_strings(VECTOR_ELT(chars, 1)), r_strings(VECTOR_ELT(chars, 2)));
+            (r_strings(VECTOR_ELT(chars, 0))?, r_strings(VECTOR_ELT(chars, 1))?, r_strings(VECTOR_ELT(chars, 2))?);
         let mut characteristics: Vec<Characteristic> = char_vars
             .iter()
             .zip(&char_names)
@@ -1325,8 +1369,8 @@ pub unsafe extern "C" fn dtaparser_write(
         };
         let data = Dataset {
             nobs,
-            label: r_strings(data_label).first().copied().unwrap_or("").to_string(),
-            timestamp: r_strings(timestamp).first().copied().unwrap_or("").to_string(),
+            label: r_strings(data_label)?.first().copied().unwrap_or("").to_string(),
+            timestamp: r_strings(timestamp)?.first().copied().unwrap_or("").to_string(),
             variables,
             value_labels,
             characteristics,

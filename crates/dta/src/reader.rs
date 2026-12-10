@@ -301,6 +301,9 @@ pub struct Reader<S: Source> {
     strl_ids: Option<Vec<Option<Seen>>>,
     /// Rows the current read asks for, to size a `Seen`.
     read_rows: u64,
+    /// A binary strL is an error, found before its payload is read (see
+    /// [`Reader::refuse_binary_strls`]).
+    no_binary: bool,
     options: Options,
 }
 
@@ -332,6 +335,7 @@ impl<S: Source> Reader<S> {
             stored: Vec::new(),
             strl_ids: None,
             read_rows: 0,
+            no_binary: false,
             options,
         })
     }
@@ -345,7 +349,7 @@ impl<S: Source> Reader<S> {
     pub fn read(&mut self, columns: &[usize], start: u64, count: u64) -> Result<Vec<Column>> {
         // Check the request before reserving room for it.
         let rows = self.check(columns, start, count)?;
-        let mut out: Vec<Column> = columns.iter().map(|&c| self.empty_column(c, rows)).collect();
+        let mut out: Vec<Column> = columns.iter().map(|&c| self.empty_column(c, rows)).collect::<Result<_>>()?;
         self.read_chunks(columns, start, count, None, |_, chunk| {
             for (all, part) in out.iter_mut().zip(chunk) {
                 all.append(part);
@@ -447,6 +451,16 @@ impl<S: Source> Reader<S> {
     #[doc(hidden)]
     pub fn identify_strls(&mut self, on: bool) {
         self.strl_ids = on.then(Vec::new);
+    }
+
+    /// Make a binary strL an error, for a caller that cannot hold one,
+    /// found from the strL index before the payload is read: binary
+    /// strLs are given in full on every row, so a file repeating a large
+    /// one would cost a copy per row of a chunk before the caller could
+    /// refuse it.
+    #[doc(hidden)]
+    pub fn refuse_binary_strls(&mut self, on: bool) {
+        self.no_binary = on;
     }
 
     /// The id of strL `key`: one more than its place in the index, so ids
@@ -561,7 +575,8 @@ impl<S: Source> Reader<S> {
             let o = c.uint(o_len)?;
             let kind = c.u8()?;
             let len = c.u32()?;
-            Ok(strl_index::key(v, o) == Some(key) && len == entry.len && (kind == 129) == entry.binary)
+            // 129 is binary, 130 text, as when indexing.
+            Ok(strl_index::key(v, o) == Some(key) && len == entry.len && kind == if entry.binary { 129 } else { 130 })
         })();
         if !found.unwrap_or(false) {
             return Err(Error::at(entry.offset, "a strL record does not match the adopted strL index (was the file changed?)"));
@@ -735,7 +750,7 @@ impl<S: Source> Reader<S> {
         ensure_room(rows.saturating_mul(self.row_len.saturating_add(decoded_row)).saturating_mul(2))?;
         let mut chunk: Vec<Column> = match into {
             Some(_) => Vec::new(),
-            None => columns.iter().map(|&c| self.empty_column(c, rows)).collect(),
+            None => columns.iter().map(|&c| self.empty_column(c, rows)).collect::<Result<_>>()?,
         };
         let none_taken = vec![false; columns.len()];
         let decoder = self.decoder();
@@ -822,7 +837,7 @@ impl<S: Source> Reader<S> {
                         refs.clear();
                         refs.extend(cells.iter(8).map(|b| <[u8; 8]>::try_from(b).unwrap_or_default()));
                         let stored = self.preview.map(|_| std::mem::take(&mut self.stored[k]));
-                        let got = self.resolve_strls(k, &refs, &mut out[k], stored);
+                        let got = self.resolve_strls(k, c, &refs, &mut out[k], stored);
                         if let Some(stored) = got? {
                             self.stored[k] = stored;
                         }
@@ -933,13 +948,20 @@ impl<S: Source> Reader<S> {
         usize::try_from(count).map_err(|_| Error::new("too many rows for one read").of(ErrorKind::TooLarge))
     }
 
-    /// A column with room for `rows`, so decoding a chunk never regrows it.
-    fn empty_column(&self, c: usize, rows: usize) -> Column {
-        if self.meta.variables[c].storage.is_numeric() {
-            Column::Numbers { values: Vec::with_capacity(rows), missing: Vec::with_capacity(rows) }
-        } else {
-            Column::Strings { bytes: Vec::new(), ends: Vec::with_capacity(rows), binary: Vec::new(), ids: Vec::new() }
+    /// A column with room for `rows`, so decoding a chunk never regrows
+    /// it; reserved fallibly, as a whole read's columns can be more than
+    /// memory holds (or, on wasm32, than a `Vec` can be).
+    fn empty_column(&self, c: usize, rows: usize) -> Result<Column> {
+        fn room<T>(rows: usize) -> Result<Vec<T>> {
+            let mut v = Vec::new();
+            v.try_reserve_exact(rows).map_err(|_| Error::new(format!("no memory for {rows} rows")).of(ErrorKind::TooLarge))?;
+            Ok(v)
         }
+        Ok(if self.meta.variables[c].storage.is_numeric() {
+            Column::Numbers { values: room(rows)?, missing: room(rows)? }
+        } else {
+            Column::Strings { bytes: Vec::new(), ends: room(rows)?, binary: Vec::new(), ids: Vec::new() }
+        })
     }
 
     /// The (variable, observation) a strL cell points to, with the
@@ -1018,10 +1040,10 @@ impl<S: Source> Reader<S> {
     ///
     /// Each distinct strL is read once per call: a cell that repeats one
     /// (files point every copy of a value at one record) copies what was
-    /// decoded. Small payloads are read in batches of neighbours. When
+    /// decoded. `c` is the column's variable. Small payloads are read in batches of neighbours. When
     /// strLs are identified, a text strL column `k` (by position in the
     /// read) has given before comes with no bytes (`identify_strls`).
-    fn resolve_strls(&mut self, k: usize, refs: &[[u8; 8]], out: &mut Column, mut stored: Option<Vec<u32>>) -> Result<Option<Vec<u32>>> {
+    fn resolve_strls(&mut self, k: usize, c: usize, refs: &[[u8; 8]], out: &mut Column, mut stored: Option<Vec<u32>>) -> Result<Option<Vec<u32>>> {
         if self.strls.is_none() {
             self.strls = Some(self.index_strls()?);
         }
@@ -1039,6 +1061,9 @@ impl<S: Source> Reader<S> {
         row_ids.try_reserve_exact(refs.len()).map_err(|_| no_memory())?;
         for cell in refs {
             let found = self.strl_entry(cell)?;
+            if self.no_binary && found.is_some_and(|(e, _)| e.binary) {
+                return Err(Error::new(format!("{} holds binary strLs, which this reader does not read", self.meta.variables[c].name)));
+            }
             row_ids.push(found.map_or(0, |(_, key)| self.strl_id(key)));
             found_all.push(found);
         }
