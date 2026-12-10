@@ -128,6 +128,8 @@ save_dta <- function(data, file) {
   notes <- enc2utf8(notes)
   chars <- with_factor_marks(kept_characteristics(attr(data, "characteristics", exact = TRUE), names(data)), data, cols)
   chars <- lapply(c("variable", "name", "value"), function(n) enc2utf8(as.character(chars[[n]])))
+  # Again after as.character: a factor with an NA level is not anyNA().
+  if (anyNA(unlist(chars))) stop("save_dta: a characteristic's variable, name or value is NA")
   keys <- kept_sort_order(attr(data, "sort_order", exact = TRUE), names(data))
   timestamp <- one_text(attr(data, "timestamp", exact = TRUE) %||% stata_timestamp(Sys.time()), "the timestamp")
   spec <- list(

@@ -425,6 +425,8 @@ test_that("NA or several texts in the metadata are refused, not written as \"\" 
   refused(df)
   attr(df, "characteristics") <- data.frame(variable = NA_character_, name = "c", value = "v")
   refused(df)
+  attr(df, "characteristics") <- data.frame(variable = "x", name = "c", value = addNA(factor(NA_character_)))
+  refused(df)
   expect_false(file.exists(path))
 })
 
