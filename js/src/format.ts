@@ -51,7 +51,7 @@ export function formatValue(cell: Cell, format: string, labels?: ValueLabels): s
   }
   const key = typeof cell === "object" && cell !== null && "missing" in cell ? cell : typeof cell === "number" ? cell : undefined;
   if (labels && key !== undefined) {
-    // Labels that are not a Map are passed over: formatValue never throws.
+    // A lookup that throws leaves the value unlabelled: formatValue never throws.
     try {
       if (labels.has(key)) return String(labels.get(key));
       // A missing value that is not the same object as the map's key (the

@@ -37,8 +37,8 @@ column is: `map` skipped it.
 `TypeError`, and an array or a string gave `DTA_IO` at byte 0.
 
 **`formatValue()` does not throw.** `null`, `undefined` or an object
-that is not a missing value show as `.`, and labels whose lookup throws
-(not a `Map`) are passed over.
+that is not a missing value show as `.`, and when a lookup in the labels
+throws, the value is formatted as if unlabelled.
 
 ## Writing
 

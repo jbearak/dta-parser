@@ -462,8 +462,9 @@ test("a path with half a surrogate pair is refused, not taken as U+FFFD", () => 
   const other = join(dir, "a�.dta");
   writeFileSync(other, "another file");
   const data = { variables: [{ name: "x", values: [1] }] };
-  assert.throws(() => writeDtaFile(join(dir, "a\uD800.dta"), data), (e) => e.code === "DTA_INVALID");
-  assert.throws(() => openDtaFile(join(dir, "a\uDC00.dta")), (e) => e.code === "DTA_INVALID");
+  // Not path.join, which Bun has spell the surrogate as U+FFFD already.
+  assert.throws(() => writeDtaFile(`${dir}/a\uD800.dta`, data), (e) => e.code === "DTA_INVALID");
+  assert.throws(() => openDtaFile(`${dir}/a\uDC00.dta`), (e) => e.code === "DTA_INVALID");
   assert.equal(readFileSync(other, "utf8"), "another file");
   assert.deepEqual(readdirSync(dir), ["a�.dta"]);
 });
