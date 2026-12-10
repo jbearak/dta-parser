@@ -356,8 +356,8 @@ fn previews_cut_on_characters_and_record_stored_lengths() {
         let mut reader = Reader::open(Bytes(file.clone()), Options::default()).unwrap();
         reader.set_preview(Some(cap));
         let mut cols = vec![
-            Column::Strings { bytes: vec![], ends: vec![], binary: vec![] },
-            Column::Strings { bytes: vec![], ends: vec![], binary: vec![] },
+            Column::Strings { bytes: vec![], ends: vec![], binary: vec![], ids: vec![] },
+            Column::Strings { bytes: vec![], ends: vec![], binary: vec![], ids: vec![] },
         ];
         reader.read_into(&[0, 1], 0, n as u64, None, &mut cols).unwrap();
         for k in 0..2 {
@@ -451,8 +451,8 @@ fn rows_read_by_index_match_a_range_read() {
     let empty = || {
         vec![
             Column::Numbers { values: vec![], missing: vec![] },
-            Column::Strings { bytes: vec![], ends: vec![], binary: vec![] },
-            Column::Strings { bytes: vec![], ends: vec![], binary: vec![] },
+            Column::Strings { bytes: vec![], ends: vec![], binary: vec![], ids: vec![] },
+            Column::Strings { bytes: vec![], ends: vec![], binary: vec![], ids: vec![] },
         ]
     };
     let rows: Vec<u64> = [499, 0, 1, 2, 3, 250, 250, 7, 6, 5, 100, 101, 102, 498, 499, 0].into_iter().chain(200..260).collect();
@@ -558,7 +558,7 @@ fn strls_are_read_once_and_in_batches() {
             }
             reader.set_preview(cap);
             reads.set(0);
-            let mut cols = vec![Column::Strings { bytes: vec![], ends: vec![], binary: vec![] }];
+            let mut cols = vec![Column::Strings { bytes: vec![], ends: vec![], binary: vec![], ids: vec![] }];
             reader.read_into(&[0], 0, n as u64, None, &mut cols).unwrap();
             // Read in full: a read per large value, a few for the rest
             // (3,000 without). A preview reads values it cuts one by one,

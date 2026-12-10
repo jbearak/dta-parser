@@ -198,3 +198,41 @@ test_that("labels work out their encoding; string values do when asked", {
   expect_identical(read_dta(path, col_select = "text")$text[2], "caf\u00c3\u00a9")
   expect_identical(read_dta(path, col_select = "text", encoding = "auto")$text[2], "caf\u00e9")
 })
+
+test_that("rows repeating strLs are coded by strL, not given a copy each", {
+  # Each row got its own copy of its strL from the reader: rows
+  # repeating one 1 MB value (a 1 MB file, from save_dta) took gigabytes,
+  # and a column of many distinct values then gave its dictionary up and
+  # kept every row's copy. Rows now take a strL met before by its id.
+  # A column with a value past 2045 bytes is written as strL.
+  saved_strl <- function(s) {
+    path <- tempfile(fileext = ".dta")
+    save_dta(data.frame(s = s), path)
+    path
+  }
+  long <- strrep("z", 3000)
+  s <- c(sprintf("v%06d", 1:70000), rep(c(long, "v000001"), 15000))
+  x <- read_dta(saved_strl(s))$s
+  expect_identical(x[seq_along(x)], s)
+  expect_identical(.Call(dtaparser:::C_dta_packed_state, x)[[2]], 1)
+  big <- strrep("b", 1e6)
+  expect_identical(read_dta(saved_strl(rep(big, 50)))$s, rep(big, 50))
+  # Two strL records of one text (as a writer storing one per row has
+  # them) share a dictionary value: dtatools' tab() counts by it.
+  long_a <- strrep("a", 3000)
+  path <- saved_strl(c(long_a, strrep("b", 3000), "c", "d", long_a, "c"))
+  raw <- readBin(path, "raw", file.size(path))
+  patch <- function(raw, from, to) {
+    at <- which(vapply(seq_len(length(raw) - length(from) + 1), function(i) all(raw[i - 1 + seq_along(from)] == from), NA))
+    raw[at - 1 + seq_along(to)] <- to
+    raw
+  }
+  raw <- patch(raw, charToRaw(strrep("b", 3000)), charToRaw(long_a))
+  raw <- patch(raw, as.raw(c(0x82, 2, 0, 0, 0, 0x64, 0)), as.raw(c(0x82, 2, 0, 0, 0, 0x63, 0)))
+  writeBin(raw, path)
+  x <- read_dta(path)$s
+  expect_identical(x[seq_along(x)], c(long_a, long_a, "c", "c", long_a, "c"))
+  dict <- .Call(dtaparser:::C_dta_dictionary, x)
+  expect_identical(dict[[1]], c(long_a, "c"))
+  expect_identical(dict[[2]], c(0L, 0L, 1L, 1L, 0L, 1L))
+})

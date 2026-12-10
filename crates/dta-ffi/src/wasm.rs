@@ -236,6 +236,12 @@ fn read_call(
         let budget = state.dta.budget;
         let handle = handle(state, h)?;
         let Handle { reader, columns, dicts, strings } = handle;
+        let new_read = flags & NEW_READ != 0 || dicts.len() != cols.len();
+        if new_read {
+            // Coded reads take rows repeating a strL by its id, so the
+            // module never copies one strL to row after row.
+            reader.identify_strls(flags & DICTIONARY != 0 && max_string_bytes < 0.0);
+        }
         // Room for this call's columns and what it hands JavaScript.
         let meta = reader.metadata();
         let per_row: usize = cols
@@ -249,7 +255,7 @@ fn read_call(
         let rows_bytes = count.saturating_mul(per_row).min(budget.saturating_add(per_row));
         ensure_room(rows_bytes.saturating_mul(2))?;
         strings.clear();
-        if flags & NEW_READ != 0 || dicts.len() != cols.len() {
+        if new_read {
             dicts.clear();
             dicts.resize_with(cols.len(), Dict::default);
         }
@@ -261,7 +267,7 @@ fn read_call(
         *columns = cols
             .iter()
             .map(|&c| match meta.variables.get(c).map(|v| v.storage.is_numeric()) {
-                Some(false) => Column::Strings { bytes: Vec::new(), ends: Vec::with_capacity(rows), binary: Vec::new() },
+                Some(false) => Column::Strings { bytes: Vec::new(), ends: Vec::with_capacity(rows), binary: Vec::new(), ids: Vec::new() },
                 _ => Column::Numbers { values: Vec::with_capacity(rows), missing: Vec::with_capacity(rows) },
             })
             .collect();
@@ -272,15 +278,18 @@ fn read_call(
         for (column, dict) in columns.iter().zip(dicts.iter_mut()) {
             strings.push(match column {
                 Column::Numbers { .. } => None,
-                Column::Strings { bytes, ends, binary } => Some(
-                    match (flags & DICTIONARY != 0).then(|| dict.code(bytes, ends, binary)).flatten() {
-                        Some((codes, new_bytes, new_utf16)) => Strings::Coded { codes, new_bytes, new_utf16 },
+                Column::Strings { bytes, ends, binary, ids } => Some(
+                    match (flags & DICTIONARY != 0).then(|| dict.code_or_ids(bytes, ends, binary, ids)).flatten() {
+                        Some(coded) => coded,
+                        // Rows repeating a strL came without bytes: only codes hold them.
+                        None if !ids.is_empty() => return Err(too_large(bytes.len())),
                         None => strings::plain(bytes, ends, binary).ok_or_else(|| too_large(bytes.len()))?,
                     },
                 ),
             });
         }
         Ok(n as f64)
+
     })
 }
 
@@ -300,14 +309,16 @@ pub extern "C" fn dta_read_end(h: u32) {
 }
 
 /// What read column `k` holds after `dta_read`: 0 numbers, 1 plain
-/// strings, 2 dictionary codes.
+/// strings, 2 dictionary codes, 3 codes of a strL column whose values
+/// may repeat a text (see `Dict::code_ids`).
 #[no_mangle]
 pub extern "C" fn dta_column_mode(h: u32, k: usize) -> u32 {
     call(0, |state| {
         Ok(match handle(state, h)?.strings.get(k).ok_or("no such column")? {
             None => 0,
             Some(Strings::Plain { .. }) => 1,
-            Some(Strings::Coded { .. }) => 2,
+            Some(Strings::Coded { distinct: true, .. }) => 2,
+            Some(Strings::Coded { distinct: false, .. }) => 3,
         })
     })
 }
@@ -323,8 +334,12 @@ const STRING_LIMIT: usize = (1 << 29) - 24;
 /// cumulative UTF-16 ends (u32, one per row), 2 the binary flags (u8,
 /// strLs only), 3 every row's bytes as decoded (for the binary rows), 4
 /// their cumulative byte ends (u32, one per row). Dictionary codes: 0
-/// the new values' bytes, 1 their cumulative UTF-16 ends, 5 the codes
-/// (u32, one per row). Previews (plain): 6 the stored lengths (u32, one
+/// the new text values' bytes, 1 the new values' cumulative UTF-16 ends,
+/// 5 the codes (u32, one per row); for a strL column with new binary
+/// values, 7 a flag per new value (u8, 1 for binary; empty when none
+/// is), 8 the column's bytes and 9 each binary value's start and end in
+/// them (u32 pairs).
+/// Previews (plain): 6 the stored lengths (u32, one
 /// per row). Returns a pointer; `dta_result_len` gives the element count.
 #[no_mangle]
 pub extern "C" fn dta_column_part(h: u32, k: usize, part: u32) -> *const u8 {
@@ -348,6 +363,9 @@ pub extern "C" fn dta_column_part(h: u32, k: usize, part: u32) -> *const u8 {
             (_, Some(Strings::Coded { new_bytes, .. }), 0) => (new_bytes.as_ptr(), new_bytes.len()),
             (_, Some(Strings::Coded { new_utf16, .. }), 1) => (new_utf16.as_ptr() as *const u8, new_utf16.len()),
             (_, Some(Strings::Coded { codes, .. }), 5) => (codes.as_ptr() as *const u8, codes.len()),
+            (_, Some(Strings::Coded { binary, .. }), 7) => (binary.new_binary.as_ptr(), binary.new_binary.len()),
+            (Column::Strings { bytes, .. }, Some(Strings::Coded { .. }), 8) => (bytes.as_ptr(), bytes.len()),
+            (_, Some(Strings::Coded { binary, .. }), 9) => (binary.binary_ranges.as_ptr() as *const u8, binary.binary_ranges.len()),
             (Column::Strings { .. }, Some(_), 6) => {
                 let stored = handle.reader.stored_lengths(k);
                 (stored.as_ptr() as *const u8, stored.len())

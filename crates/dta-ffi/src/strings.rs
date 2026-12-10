@@ -3,9 +3,14 @@
 //! call, or plain text with UTF-16 ends, so JavaScript makes each string
 //! with one `decode` per call and a `substring` per value.
 
+
 /// Rows a column must have shown before the half-distinct rule applies
 /// (ADR 0011).
 const MIN_ROWS: u64 = 65_536;
+use std::collections::HashMap;
+
+/// A strL id with no code yet (`Dict::by_id`).
+const NO_CODE: u32 = u32::MAX;
 /// Most bytes of distinct values a dictionary holds.
 const MAX_VALUE_BYTES: usize = 16 << 20;
 /// Longest probe sequence before the values count as colliding more than
@@ -56,6 +61,7 @@ fn hash(bytes: &[u8]) -> u64 {
     h ^ (h >> 32)
 }
 
+
 /// One column's dictionary over one read: distinct values in order of
 /// first appearance.
 #[derive(Default)]
@@ -70,13 +76,43 @@ pub struct Dict {
     sent: usize,
     rows: u64,
     pub gave_up: bool,
+    /// For a strL column read with ids (`Reader::identify_strls`): the
+    /// code of each strL id met, so a row repeating a strL, which comes
+    /// with no bytes, is coded without hashing its text.
+    /// Indexed by id (ids are dense, one per strL in the file, so this
+    /// takes four bytes a strL at most); `NO_CODE` where none is yet.
+    by_id: Vec<u32>,
+    /// `by_id` as a map instead, once an id is too far past the rows
+    /// seen for a vector up to it to stay in proportion to them.
+    by_id_map: Option<HashMap<u64, u32>>,
+    /// A strL column whose values outgrew the dictionary, or that holds a
+    /// binary strL: it codes each strL by id alone, no longer by text
+    /// (`code_ids`).
+    by_id_only: bool,
+    /// Values handed to JavaScript so far by `code_ids`.
+    total: u32,
+}
+
+/// A call's new binary values (see `Strings::Coded`).
+#[derive(Default)]
+pub struct Binary {
+    pub new_binary: Vec<u8>,
+    /// Where each binary value is in the call's column bytes: start and
+    /// end, so JavaScript copies it from there.
+    pub binary_ranges: Vec<u32>,
 }
 
 /// What a call hands JavaScript for one string column.
 pub enum Strings {
     /// Codes for every row of the call, and the values first seen in it
-    /// (UTF-8 bytes and cumulative UTF-16 ends).
-    Coded { codes: Vec<u32>, new_bytes: Vec<u8>, new_utf16: Vec<u32> },
+    /// (the text values' UTF-8 bytes, and cumulative UTF-16 ends, one per
+    /// value). Not `distinct` once a strL column codes by strL alone
+    /// (`Dict::code_ids`): then two codes may share a text. A strL column
+    /// may have binary values among the new ones: `new_binary` then
+    /// marks them (1 a value; empty when none is), and they are not in
+    /// `new_bytes` but at `binary_ranges` in the column's own bytes; they
+    /// add nothing to the UTF-16 ends.
+    Coded { codes: Vec<u32>, new_bytes: Vec<u8>, new_utf16: Vec<u32>, distinct: bool, binary: Binary },
     /// Every row: text bytes with cumulative UTF-16 ends. With binary
     /// rows, `text` is a copy of the text rows alone; JavaScript takes
     /// the binary rows from the column's own bytes, by its byte ends, so
@@ -186,6 +222,133 @@ impl Dict {
         }
         self.sent = self.ends.len();
         Some((codes, new_bytes, new_utf16))
+    }
+
+    /// The code of strL `id` in this read, if met (`Some(None)` if not);
+    /// None when memory is short.
+    fn id_code(&mut self, id: u64) -> Option<Option<u32>> {
+        if let Some(map) = &self.by_id_map {
+            return Some(map.get(&id).copied());
+        }
+        // Ids are dense, so a vector serves while it stays within a few
+        // words of each row seen; past that, a map.
+        let slot = usize::try_from(id).ok()?;
+        if slot >= self.by_id.len() {
+            let most = (self.rows as usize).saturating_mul(8).saturating_add(4096);
+            if slot >= most {
+                let mut map = HashMap::new();
+                map.try_reserve(self.by_id.iter().filter(|&&c| c != NO_CODE).count() + 1).ok()?;
+                map.extend(self.by_id.iter().enumerate().filter(|(_, &c)| c != NO_CODE).map(|(i, &c)| (i as u64, c)));
+                self.by_id = Vec::new();
+                self.by_id_map = Some(map);
+                return Some(None);
+            }
+            self.by_id.try_reserve(slot + 1 - self.by_id.len()).ok()?;
+            self.by_id.resize(slot + 1, NO_CODE);
+        }
+        Some(match self.by_id[slot] {
+            NO_CODE => None,
+            code => Some(code),
+        })
+    }
+
+    /// Record `code` for strL `id`; None when memory is short.
+    fn set_id_code(&mut self, id: u64, code: u32) -> Option<()> {
+        match &mut self.by_id_map {
+            Some(map) => {
+                map.try_reserve(1).ok()?;
+                map.insert(id, code);
+            }
+            // `id_code` made room for it.
+            None => self.by_id[usize::try_from(id).ok()?] = code,
+        }
+        Some(())
+    }
+
+    /// `code_ids` for a strL column read with ids, else `code` (whose
+    /// values are always distinct).
+    pub fn code_or_ids(&mut self, bytes: &[u8], ends: &[usize], binary: &[bool], ids: &[u64]) -> Option<Strings> {
+        if ids.is_empty() {
+            self.code(bytes, ends, binary).map(|(codes, new_bytes, new_utf16)| Strings::Coded {
+                codes,
+                new_bytes,
+                new_utf16,
+                distinct: true,
+                binary: Binary::default(),
+            })
+        } else {
+            self.code_ids(bytes, ends, binary, ids)
+        }
+    }
+
+    /// `code` for a strL column read with ids (`Reader::identify_strls`),
+    /// whose rows repeating a strL may come without bytes, so it must
+    /// stay coded: a strL met before takes its code by id; a new one is
+    /// looked up by text while the dictionary holds, and once it would
+    /// give up (too many distinct values, too much text, colliding hashes
+    /// or a binary strL) takes a new code of its own, and the call's
+    /// codes are no longer `distinct`. None only when memory is short.
+    pub fn code_ids(&mut self, bytes: &[u8], ends: &[usize], binary: &[bool], ids: &[u64]) -> Option<Strings> {
+        let mut codes = Vec::new();
+        codes.try_reserve_exact(ends.len()).ok()?;
+        let (mut new_bytes, mut new_utf16, mut units) = (Vec::new(), Vec::new(), 0u32);
+        let mut bin = Binary::default();
+        let mut start = 0;
+        for (i, &end) in ends.iter().enumerate() {
+            self.rows += 1;
+            let is_binary = binary.get(i).copied().unwrap_or(false);
+            let id = ids.get(i).copied().unwrap_or(0) & !dta::SKIPPED;
+            let code = self.id_code(id)?;
+            let code = match code {
+                Some(code) => code,
+                None => {
+                    let value = &bytes[start..end];
+                    if is_binary {
+                        self.by_id_only = true;
+                    }
+                    let found = if self.by_id_only { None } else { self.find_or_add(value) };
+                    let code = match found {
+                        Some(code) if code < self.total => code,
+                        _ => {
+                            if found.is_none() {
+                                self.by_id_only = true;
+                            }
+                            let code = self.total;
+                            if code == NO_CODE {
+                                return None;
+                            }
+                            self.total += 1;
+                            new_utf16.try_reserve(1).ok()?;
+                            if is_binary || !bin.new_binary.is_empty() {
+                                // Flags for the values before the first binary one.
+                                bin.new_binary.try_reserve(new_utf16.len() + 1).ok()?;
+                                bin.new_binary.resize(new_utf16.len(), 0);
+                                bin.new_binary.push(is_binary as u8);
+                            }
+                            if is_binary {
+                                bin.binary_ranges.try_reserve(2).ok()?;
+                                bin.binary_ranges.push(u32::try_from(start).ok()?);
+                                bin.binary_ranges.push(u32::try_from(end).ok()?);
+                            } else {
+                                new_bytes.try_reserve(value.len()).ok()?;
+                                new_bytes.extend_from_slice(value);
+                                units = units.checked_add(u32::try_from(utf16_len(value)).ok()?)?;
+                            }
+                            new_utf16.push(units);
+                            code
+                        }
+                    };
+                    self.set_id_code(id, code)?;
+                    code
+                }
+            };
+            if !self.by_id_only && self.rows >= MIN_ROWS && self.ends.len() as u64 * 2 > self.rows {
+                self.by_id_only = true;
+            }
+            codes.push(code);
+            start = end;
+        }
+        Some(Strings::Coded { codes, new_bytes, new_utf16, distinct: !self.by_id_only, binary: bin })
     }
 }
 

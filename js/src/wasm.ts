@@ -152,8 +152,8 @@ export function readEnd(handle: number): void {
 }
 
 /** What read column `k` holds: 0 numbers, 1 plain strings, 2 dictionary codes. */
-export function mode(handle: number, k: number): 0 | 1 | 2 {
-  return guard(() => core.exports.dta_column_mode(handle, k)) as 0 | 1 | 2;
+export function mode(handle: number, k: number): 0 | 1 | 2 | 3 {
+  return guard(() => core.exports.dta_column_mode(handle, k)) as 0 | 1 | 2 | 3;
 }
 
 /**

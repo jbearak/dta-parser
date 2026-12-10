@@ -9,7 +9,9 @@ save_dta(data, file)
 \arguments{
 \item{data}{A data frame, such as one \code{read_dta()} returned.}
 
-\item{file}{Path to write.}
+\item{file}{Path to write. The file is written beside it and renamed
+over it once whole, so a failed write leaves any file already there;
+a link is followed to the file it points to.}
 }
 \value{
 \code{file}, invisibly.
@@ -60,7 +62,8 @@ loses its marker.
 
 \strong{Strings.} Character columns are strN, or strL beyond 2045 bytes;
 \code{NA} is written as \code{""}, since Stata strings have no missing value.
-Strings must be UTF-8 (see \code{\link[=enc2utf8]{enc2utf8()}}).
+Strings are written as UTF-8: those marked latin1 are converted (see
+\code{\link[=enc2utf8]{enc2utf8()}}).
 
 Other classes, such as \code{POSIXlt}, \code{difftime} or lists, are an error.
 

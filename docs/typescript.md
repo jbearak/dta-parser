@@ -446,8 +446,9 @@ before serializing.
 
 `variables[i].valueLabels` names a column's value label set;
 `valueLabels(name)` returns the set as a `Map` from value to text, or
-`undefined` if the file has no set by that name. Missing values are
-keyed by the `MISSING` objects.
+`undefined` if the file has no set by that name (of two sets of one
+name, the first, as dtaparser takes it). Missing values are keyed by
+the `MISSING` objects.
 
 ```ts
 import { MISSING } from "@jbearak/dta-parser";
@@ -601,7 +602,13 @@ back.close();
 `writeDtaFile(path, dataset)` streams a release 118 file to disk;
 `writeDta(dataset)` returns its bytes as a `Uint8Array`, and
 `writeDtaTo(dataset, sink)` hands them to `sink` in pieces (for a
-stream or an upload). The dataset:
+stream or an upload). `writeDtaFile` writes beside `path` and renames
+the file over it once whole, so a failed write leaves the file that was
+there. A link at `path` is followed, and a file replaced keeps its
+permissions. A device or pipe (such as `/dev/null`), or a file in a
+directory where no other file can be made, is written in place once
+the data has been checked. Two variables of one name are an error
+(names differing in case are different names). The dataset:
 
 | field | meaning |
 |---|---|
@@ -874,4 +881,4 @@ From `@jbearak/dta-parser/node`:
 
 - `openDtaFile(pathOrFd, options?)`: open a file on disk.
 - `writeDtaFile(path, dataset)`: write a file to disk; on an error the
-  partial file is removed.
+  file already at `path`, if any, is left as it was.

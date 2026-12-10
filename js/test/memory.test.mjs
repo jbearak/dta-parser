@@ -298,3 +298,58 @@ test("a reader dropped without close() releases its handle, never a borrowed fd"
     fs.closeSync(fd);
   }
 });
+
+test("a strL column that outgrows its dictionary keeps reading rows that repeat a long strL", { skip }, () => {
+  // Rows repeating a strL come without its bytes. A column that gave its
+  // dictionary up (here at row 65,536, mostly distinct) had to copy the
+  // strL back into each of the call's repeating rows: 30,000 rows of a
+  // 4 KB value, 120 MB, more than the module holds.
+  const long = "L".repeat(4096);
+  const rows = 100_000;
+  const values = [long, ...Array.from({ length: rows - 1 }, (_, i) => `v${i}`)];
+  const bytes = ordinary.writeDta({ variables: [{ name: "l", type: "strL", values }] });
+  const data = Buffer.from(bytes).indexOf("<data>") + 6;
+  for (let i = 70_000; i < rows; i++) bytes.copyWithin(data + 8 * i, data, data + 8);
+  const r = capped.openDta(bytes);
+  for (const strings of ["plain", "dictionary"]) {
+    const [l] = r.readColumns(["l"], { strings });
+    assert.equal(l.kind, "string");
+    for (let i = 0; i < rows; i++) {
+      const want = i === 0 || i >= 70_000 ? long : `v${i - 1}`;
+      if (l.values[i] !== want) assert.fail(`${strings} row ${i}`);
+    }
+  }
+  r.close();
+  survivorReads();
+});
+
+test("a large text strL that fits once but not twice is DTA_TOO_LARGE, not a trap", { skip }, () => {
+  // Coded by strL, its text was copied for JavaScript without checking
+  // for room: in this 64 MiB module, a 38 MiB strL trapped, closing every reader.
+  const bytes = ordinary.writeDta({ variables: [{ name: "l", type: "strL", values: ["a".repeat(38 << 20)] }] });
+  const r = capped.openDta(bytes);
+  assert.throws(() => r.readColumns(["l"]), tooLarge);
+  r.close();
+  survivorReads();
+});
+
+test("reading the last row of many strL columns takes room for that row, not for every strL", { skip }, () => {
+  // Each column sized a vector by the highest strL id it met: one row of
+  // 224 columns of a 4.9 MB file asked for over 200 MB.
+  const rows = 1100;
+  const variables = Array.from({ length: 224 }, (_, c) => ({ name: `s${c}`, type: "strL", values: Array.from({ length: rows }, (_, i) => `${c}-${i}`) }));
+  const r = capped.openDta(ordinary.writeDta({ variables }));
+  const got = r.readColumns(variables.map((v) => v.name), { start: rows - 1 });
+  assert.deepEqual(got.map((c) => c.values[0]), variables.map((_, c) => `${c}-${rows - 1}`));
+  r.close();
+  survivorReads();
+});
+
+test("a large binary strL that fits once is read, not copied twice", { skip }, () => {
+  const big = new Uint8Array(38 << 20).fill(7);
+  const r = capped.openDta(ordinary.writeDta({ variables: [{ name: "l", type: "strL", values: [big] }] }));
+  const [l] = r.readColumns(["l"]);
+  assert.equal(l.values[0].length, big.length);
+  r.close();
+  survivorReads();
+});

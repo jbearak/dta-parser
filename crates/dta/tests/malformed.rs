@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use dta::{write, Bytes, Column, Dataset, Options, Reader, Source, StorageType, ValueLabel, ValueLabelSet, Values, WriteVariable};
+use dta::{write, Bytes, Column, Dataset, Options, Reader, Source, StorageType, ValueLabel, ValueLabelSet, Values, WriteVariable, SKIPPED};
 
 fn written(data: &Dataset) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -153,5 +153,92 @@ fn strls_stored_out_of_order_are_not_read_over_and_over() {
         // Some 4 MiB of shared reads are allowed before they must pay.
         let read = count.load(Ordering::Relaxed);
         assert!(read <= 16 * file_len, "{what}: read {read} bytes of a {file_len}-byte file");
+    }
+}
+
+/// A strL variable whose rows cycle through `values`, each stored once
+/// (the writer points every repeat at one record).
+fn repeated_strls(values: &[Vec<u8>], n: usize) -> Vec<u8> {
+    let mut data = empty_dataset();
+    data.nobs = n;
+    data.variables = vec![WriteVariable {
+        name: "s".into(),
+        storage: StorageType::StrL,
+        format: String::new(),
+        label: String::new(),
+        value_labels: String::new(),
+        values: Values::StrLs(Box::new(move |i| (values[i % values.len()].as_slice(), false))),
+    }];
+    written(&data)
+}
+
+#[test]
+fn identified_strls_give_a_repeated_strl_once_per_read() {
+    // Rows repeating one long strL: copied to each row, a file of about a
+    // megabyte took dtaparser 7.7 GB. Identified, each strL's bytes come
+    // once per read, across chunks and calls, and later rows by id.
+    let values = vec![vec![b'a'; 100_000], b"short".to_vec(), vec![b'b'; 50_000]];
+    let n = 3000;
+    let bytes = repeated_strls(&values, n);
+    let options = Options { chunk_bytes: 4096, ..Options::default() };
+    let mut r = Reader::open(Bytes(bytes), options).unwrap();
+    // As dtaparser reads: chunk by chunk.
+    r.identify_strls(true);
+    let mut given = 0usize;
+    let mut first: std::collections::HashMap<u64, Vec<u8>> = Default::default();
+    let mut rows = 0;
+    r.read_chunks(&[0], 0, n as u64, None, |at, chunk| {
+        let Column::Strings { ends, ids, .. } = &chunk[0] else { panic!("a string column") };
+        assert_eq!(ids.len(), ends.len());
+        for (i, &id) in ids.iter().enumerate() {
+            let value = chunk[0].bytes(i);
+            given += value.len();
+            let want = &values[(at + i) % values.len()];
+            let (skipped, id) = (id & SKIPPED != 0, id & !SKIPPED);
+            // A strL under 64 bytes comes in every row.
+            assert_eq!(skipped, first.contains_key(&id) && want.len() >= 64, "row {}", at + i);
+            if skipped {
+                assert!(value.is_empty(), "row {} repeats a strL but has bytes", at + i);
+                assert_eq!(&first[&id], want);
+            } else {
+                assert_eq!(value, &want[..]);
+                first.insert(id, value.to_vec());
+            }
+        }
+        rows += ends.len();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(rows, n);
+    assert_eq!(given, 100_000 + 50_000 + 5 * (n / 3));
+    // As the wasm module reads: calls with a budget, one read. The budget
+    // counts a repeat as nothing, so a call is not cut to a row or two.
+    r.identify_strls(true);
+    let mut into = vec![Column::Strings { bytes: vec![], ends: vec![], binary: vec![], ids: vec![] }];
+    let mut calls = 0;
+    let mut done = 0;
+    while done < n as u64 {
+        into[0].clear();
+        done += r.read_into(&[0], done, n as u64 - done, Some(200_000), &mut into).unwrap();
+        calls += 1;
+    }
+    assert!(calls <= 3, "{calls} calls");
+    // A new read gives each strL's bytes again.
+    r.identify_strls(true);
+    into[0].clear();
+    r.read_into(&[0], 0, 3, None, &mut into).unwrap();
+    r.identify_strls(true);
+    into[0].clear();
+    r.read_into(&[0], 3, 3, None, &mut into).unwrap();
+    for (i, v) in values.iter().enumerate() {
+        assert_eq!(into[0].bytes(i), &v[..]);
+    }
+    // Not identified: every row has its bytes, as before.
+    r.identify_strls(false);
+    let cols = r.read(&[0], 0, 6).unwrap();
+    let Column::Strings { ids, .. } = &cols[0] else { panic!("a string column") };
+    assert!(ids.is_empty());
+    for i in 0..6 {
+        assert_eq!(cols[0].bytes(i), &values[i % 3][..]);
     }
 }

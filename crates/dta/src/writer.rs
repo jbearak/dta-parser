@@ -8,7 +8,7 @@
 //! of the data.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::io::Write;
 
@@ -188,6 +188,13 @@ impl<'a> Plan<'a> {
             return Err(Error::invalid(format!("release 118 holds at most 32,767 variables, not {k}")));
         }
         check_text("the data label", &data.label, 80, 320)?;
+        // Two variables of one name would put one's data, labels and
+        // characteristics under the other wherever a reader looks a name
+        // up. Names differing in case are distinct, as in Stata.
+        let mut names: HashSet<&str> = HashSet::with_capacity(k);
+        if let Some(v) = data.variables.iter().find(|v| !names.insert(v.name.as_str())) {
+            return Err(Error::invalid(format!("two variables are named {}", v.name)));
+        }
         if data.sort_order.iter().any(|&s| s >= k) {
             return Err(Error::invalid("the sort order names a variable that does not exist"));
         }
@@ -594,6 +601,11 @@ fn plan_strings<'a>(i: usize, v: &WriteVariable<'a>, nobs: usize) -> Result<Stri
             });
             if f == row {
                 check(s, row)?;
+                // A strL's length (with a text strL's closing NUL) is 32-bit.
+                if !fits_u32(s.0.len() + !s.1 as usize) {
+                    return Err(Error::invalid(format!("{} row {} is longer than a strL can hold (4 GiB)", v.name, row + 1)));
+                }
+
                 plan.strl_bytes += gso_len(s) as u64;
             }
             recent.put(s, f);
@@ -605,6 +617,16 @@ fn plan_strings<'a>(i: usize, v: &WriteVariable<'a>, nobs: usize) -> Result<Stri
         plan.storage = StorageType::Str(longest.max(1) as u16);
     }
     Ok(plan)
+}
+
+/// Whether a length fits the format's 32-bit signed length fields.
+fn fits_i32(n: usize) -> bool {
+    i32::try_from(n).is_ok()
+}
+
+/// Whether a length fits the format's 32-bit unsigned length fields.
+fn fits_u32(n: usize) -> bool {
+    u32::try_from(n).is_ok()
 }
 
 /// Bytes a strL takes in the strL section.
@@ -950,8 +972,13 @@ fn default_format(t: StorageType) -> String {
 /// The value label section's contents.
 fn value_labels(sets: &[ValueLabelSet]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
+    let mut names: HashSet<&str> = HashSet::with_capacity(sets.len());
     for set in sets {
         check_name(&set.name)?;
+        // Readers take one set of a name; which one differs between them.
+        if !names.insert(set.name.as_str()) {
+            return Err(Error::invalid(format!("two value label sets are named {}", set.name)));
+        }
         let mut entries: Vec<(i32, &str)> = Vec::with_capacity(set.labels.len());
         for l in &set.labels {
             let value = match l.missing {
@@ -978,6 +1005,11 @@ fn value_labels(sets: &[ValueLabelSet]) -> Result<Vec<u8>> {
         }
         let n = entries.len();
         let table_len = 8 + 8 * n + text.len();
+        // The table's length and text offsets are 32-bit: a longer table
+        // would wrap them and point labels at the wrong text.
+        if !fits_i32(table_len) {
+            return Err(Error::invalid(format!("the labels of {} come to more than 2 GiB", set.name)));
+        }
         out.extend_from_slice(b"<lbl>");
         out.extend_from_slice(&(table_len as i32).to_le_bytes());
         field(&mut out, &set.name, NAME_LEN);
@@ -1006,6 +1038,9 @@ fn characteristics(chars: &[Characteristic]) -> Result<Vec<u8>> {
         check_name(&c.name)?;
         if c.value.contains('\0') {
             return Err(Error::invalid(format!("characteristic {}[{}] has a NUL", c.variable, c.name)));
+        }
+        if !fits_u32(2 * NAME_LEN + c.value.len() + 1) {
+            return Err(Error::invalid(format!("characteristic {}[{}] is longer than 4 GiB", c.variable, c.name)));
         }
         out.extend_from_slice(b"<ch>");
         out.extend_from_slice(&((2 * NAME_LEN + c.value.len() + 1) as u32).to_le_bytes());
@@ -1075,5 +1110,20 @@ impl RecentTexts {
 
     fn put(&mut self, (s, binary): (&[u8], bool), first: usize) {
         self.0[Self::slot(s)] = (s.as_ptr() as usize, s.len(), binary, first);
+    }
+}
+
+#[cfg(test)]
+mod length_tests {
+    use super::{fits_i32, fits_u32};
+
+    #[test]
+    fn lengths_that_would_wrap_their_fields_do_not_fit() {
+        // A value label table past 2^31 - 1 bytes wrapped its i32 length
+        // and offsets; a strL or characteristic past 2^32 - 1 its u32.
+        assert!(fits_i32(i32::MAX as usize) && !fits_i32(i32::MAX as usize + 1));
+        assert!(fits_u32(u32::MAX as usize));
+        #[cfg(target_pointer_width = "64")]
+        assert!(!fits_u32(u32::MAX as usize + 1));
     }
 }

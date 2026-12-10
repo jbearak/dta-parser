@@ -1,7 +1,9 @@
 // @jbearak/dta-parser/node: read .dta files from disk.
 
 import * as fs from "node:fs";
+import * as nodePath from "node:path";
 import { DtaReader, writeDtaTo, type Options, type WriteDataset } from "./index";
+import { dtaError } from "./errors";
 
 /**
  * Open a .dta file by path, or by a file descriptor the caller owns and
@@ -30,18 +32,118 @@ export function openDtaFile(file: string | number, options: Options = {}): DtaRe
   }
 }
 
-/** Write a .dta file (release 118) to `path`, streaming it to disk. */
+/**
+ * Write a .dta file (release 118) to `path`, streaming it to disk. The
+ * file is written beside `path` and renamed over it once whole, so a
+ * failed write leaves any file already there as it was. A symbolic link
+ * at `path` is followed: the file it points to is replaced and the link
+ * kept. A replaced file keeps its permissions. A destination that is not
+ * a regular file (`/dev/null`, a pipe), or a file in a directory where no
+ * other file can be made, is written in place, opened only once the data
+ * has been checked. A directory is an error.
+ */
 export function writeDtaFile(path: string, data: WriteDataset): void {
-  const fd = fs.openSync(path, "w");
+  const dest = followLinks(path);
+  let mode: number | undefined;
   try {
-    writeDtaTo(data, (bytes) => {
-      let done = 0;
-      while (done < bytes.length) done += fs.writeSync(fd, bytes, done, bytes.length - done);
-    });
+    const stat = fs.statSync(dest);
+    if (stat.isDirectory()) throw dtaError("DTA_INVALID", `${dest} is a directory`, undefined, TypeError);
+    if (!stat.isFile()) return writeInPlace(dest, data);
+    // A file one may not write stays an error, as when it was opened
+    // for writing, though the directory may take a new one.
+    fs.closeSync(fs.openSync(dest, fs.constants.O_WRONLY));
+    mode = stat.mode & 0o7777;
   } catch (e) {
-    fs.closeSync(fd);
-    fs.rmSync(path, { force: true });
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+  let made: { fd: number; staged: string };
+  try {
+    made = stagingFile(dest, mode !== undefined);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (mode !== undefined && (code === "EACCES" || code === "EPERM")) return writeInPlace(dest, data);
     throw e;
   }
-  fs.closeSync(fd);
+  const { fd, staged } = made;
+  let kept = false;
+  try {
+    try {
+      writeDtaTo(data, (bytes) => writeAll(fd, bytes));
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (mode !== undefined) fs.chmodSync(staged, mode);
+    fs.renameSync(staged, dest);
+    kept = true;
+  } finally {
+    if (!kept) fs.rmSync(staged, { force: true });
+  }
+}
+
+function writeAll(fd: number, bytes: Uint8Array): void {
+  let done = 0;
+  while (done < bytes.length) done += fs.writeSync(fd, bytes, done, bytes.length - done);
+}
+
+/** Write to `dest` itself, opened at the first bytes: the data is checked before any are written. */
+function writeInPlace(dest: string, data: WriteDataset): void {
+  let fd: number | undefined;
+  try {
+    writeDtaTo(data, (bytes) => writeAll((fd ??= fs.openSync(dest, "w")), bytes));
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/** `path`, or the file the chain of symbolic links at `path` leads to (which need not exist). */
+function followLinks(path: string): string {
+  let at = path;
+  for (let i = 0; i < 40; i++) {
+    let target: string;
+    try {
+      if (!fs.lstatSync(at).isSymbolicLink()) return at;
+      target = fs.readlinkSync(at);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return at;
+      throw e;
+    }
+    at = nodePath.isAbsolute(target) ? target : beside(at, target);
+  }
+  throw dtaError("DTA_IO", `${path}: too many levels of symbolic links`);
+}
+
+/**
+ * `name` in the directory of `path`: its basename replaced, so its
+ * directory part stays as written. path.join would resolve `..` before
+ * the links do, and turn Windows' `C:out.dta` (relative to the drive's
+ * working directory) into one at the drive's root.
+ */
+function beside(path: string, name: string): string {
+  // Trailing separators first: Windows may resolve `C:\dir\link\` as
+  // the file link, whose basename would otherwise be cut short.
+  const trimmed = path.replace(nodePath.sep === "\\" ? /[\\/]+$/ : /\/+$/, "");
+  return trimmed.slice(0, trimmed.length - nodePath.basename(trimmed).length) + name;
+}
+
+let staging = 0;
+
+/**
+ * A new file beside `dest` under a name no other file had (so not a link
+ * someone left there): readable by its owner alone when it will replace a
+ * file, whose permissions it takes at the end; else with a new file's.
+ */
+function stagingFile(dest: string, replacing: boolean): { fd: number; staged: string } {
+  for (let i = 0; i < 100; i++) {
+    // Short, so it fits wherever the destination's own name does.
+    // Never the destination's own name, in any case.
+    const name = `.dta-${process.pid}-${staging++}.tmp`;
+    if (name.toLowerCase() === nodePath.basename(dest).toLowerCase()) continue;
+    const staged = beside(dest, name);
+    try {
+      return { fd: fs.openSync(staged, "wx", replacing ? 0o600 : 0o666), staged };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+  }
+  throw dtaError("DTA_IO", `could not make a new file beside ${dest}`);
 }
