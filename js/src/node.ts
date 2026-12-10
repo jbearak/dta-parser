@@ -49,6 +49,9 @@ export function writeDtaFile(path: string, data: WriteDataset): void {
     const stat = fs.statSync(dest);
     if (stat.isDirectory()) throw dtaError("DTA_INVALID", `${dest} is a directory`, undefined, TypeError);
     if (!stat.isFile()) return writeInPlace(dest, data);
+    // A file one may not write stays an error, as when it was opened
+    // for writing, though the directory may take a new one.
+    fs.closeSync(fs.openSync(dest, "r+"));
     mode = stat.mode & 0o7777;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
@@ -104,7 +107,8 @@ function followLinks(path: string): string {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return at;
       throw e;
     }
-    at = nodePath.isAbsolute(target) ? target : nodePath.join(nodePath.dirname(at), target);
+    // Not path.join, which would resolve `..` before the links do.
+    at = nodePath.isAbsolute(target) ? target : `${nodePath.dirname(at)}${nodePath.sep}${target}`;
   }
   throw dtaError("DTA_IO", `${path}: too many levels of symbolic links`);
 }
@@ -119,7 +123,8 @@ let staging = 0;
 function stagingFile(dest: string, replacing: boolean): { fd: number; staged: string } {
   const dir = nodePath.dirname(dest);
   for (let i = 0; i < 100; i++) {
-    const staged = nodePath.join(dir, `.${nodePath.basename(dest)}.${process.pid}-${staging++}.tmp`);
+    // Short, so it fits wherever the destination's own name does.
+    const staged = nodePath.join(dir, `.dta-${process.pid}-${staging++}.tmp`);
     try {
       return { fd: fs.openSync(staged, "wx", replacing ? 0o600 : 0o666), staged };
     } catch (e) {

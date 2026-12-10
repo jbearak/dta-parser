@@ -275,29 +275,15 @@ fn read_call(
         // Decoded straight into the call's columns, so a large strL is
         // not held twice.
         let n = read(reader, budget, columns)?;
-        for (k, (column, dict)) in columns.iter_mut().zip(dicts.iter_mut()).enumerate() {
+        for (column, dict) in columns.iter().zip(dicts.iter_mut()) {
             strings.push(match column {
                 Column::Numbers { .. } => None,
                 Column::Strings { bytes, ends, binary, ids } => Some(
                     match (flags & DICTIONARY != 0).then(|| dict.code_or_ids(bytes, ends, binary, ids)).flatten() {
                         Some(coded) => coded,
-                        None => {
-                            if !ids.is_empty() && !dict.filled {
-                                // A binary row (or no memory): from now on
-                                // the column's repeated strLs come in full,
-                                // and those this call left out get their
-                                // bytes from the dictionary.
-                                reader.give_strls_in_full(k);
-                                dict.filled = true;
-                                if ids.iter().any(|&id| id & dta::SKIPPED != 0) {
-                                    let (full, full_ends) = strings::fill_repeats(dict, bytes, ends, ids, 4 * BUDGET)
-                                        .ok_or_else(|| too_large(4 * BUDGET))?;
-                                    *bytes = full;
-                                    *ends = full_ends;
-                                }
-                            }
-                            strings::plain(bytes, ends, binary).ok_or_else(|| too_large(bytes.len()))?
-                        }
+                        // Rows repeating a strL came without bytes: only codes hold them.
+                        None if !ids.is_empty() => return Err(too_large(bytes.len())),
+                        None => strings::plain(bytes, ends, binary).ok_or_else(|| too_large(bytes.len()))?,
                     },
                 ),
             });
@@ -348,8 +334,11 @@ const STRING_LIMIT: usize = (1 << 29) - 24;
 /// cumulative UTF-16 ends (u32, one per row), 2 the binary flags (u8,
 /// strLs only), 3 every row's bytes as decoded (for the binary rows), 4
 /// their cumulative byte ends (u32, one per row). Dictionary codes: 0
-/// the new values' bytes, 1 their cumulative UTF-16 ends, 5 the codes
-/// (u32, one per row). Previews (plain): 6 the stored lengths (u32, one
+/// the new text values' bytes, 1 the new values' cumulative UTF-16 ends,
+/// 5 the codes (u32, one per row); for a strL column with new binary
+/// values, 7 a flag per new value (u8, 1 for binary; empty when none
+/// is), 8 the binary values' bytes and 9 their cumulative ends (u32).
+/// Previews (plain): 6 the stored lengths (u32, one
 /// per row). Returns a pointer; `dta_result_len` gives the element count.
 #[no_mangle]
 pub extern "C" fn dta_column_part(h: u32, k: usize, part: u32) -> *const u8 {
@@ -373,6 +362,9 @@ pub extern "C" fn dta_column_part(h: u32, k: usize, part: u32) -> *const u8 {
             (_, Some(Strings::Coded { new_bytes, .. }), 0) => (new_bytes.as_ptr(), new_bytes.len()),
             (_, Some(Strings::Coded { new_utf16, .. }), 1) => (new_utf16.as_ptr() as *const u8, new_utf16.len()),
             (_, Some(Strings::Coded { codes, .. }), 5) => (codes.as_ptr() as *const u8, codes.len()),
+            (_, Some(Strings::Coded { binary, .. }), 7) => (binary.new_binary.as_ptr(), binary.new_binary.len()),
+            (_, Some(Strings::Coded { binary, .. }), 8) => (binary.binary_bytes.as_ptr(), binary.binary_bytes.len()),
+            (_, Some(Strings::Coded { binary, .. }), 9) => (binary.binary_ends.as_ptr() as *const u8, binary.binary_ends.len()),
             (Column::Strings { .. }, Some(_), 6) => {
                 let stored = handle.reader.stored_lengths(k);
                 (stored.as_ptr() as *const u8, stored.len())

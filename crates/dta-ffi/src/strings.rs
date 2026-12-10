@@ -101,23 +101,33 @@ pub struct Dict {
     /// code of each strL id met, so a row repeating a strL, which comes
     /// with no bytes, is coded without hashing its text.
     by_id: IdMap<u32>,
-    /// The column gave the dictionary up and its repeated strLs were
-    /// filled in (`fill_repeats`): from then on they come in full.
-    pub filled: bool,
-    /// A strL column whose values outgrew the dictionary: it codes each
-    /// strL by id alone, no longer by text (`code_ids`).
+    /// A strL column whose values outgrew the dictionary, or that holds a
+    /// binary strL: it codes each strL by id alone, no longer by text
+    /// (`code_ids`).
     by_id_only: bool,
     /// Values handed to JavaScript so far by `code_ids`.
     total: u32,
 }
 
+/// A call's new binary values (see `Strings::Coded`).
+#[derive(Default)]
+pub struct Binary {
+    pub new_binary: Vec<u8>,
+    pub binary_bytes: Vec<u8>,
+    pub binary_ends: Vec<u32>,
+}
+
 /// What a call hands JavaScript for one string column.
 pub enum Strings {
     /// Codes for every row of the call, and the values first seen in it
-    /// (UTF-8 bytes and cumulative UTF-16 ends). Not `distinct` once a
-    /// strL column codes by strL alone (`Dict::code_ids`): then two codes
-    /// may share a text.
-    Coded { codes: Vec<u32>, new_bytes: Vec<u8>, new_utf16: Vec<u32>, distinct: bool },
+    /// (the text values' UTF-8 bytes, and cumulative UTF-16 ends, one per
+    /// value). Not `distinct` once a strL column codes by strL alone
+    /// (`Dict::code_ids`): then two codes may share a text. A strL column
+    /// may have binary values among the new ones: `new_binary` then
+    /// marks them (1 a value; empty when none is), and they are not in
+    /// `new_bytes` but end to end in `binary_bytes`, with cumulative ends
+    /// in `binary_ends`; they add nothing to the UTF-16 ends.
+    Coded { codes: Vec<u32>, new_bytes: Vec<u8>, new_utf16: Vec<u32>, distinct: bool, binary: Binary },
     /// Every row: text bytes with cumulative UTF-16 ends. With binary
     /// rows, `text` is a copy of the text rows alone; JavaScript takes
     /// the binary rows from the column's own bytes, by its byte ends, so
@@ -233,7 +243,13 @@ impl Dict {
     /// values are always distinct).
     pub fn code_or_ids(&mut self, bytes: &[u8], ends: &[usize], binary: &[bool], ids: &[u64]) -> Option<Strings> {
         if ids.is_empty() {
-            self.code(bytes, ends, binary).map(|(codes, new_bytes, new_utf16)| Strings::Coded { codes, new_bytes, new_utf16, distinct: true })
+            self.code(bytes, ends, binary).map(|(codes, new_bytes, new_utf16)| Strings::Coded {
+                codes,
+                new_bytes,
+                new_utf16,
+                distinct: true,
+                binary: Binary::default(),
+            })
         } else {
             self.code_ids(bytes, ends, binary, ids)
         }
@@ -243,32 +259,27 @@ impl Dict {
     /// whose rows repeating a strL may come without bytes, so it must
     /// stay coded: a strL met before takes its code by id; a new one is
     /// looked up by text while the dictionary holds, and once it would
-    /// give up (too many distinct values, too much text, or colliding
-    /// hashes) takes a new code of its own, and the call's codes are no
-    /// longer `distinct`. None, giving up, only for a
-    /// binary row (or no memory).
+    /// give up (too many distinct values, too much text, colliding hashes
+    /// or a binary strL) takes a new code of its own, and the call's
+    /// codes are no longer `distinct`. None only when memory is short.
     pub fn code_ids(&mut self, bytes: &[u8], ends: &[usize], binary: &[bool], ids: &[u64]) -> Option<Strings> {
-        if self.gave_up {
-            return None;
-        }
         let mut codes = Vec::new();
-        if codes.try_reserve_exact(ends.len()).is_err() {
-            self.gave_up = true;
-            return None;
-        }
+        codes.try_reserve_exact(ends.len()).ok()?;
         let (mut new_bytes, mut new_utf16, mut units) = (Vec::new(), Vec::new(), 0u32);
+        let mut bin = Binary::default();
         let mut start = 0;
         for (i, &end) in ends.iter().enumerate() {
             self.rows += 1;
-            if binary.get(i).copied().unwrap_or(false) || self.by_id.try_reserve(1).is_err() {
-                self.gave_up = true;
-                return None;
-            }
+            self.by_id.try_reserve(1).ok()?;
+            let is_binary = binary.get(i).copied().unwrap_or(false);
             let id = ids.get(i).copied().unwrap_or(0) & !dta::SKIPPED;
             let code = match self.by_id.get(&id) {
                 Some(&code) => code,
                 None => {
                     let value = &bytes[start..end];
+                    if is_binary {
+                        self.by_id_only = true;
+                    }
                     let found = if self.by_id_only { None } else { self.find_or_add(value) };
                     let code = match found {
                         Some(code) if code < self.total => code,
@@ -277,9 +288,24 @@ impl Dict {
                                 self.by_id_only = true;
                             }
                             let code = self.total;
-                            self.total += 1;
-                            new_bytes.extend_from_slice(value);
-                            units += utf16_len(value) as u32;
+                            self.total = self.total.checked_add(1)?;
+                            new_utf16.try_reserve(1).ok()?;
+                            if is_binary || !bin.new_binary.is_empty() {
+                                // Flags for the values before the first binary one.
+                                bin.new_binary.try_reserve(new_utf16.len() + 1).ok()?;
+                                bin.new_binary.resize(new_utf16.len(), 0);
+                                bin.new_binary.push(is_binary as u8);
+                            }
+                            if is_binary {
+                                bin.binary_bytes.try_reserve(value.len()).ok()?;
+                                bin.binary_bytes.extend_from_slice(value);
+                                bin.binary_ends.try_reserve(1).ok()?;
+                                bin.binary_ends.push(u32::try_from(bin.binary_bytes.len()).ok()?);
+                            } else {
+                                new_bytes.try_reserve(value.len()).ok()?;
+                                new_bytes.extend_from_slice(value);
+                                units = units.checked_add(u32::try_from(utf16_len(value)).ok()?)?;
+                            }
                             new_utf16.push(units);
                             code
                         }
@@ -294,70 +320,8 @@ impl Dict {
             codes.push(code);
             start = end;
         }
-        Some(Strings::Coded { codes, new_bytes, new_utf16, distinct: !self.by_id_only })
+        Some(Strings::Coded { codes, new_bytes, new_utf16, distinct: !self.by_id_only, binary: bin })
     }
-}
-
-/// A call's strL column with every row's bytes, for a column that gives
-/// its dictionary up in the call: rows repeating a strL came without
-/// bytes (`Reader::identify_strls`), and get those of its first row, in
-/// this call or (from `dict`, which still holds the values) an earlier
-/// one. None if the rows would come to more than `limit` bytes or do not
-/// fit in memory.
-pub fn fill_repeats(dict: &Dict, bytes: &[u8], ends: &[usize], ids: &[u64], limit: usize) -> Option<(Vec<u8>, Vec<usize>)> {
-    // Each strL's first row in this call, plus one (0: none yet), by id.
-    // Ids are dense, at most one per strL in the file, so a vector over
-    // them takes four bytes a strL.
-    let most = ids.iter().map(|&id| id & !dta::SKIPPED).max().unwrap_or(0) as usize;
-    let mut first: Vec<u32> = Vec::new();
-    first.try_reserve_exact(most + 1).ok()?;
-    first.resize(most + 1, 0);
-    let row = |i: usize| (if i == 0 { 0 } else { ends[i - 1] }, ends[i]);
-    // Where row i's value is: this call's row j, or dict value c.
-    enum From {
-        Row(usize),
-        Dict(usize),
-    }
-    let source = |first: &mut [u32], i: usize| -> From {
-        let skipped = ids[i] & dta::SKIPPED != 0;
-        let id = (ids[i] & !dta::SKIPPED) as usize;
-        if id == 0 {
-            return From::Row(i);
-        }
-        match (skipped, first[id]) {
-            (false, 0) => {
-                first[id] = i as u32 + 1;
-                From::Row(i)
-            }
-            (false, _) => From::Row(i),
-            (true, 0) => From::Dict(dict.by_id.get(&(id as u64)).map_or(usize::MAX, |&c| c as usize)),
-            (true, j) => From::Row(j as usize - 1),
-        }
-    };
-    let mut size = 0usize;
-    for i in 0..ends.len() {
-        let len = match source(&mut first, i) {
-            From::Row(j) => row(j).1 - row(j).0,
-            // A strL given in an earlier call, while the column was a
-            // dictionary, is in it; none other is skipped.
-            From::Dict(c) if c < dict.ends.len() => dict.value(c).len(),
-            From::Dict(_) => return None,
-        };
-        size = size.checked_add(len).filter(|&s| s <= limit)?;
-    }
-    first.fill(0);
-    let mut out = Vec::new();
-    out.try_reserve_exact(size).ok()?;
-    let mut out_ends = Vec::new();
-    out_ends.try_reserve_exact(ends.len()).ok()?;
-    for i in 0..ends.len() {
-        match source(&mut first, i) {
-            From::Row(j) => out.extend_from_slice(&bytes[row(j).0..row(j).1]),
-            From::Dict(c) => out.extend_from_slice(dict.value(c)),
-        }
-        out_ends.push(out.len());
-    }
-    Some((out, out_ends))
 }
 
 /// The plain form of a call's string column, or None if module memory

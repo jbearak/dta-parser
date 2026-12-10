@@ -26,12 +26,12 @@ first time is looked up by its text, hashed with random keys, so two
 records of one text share a value and the values stay distinct, which
 dtatools' `tab()` and `dta_group_id()` rely on. The wasm module codes a
 strL column by text while its dictionary holds. When it would give the
-dictionary up, it keeps coding by id instead, and says its values may
-now repeat a text (mode 3), so the reader gives a string column where a
-dictionary was asked for, as when a dictionary is given up. Only a
-binary row turns the column plain: the module then fills that call's
-skipped rows from the dictionary and asks the reader for every strL in
-full from then on.
+dictionary up, or meets a binary strL, it keeps coding by id instead,
+and says its values may now repeat a text (mode 3), so the reader gives
+a string column where a dictionary was asked for, as when a dictionary
+is given up. Binary values come with the call's new values, and each
+binary row gets its own copy, counted against the read's limit as in a
+plain read. A column never turns plain once it holds skipped rows.
 
 **Writes replace a file only when whole.** `save_dta()` and
 `writeDtaFile()` created the file, which emptied it, before the data

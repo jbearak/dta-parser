@@ -28,7 +28,12 @@ pub fn write_file(path: impl AsRef<Path>, data: &Dataset, options: &WriteOptions
             return Err(Error::new(format!("{} is a directory", dest.display())).of(ErrorKind::Invalid));
         }
         Ok(m) if !m.is_file() => return write_with(data, InPlace::new(&dest, false), options),
-        Ok(m) => Some(m.permissions()),
+        Ok(m) => {
+            // A file one may not write stays an error, as when it was
+            // opened for writing, though the directory may take a new one.
+            OpenOptions::new().write(true).open(&dest)?;
+            Some(m.permissions())
+        }
         Err(_) => None,
     };
     let (file, staged) = match staging_file(&dest, existing.as_ref()) {
@@ -77,10 +82,10 @@ fn staging_file(dest: &Path, existing: Option<&fs::Permissions>) -> io::Result<(
         Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    let base = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     for _ in 0..100 {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let staged = dir.join(format!(".{base}.{}-{n}.tmp", std::process::id()));
+        // Short, so it fits wherever the destination's own name does.
+        let staged = dir.join(format!(".dta-{}-{n}.tmp", std::process::id()));
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]

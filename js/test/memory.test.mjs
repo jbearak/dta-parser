@@ -322,3 +322,13 @@ test("a strL column that outgrows its dictionary keeps reading rows that repeat 
   r.close();
   survivorReads();
 });
+
+test("a large text strL that fits once but not twice is DTA_TOO_LARGE, not a trap", { skip }, () => {
+  // Coded by strL, its text was copied for JavaScript without checking
+  // for room: in this 64 MiB module, a 38 MiB strL trapped, closing every reader.
+  const bytes = ordinary.writeDta({ variables: [{ name: "l", type: "strL", values: ["a".repeat(38 << 20)] }] });
+  const r = capped.openDta(bytes);
+  assert.throws(() => r.readColumns(["l"]), tooLarge);
+  r.close();
+  survivorReads();
+});

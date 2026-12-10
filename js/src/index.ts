@@ -462,7 +462,7 @@ export class DtaReader implements TableReader {
     }
     // Each string column's distinct values so far, while the module
     // codes it.
-    const seen: string[][] = indices.map(() => []);
+    const seen: (string | Uint8Array)[][] = indices.map(() => []);
     // Text a read makes into new strings, a call at a time. Rows that
     // repeat a strL share its record in the file, but plain columns get
     // a copy per row: a few MB can claim more than any heap holds. A
@@ -486,10 +486,20 @@ export class DtaReader implements TableReader {
             const values = seen[k];
             const fresh = wasm.part(handle, k, 1, "u32");
             if (fresh.length > 0) {
-              // One decode for the call's new values, then a substring each.
+              // One decode for the call's new text values, then a
+              // substring each; binary strLs (mode 3) come apart.
               const text = utf8.decode(wasm.part(handle, k, 0, "u8"));
+              const isBinary = wasm.part(handle, k, 7, "u8").slice();
+              const binary = isBinary.length ? wasm.part(handle, k, 8, "u8").slice() : undefined;
+              const binaryEnds = isBinary.length ? wasm.part(handle, k, 9, "u32").slice() : undefined;
               let from = 0;
+              let b = 0;
               for (let i = 0; i < fresh.length; i++) {
+                if (isBinary[i]) {
+                  values.push(binary!.subarray(b === 0 ? 0 : binaryEnds![b - 1], binaryEnds![b]));
+                  b++;
+                  continue;
+                }
                 values.push(text.substring(from, fresh[i]));
                 from = fresh[i];
               }
@@ -497,7 +507,7 @@ export class DtaReader implements TableReader {
             const codes = wasm.part(handle, k, 5, "u32");
             if (column.kind === "dictionary" && mode === 2) {
               column.codes.set(codes, done);
-              column.values = values;
+              column.values = values as string[];
               continue;
             }
             // Mode 3: a strL column coded by strL, whose values may
@@ -509,7 +519,20 @@ export class DtaReader implements TableReader {
               for (let i = 0; i < done; i++) strings[i] = target.values[target.codes[i]];
               target = out[k] = { kind: "string", values: strings };
             }
-            for (let i = 0; i < n; i++) target.values[done + i] = values[codes[i]];
+            for (let i = 0; i < n; i++) {
+              const value = values[codes[i]];
+              if (typeof value === "string") {
+                target.values[done + i] = value;
+                continue;
+              }
+              // Each binary row its own bytes, as in a plain read, and
+              // counted against the read's limit as those are.
+              held += value.length;
+              if (held > allowed) {
+                throw dtaError("DTA_TOO_LARGE", `the strings of ${count} rows come to more than ${allowed} bytes, from a file of ${this.length}; read fewer rows, or set maxStringBytes`);
+              }
+              target.values[done + i] = value.slice();
+            }
             continue;
           }
           // Plain from here on. A dictionary column that gave up becomes

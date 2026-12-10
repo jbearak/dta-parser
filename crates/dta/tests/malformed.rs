@@ -223,11 +223,11 @@ fn identified_strls_give_a_repeated_strl_once_per_read() {
         calls += 1;
     }
     assert!(calls <= 3, "{calls} calls");
-    // A column given in full from some row on: its rows' bytes again.
+    // A new read gives each strL's bytes again.
     r.identify_strls(true);
     into[0].clear();
     r.read_into(&[0], 0, 3, None, &mut into).unwrap();
-    r.give_strls_in_full(0);
+    r.identify_strls(true);
     into[0].clear();
     r.read_into(&[0], 3, 3, None, &mut into).unwrap();
     for (i, v) in values.iter().enumerate() {

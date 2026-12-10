@@ -240,12 +240,7 @@ impl Seen {
     }
 }
 
-/// A column of an identifying read: still leaving repeated strLs out,
-/// with those it has given (once it has given one), or giving all in full.
-enum ColumnIds {
-    Open(Option<Seen>),
-    Full,
-}
+
 
 /// Set in a row's strL id when the row repeats a strL given earlier in
 /// the read and so comes without its bytes ([`Reader::identify_strls`]).
@@ -301,9 +296,9 @@ pub struct Reader<S: Source> {
     /// Per column read, the stored lengths of the last preview read.
     stored: Vec<Vec<u32>>,
     /// With `Some`, strLs are identified (see [`Reader::identify_strls`]):
-    /// per column read, the ids of the text strLs given so far, or None
-    /// once the column gives every strL in full.
-    strl_ids: Option<Vec<ColumnIds>>,
+    /// per column read, the ids of the text strLs given so far (None
+    /// until it gives one).
+    strl_ids: Option<Vec<Option<Seen>>>,
     /// Rows the current read asks for, to size a `Seen`.
     read_rows: u64,
     options: Options,
@@ -454,19 +449,6 @@ impl<S: Source> Reader<S> {
         self.strl_ids = on.then(Vec::new);
     }
 
-    /// Stop leaving out repeated strLs in column `k` (by position in the
-    /// read's `columns`) for the rest of the read: its caller can no
-    /// longer fill them in. Its rows keep their ids.
-    #[doc(hidden)]
-    pub fn give_strls_in_full(&mut self, k: usize) {
-        if let Some(seen) = self.strl_ids.as_mut() {
-            if seen.len() <= k {
-                seen.resize_with(k + 1, || ColumnIds::Open(None));
-            }
-            seen[k] = ColumnIds::Full;
-        }
-    }
-
     /// The id of strL `key`: one more than its place in the index, so ids
     /// are small, never 0, and not of the file's choosing (sets of them
     /// cannot be made to collide where hashing is not randomised).
@@ -477,17 +459,16 @@ impl<S: Source> Reader<S> {
     /// Whether column `k` of an identifying read has given text strL `id`
     /// already, so a row repeating it gets no bytes.
     fn strl_given(&self, k: usize, id: u64) -> bool {
-        matches!(self.strl_ids.as_ref().and_then(|seen| seen.get(k)), Some(ColumnIds::Open(Some(s))) if s.contains(id))
+        matches!(self.strl_ids.as_ref().and_then(|seen| seen.get(k)), Some(Some(s)) if s.contains(id))
     }
 
-    /// Whether column `k` leaves out repeats of `entry`: an identifying
-    /// read without a preview cap, of a text strL of `SKIP_MIN` bytes or
-    /// more, in a column still leaving repeats out.
-    fn strl_skips(&self, k: usize, entry: StrlEntry) -> bool {
+    /// Whether an identifying read leaves out repeats of `entry`: one
+    /// without a preview cap, of a text strL of `SKIP_MIN` bytes or more.
+    fn strl_skips(&self, entry: StrlEntry) -> bool {
         !entry.binary
             && entry.len >= SKIP_MIN
             && self.preview.is_none()
-            && self.strl_ids.as_ref().is_some_and(|seen| !matches!(seen.get(k), Some(ColumnIds::Full)))
+            && self.strl_ids.is_some()
     }
 
     /// Record that column `k` has given text strL `id`.
@@ -496,11 +477,9 @@ impl<S: Source> Reader<S> {
         let rows = self.read_rows;
         if let Some(seen) = self.strl_ids.as_mut() {
             if seen.len() <= k {
-                seen.resize_with(k + 1, || ColumnIds::Open(None));
+                seen.resize_with(k + 1, || None);
             }
-            if let ColumnIds::Open(slot) = &mut seen[k] {
-                slot.get_or_insert_with(|| Seen::new(strls, rows)).insert(id);
-            }
+            seen[k].get_or_insert_with(|| Seen::new(strls, rows)).insert(id);
         }
     }
 
@@ -796,7 +775,7 @@ impl<S: Source> Reader<S> {
                                 // an identifying read costs nothing; one first
                                 // met in this chunk counts in full each time,
                                 // which at worst ends the call early.
-                                let repeat = found.is_some_and(|(e, key)| self.strl_skips(k, e) && self.strl_given(k, self.strl_id(key)));
+                                let repeat = found.is_some_and(|(e, key)| self.strl_skips(e) && self.strl_given(k, self.strl_id(key)));
                                 let len = if repeat { 0 } else { found.map_or(0, |(e, _)| e.len as usize) };
                                 let len = self.preview.map_or(len, |cap| len.min(cap));
                                 // UTF-8 text decodes to its own length
@@ -1046,7 +1025,7 @@ impl<S: Source> Reader<S> {
         let Column::Strings { bytes, ends, binary, ids } = out else { return Ok(stored) };
         binary.reserve(refs.len());
         let identifying = self.strl_ids.is_some();
-        let skipped = |r: &Self, e: StrlEntry, id: u64| r.strl_skips(k, e) && r.strl_given(k, id);
+        let skipped = |r: &Self, e: StrlEntry, id: u64| r.strl_skips(e) && r.strl_given(k, id);
         let enc = self.meta.encoding;
         let max_units = self.options.max_text_units;
         let no_memory = || Error::new(format!("no memory to resolve {} strLs", refs.len())).of(ErrorKind::TooLarge);
@@ -1186,7 +1165,7 @@ impl<S: Source> Reader<S> {
                 if done.len() < done.capacity() {
                     done.insert(id, (at, bytes.len(), stored_len, is_binary));
                 }
-                if self.strl_skips(k, entry) {
+                if self.strl_skips(entry) {
                     self.strl_note(k, id);
                 }
 

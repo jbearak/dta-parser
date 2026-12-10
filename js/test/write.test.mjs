@@ -304,3 +304,20 @@ test("two variables of one name are refused; names differing in case are not", (
   const r = openDta(writeDta({ variables: [{ name: "a", values: [1] }, { name: "A", values: [2] }] }));
   assert.deepEqual(r.readColumns(["a", "A"]).map((c) => c.values[0]), [1, 2]);
 });
+
+test("writeDtaFile follows a link as the filesystem does, and leaves a read-only file alone", { skip: process.platform === "win32" }, () => {
+  // path.join resolved alias/.. to the link's own directory; the
+  // filesystem resolves it through alias.
+  const dir = mkdtempSync(join(tmpdir(), "dta-"));
+  mkdirSync(join(dir, "real", "sub"), { recursive: true });
+  symlinkSync("real/sub", join(dir, "alias"));
+  symlinkSync("alias/../t.dta", join(dir, "out.dta"));
+  writeDtaFile(join(dir, "out.dta"), { variables: [{ name: "x", values: [2] }] });
+  assert.deepEqual(openDtaFile(join(dir, "real", "t.dta")).readColumns(["x"])[0].values, Float64Array.of(2));
+  assert.equal(existsSync(join(dir, "t.dta")), false);
+  const ro = join(dir, "ro.dta");
+  writeFileSync(ro, "keep");
+  chmodSync(ro, 0o444);
+  assert.throws(() => writeDtaFile(ro, { variables: [{ name: "x", values: [1] }] }), /EACCES|permission/i);
+  assert.equal(readFileSync(ro, "utf8"), "keep");
+});

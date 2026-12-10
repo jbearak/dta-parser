@@ -34,7 +34,10 @@ const columns = {
   lateL: Array.from({ length: ROWS }, (_, i) => (i < 30_000 ? (i % 7 === 0 ? "long ".repeat(400) : pool[i % 3]) : `v${i}é`)),
   binaryLateL: Array.from({ length: ROWS }, (_, i) => (i === 100_000 ? Uint8Array.of(9, 0, 9) : long(pool[i % pool.length]))),
 };
-const strLs = ["fewL", "mixedL", "lateL", "binaryLateL"];
+const shared = Uint8Array.of(7, 0, 7);
+// Binary strLs that repeat (one record), among long text that repeats.
+columns.binaryRepeatL = Array.from({ length: ROWS }, (_, i) => (i % 3 === 0 ? shared : long(pool[i % pool.length])));
+const strLs = ["fewL", "mixedL", "lateL", "binaryLateL", "binaryRepeatL"];
 
 const bytes = writeDta({
   variables: [
@@ -67,8 +70,11 @@ for (const strings of ["plain", "dictionary"]) {
     for (const [k, name] of ["few", "distinct", "late", "mixed"].entries()) same(expand(read[k]), columns[name], name);
     const strl = r.readColumns(strLs, { strings });
     for (const [k, name] of strLs.entries()) same(expand(strl[k]), columns[name], name);
+    // Each binary row its own bytes, not one array shared.
+    const repeats = expand(strl[strLs.indexOf("binaryRepeatL")]);
+    assert.notEqual(repeats[0], repeats[3]);
     if (strings === "dictionary") {
-      assert.deepEqual(strl.map((c) => c.kind), ["dictionary", "string", "string", "string"]);
+      assert.deepEqual(strl.map((c) => c.kind), ["dictionary", "string", "string", "string", "string"]);
       assert.deepEqual(strl[0].values, [...new Set(columns.fewL)]);
       assert.deepEqual(read.map((c) => c.kind), ["dictionary", "string", "string", "string"]);
       // Distinct values in order of first appearance.
