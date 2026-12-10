@@ -198,6 +198,12 @@ impl<'a> Plan<'a> {
         if data.sort_order.iter().any(|&s| s >= k) {
             return Err(Error::invalid("the sort order names a variable that does not exist"));
         }
+        // The list has room for each variable once and its terminator:
+        // a repeat would push the terminator out and cut the order short.
+        let mut sorted = HashSet::with_capacity(data.sort_order.len());
+        if let Some(&s) = data.sort_order.iter().find(|&&s| !sorted.insert(s)) {
+            return Err(Error::invalid(format!("the sort order names {} twice", data.variables[s].name)));
+        }
         let mut errors: Vec<Option<Error>> = data.variables.iter().map(|v| check_metadata(v).err()).collect();
         // What workers may see of each numeric column: no string closure,
         // which need not be Sync.

@@ -1,5 +1,6 @@
 // Helpers both writers use; nothing here is exported from the package.
 
+import { dtaError } from "./errors";
 import { missingCode } from "./tagged";
 import { MISSING_NAMES, type Missing } from "./values";
 
@@ -94,16 +95,34 @@ export function packTextsBy(n: number, get: (i: number) => string | Uint8Array):
 const JOIN_LENGTH = 12;
 const JOIN_ROWS = 1 << 16;
 
-/** Numbers and their missing codes, as the module takes them. */
-export function packNumbers(values: readonly (number | Missing | null)[]): { values: Float64Array; missing: Uint8Array } {
+/**
+ * Numbers and their missing codes, as the module takes them. Anything
+ * else (a boolean, a Date, a hole, an object without a missing value's
+ * name) is an error naming `what`, not a silent 0.
+ */
+export function packNumbers(values: readonly (number | Missing | null)[], what: string): { values: Float64Array; missing: Uint8Array } {
   const out = { values: new Float64Array(values.length), missing: new Uint8Array(values.length) };
-  values.forEach((v, i) => {
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i] as unknown;
     if (typeof v === "number") {
       const code = v === v ? 0 : missingCode(v);
       if (code) out.missing[i] = code;
       else out.values[i] = v;
-    } else out.missing[i] = v === null ? 1 : MISSING_NAMES.indexOf(v.missing) + 1;
-  });
+    } else if (v === null) out.missing[i] = 1;
+    else {
+      const code = typeof v === "object" ? MISSING_NAMES.indexOf((v as Missing).missing) + 1 : 0;
+      if (!code) throw dtaError("DTA_INVALID", `${what} holds ${describe(v)}, which is not a number, a missing value, or null`, undefined, TypeError);
+      out.missing[i] = code;
+    }
+  }
   return out;
 }
 
+
+/** A short description of a value that is not a number, for errors. */
+function describe(v: unknown): string {
+  if (v === undefined) return "undefined";
+  if (v instanceof Date) return "a Date";
+  if (typeof v === "object") return "an object";
+  return `a ${typeof v}`;
+}

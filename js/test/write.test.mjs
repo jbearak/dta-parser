@@ -305,6 +305,32 @@ test("two variables of one name are refused; names differing in case are not", (
   assert.deepEqual(r.readColumns(["a", "A"]).map((c) => c.values[0]), [1, 2]);
 });
 
+test("a numeric value that is not a number, a missing value or null is refused, not written as 0", () => {
+  // Plain JavaScript can pass anything; each of these used to be written as 0 (#112).
+  const invalid = (e) => e.code === "DTA_INVALID" && e instanceof TypeError;
+  for (const bad of [true, new Date(0), { missing: "x" }, new Number(5), "5".split("")[9]]) {
+    assert.throws(() => writeDta({ variables: [{ name: "x", values: [1, bad] }] }), invalid, String(bad));
+  }
+  assert.throws(() => writeDta({ variables: [{ name: "x", values: new Array(2) }] }), /x holds undefined/);
+  assert.throws(
+    () => writeDta({ variables: [{ name: "x", values: [1], valueLabels: "s" }], valueLabels: { s: new Map([[true, "yes"]]) } }),
+    /value label set s holds a boolean/,
+  );
+  // Missing values, as the frozen constants or plain objects, and null still go in.
+  const r = openDta(writeDta({ variables: [{ name: "x", values: [MISSING[".a"], { missing: ".b" }, null, 5] }] }));
+  assert.deepEqual(r.readRows(0, 4).map(([v]) => v), [MISSING[".a"], MISSING[".b"], MISSING["."], 5]);
+});
+
+test("a storage type is one of the five, not a name every object has", () => {
+  assert.throws(() => writeDta({ variables: [{ name: "x", type: "constructor", values: [2] }] }), /unknown type constructor/);
+  assert.throws(() => writeDta({ variables: [{ name: "x", type: "toString", values: new Float64Array([2]) }] }), /cannot be toString/);
+});
+
+test("a sort order naming a variable twice is refused", () => {
+  // The list holds each variable once and an end marker; a repeat cut it short.
+  assert.throws(() => writeDta({ variables: [{ name: "x", values: [1] }], sortedBy: ["x", "x", "x"] }), /names x twice/);
+});
+
 test("writeDtaFile follows a link as the filesystem does, and leaves a read-only file alone", { skip: process.platform === "win32" }, () => {
   // path.join resolved alias/.. to the link's own directory; the
   // filesystem resolves it through alias.

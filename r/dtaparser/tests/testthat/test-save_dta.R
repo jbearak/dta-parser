@@ -281,3 +281,54 @@ test_that("strings marked latin1 are written as the text they hold", {
   save_dta(data.frame(s = s), tempfile(fileext = ".dta"))
   expect_gte(state(s), 0)
 })
+
+test_that("columns save_dta cannot write as they are are errors, not wrong numbers", {
+  path <- tempfile(fileext = ".dta")
+  # bit64's integer64 holds the integers' bits in a double vector: 1:3
+  # were written as 4.9e-324 and the like.
+  i64 <- structure(c(1, 2, 3) * 0, class = "integer64")
+  expect_error(save_dta(data.frame(id = i64), path), "integer64")
+  # A matrix column was written as one column of all its cells.
+  df <- data.frame(id = 1:2)
+  df$m <- matrix(1:4, nrow = 2)
+  expect_error(save_dta(df, path), "m, a column of 2 dimensions")
+  # A name that is not UTF-8 (marked "bytes") is an error, not "".
+  df <- data.frame(a = 1)
+  name <- rawToChar(as.raw(0xff))
+  Encoding(name) <- "bytes"
+  names(df) <- name
+  expect_error(save_dta(df, path), "is not UTF-8")
+})
+
+test_that("a data frame of no columns keeps its rows", {
+  # The row count came from the first column, so 0 here.
+  back <- read_dta(saved(data.frame(row.names = 1:3)))
+  expect_identical(dim(back), c(3L, 0L))
+  # A data frame class whose dim() says nothing is an error, not a crash.
+  registerS3method("dim", "dtaparser_test_nodim", function(x) NULL)
+  odd <- structure(data.frame(a = 1), class = c("dtaparser_test_nodim", "data.frame"))
+  expect_error(save_dta(odd, tempfile(fileext = ".dta")), "row count")
+})
+
+test_that("columns sharing a label set must agree on .a to .z too", {
+  # identical() takes every NA as one, so .b silently replaced .a.
+  a <- with_labels(c(1, NA), c(no = tagged_na("a")))
+  b <- with_labels(c(1, NA), c(no = tagged_na("b")))
+  attr(a, "label_set") <- "s"
+  attr(b, "label_set") <- "s"
+  expect_error(save_dta(data.frame(a = a, b = b), tempfile(fileext = ".dta")), "have different labels")
+  attr(b, "labels") <- attr(a, "labels")
+  back <- read_dta(saved(data.frame(a = a, b = b)))
+  expect_identical(na_tag(val_labels(back$b)), c(no = "a"))
+})
+
+test_that("a label set named in latin1 stays attached to its column", {
+  # The set was written under its UTF-8 name and the column named it
+  # in latin1, which the writer took as "": the column lost its labels.
+  x <- with_labels(c(1, 2), c(one = 1))
+  name <- rawToChar(as.raw(0xe9))
+  Encoding(name) <- "latin1"
+  attr(x, "label_set") <- name
+  back <- read_dta(saved(data.frame(x = x)))
+  expect_identical(val_labels(back$x), c(one = 1))
+})

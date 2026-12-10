@@ -171,7 +171,7 @@ impl StrlIndex {
     /// An index exported by `to_bytes`, checked against `shape` and for
     /// consistency: the header matches, the version is known, the arrays
     /// have the stated lengths, keys strictly increase, and each payload
-    /// lies inside the strL section. Any failure is a `Corrupt` error.
+    /// lies inside the strL section, apart from every other. Any failure is a `Corrupt` error.
     pub fn from_bytes(bytes: &[u8], shape: &Shape) -> Result<StrlIndex> {
         let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap_or_default());
         let half = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap_or_default());
@@ -220,6 +220,19 @@ impl StrlIndex {
             index.offsets.push(o);
             index.lens.push(l);
         }
+        // Records never share bytes: two entries that did would let one
+        // key be read with another's checked header. Each payload comes
+        // after its record's header (GSO, v, o, type, length).
+        let head = if shape.release == 117 { 16 } else { 20 };
+        let mut order: Vec<usize> = Vec::new();
+        order.try_reserve_exact(n).map_err(|_| too_large())?;
+        order.extend(0..n);
+        order.sort_unstable_by_key(|&i| index.offsets[i]);
+        let (offsets, lens) = (&index.offsets, &index.lens);
+        let first = order.first().map_or(u64::MAX, |&i| offsets[i]);
+        if first < shape.start + head || order.windows(2).any(|w| offsets[w[0]] + lens[w[0]] as u64 + head > offsets[w[1]]) {
+            return Err(mismatch("two of its entries overlap"));
+        }
         index.binary.extend((0..words).map(|w| word(bits + w * 8)));
         Ok(index)
     }
@@ -263,7 +276,7 @@ mod tests {
     fn round_trips_and_rejects_what_does_not_match() {
         let mut index = StrlIndex::default();
         for k in [3u64, 1, 2] {
-            index.push(k, StrlEntry { offset: 100 + k * 10, len: k as u32, binary: k == 2 }).unwrap();
+            index.push(k, StrlEntry { offset: 100 + k * 30, len: k as u32, binary: k == 2 }).unwrap();
         }
         index.finish(0).unwrap();
         let bytes = index.to_bytes(&shape()).unwrap();
@@ -283,6 +296,19 @@ mod tests {
         let mut outside = bytes.clone();
         outside[HEAD + 24..HEAD + 32].copy_from_slice(&900u64.to_le_bytes());
         assert!(StrlIndex::from_bytes(&outside, &shape()).is_err());
+        // Two keys may not share bytes, payload or 20-byte header.
+        let mut shared = bytes.clone();
+        shared[HEAD + 32..HEAD + 40].copy_from_slice(&130u64.to_le_bytes());
+        assert!(StrlIndex::from_bytes(&shared, &shape()).is_err());
+        let mut overlapping = bytes.clone();
+        overlapping[HEAD + 48..HEAD + 52].copy_from_slice(&11u32.to_le_bytes());
+        assert!(StrlIndex::from_bytes(&overlapping, &shape()).is_err());
+        let mut touching = bytes.clone();
+        touching[HEAD + 48..HEAD + 52].copy_from_slice(&10u32.to_le_bytes());
+        assert!(StrlIndex::from_bytes(&touching, &shape()).is_ok());
+        let mut headless = bytes.clone();
+        headless[HEAD + 24..HEAD + 32].copy_from_slice(&110u64.to_le_bytes());
+        assert!(StrlIndex::from_bytes(&headless, &shape()).is_err());
     }
 
     use super::*;

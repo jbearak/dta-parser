@@ -98,15 +98,23 @@ save_dta <- function(data, file) {
             " Stata reserves; rename ", if (length(reserved) == 1) "it" else "them",
             " before using the file in Stata", call. = FALSE)
   }
-  label_sets <- vapply(cols, function(c) c$label_set, "", USE.NAMES = FALSE)
+  # Set names are UTF-8 where they name a set and where a column names
+  # one, else a latin1 name would leave its column without labels.
+  label_sets <- enc2utf8(vapply(cols, function(c) c$label_set, "", USE.NAMES = FALSE))
   sets <- list()
-  for (c in cols) {
-    if (!nzchar(c$label_set)) next
-    entry <- list(name = enc2utf8(c$label_set), codes = as.double(unclass(c$labels)), texts = enc2utf8(names(c$labels)))
-    if (!is.null(sets[[c$label_set]]) && !identical(sets[[c$label_set]], entry)) {
-      stop("save_dta: columns sharing label set \"", c$label_set, "\" have different labels")
+  tags <- list()
+  for (k in seq_along(cols)) {
+    c <- cols[[k]]
+    key <- label_sets[[k]]
+    if (!nzchar(key)) next
+    entry <- list(name = key, codes = as.double(unclass(c$labels)), texts = enc2utf8(names(c$labels)))
+    # identical() takes every NA as one, so .a and .b are compared by tag.
+    tag <- na_tag(unname(entry$codes))
+    if (!is.null(sets[[key]]) && !(identical(sets[[key]], entry) && identical(tags[[key]], tag))) {
+      stop("save_dta: columns sharing label set \"", key, "\" have different labels")
     }
-    sets[[c$label_set]] <- entry
+    sets[[key]] <- entry
+    tags[[key]] <- tag
   }
   text_attr <- function(name) {
     vapply(data, function(x) enc2utf8(attr(x, name, exact = TRUE) %||% ""), "", USE.NAMES = FALSE)
@@ -128,7 +136,8 @@ save_dta <- function(data, file) {
     timestamp = enc2utf8(timestamp),
     notes = notes,
     characteristics = chars,
-    sort_order = match(keys, names(data)) - 1L
+    sort_order = match(keys, names(data)) - 1L,
+    nobs = as.double(nrow(data))
   )
   .Call(C_dta_write, path.expand(file), spec)
   invisible(file)
@@ -145,6 +154,11 @@ written_column <- function(x, name) {
   format <- attr(x, "format", exact = TRUE)
   labels <- attr(x, "labels", exact = TRUE)
   label_set <- attr(x, "label_set", exact = TRUE)
+  if (!is.null(dim(x))) {
+    # A matrix or array column would be written as one column of all its
+    # cells.
+    stop("save_dta: cannot write ", name, ", a column of ", length(dim(x)), " dimensions")
+  }
   if (is.factor(x)) {
     levels <- levels(x)
     x <- as.integer(x)
@@ -170,6 +184,10 @@ written_column <- function(x, name) {
     if (.Call(C_dta_packed_state, x)[[1]] < 0) x <- enc2utf8(x)
     storage <- "str"
     labels <- NULL
+  } else if (inherits(x, "integer64")) {
+    # bit64's integer64 is a double vector holding the integers' bits, so
+    # writing it as numbers would write nonsense.
+    stop("save_dta: cannot write ", name, ", an integer64 column; convert it with as.double() or as.integer() first")
   } else if (is.numeric(x) || is.logical(x)) {
     storage <- storage %||% if (is.logical(x)) "byte" else if (is.integer(x)) integer_storage(x) else "double"
   } else {

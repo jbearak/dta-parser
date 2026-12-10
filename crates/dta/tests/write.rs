@@ -401,6 +401,16 @@ fn an_adopted_strl_index_reads_the_same_and_mismatches_are_errors() {
     let longer = strls(vec!["aa".into(), "bbbbb".into(), "€".into()]);
     let mut wrong_shape = Reader::open(Bytes(longer), Options::default()).unwrap();
     assert_eq!(wrong_shape.adopt_strl_index(&index).unwrap_err().kind, dta::ErrorKind::Corrupt);
+
+    // A record whose type byte is neither text (130) nor binary (129)
+    // does not match a text entry.
+    let gso = a.windows(3).position(|w| w == b"GSO").unwrap();
+    let mut typed = a.clone();
+    assert_eq!(typed[gso + 15], 130);
+    typed[gso + 15] = 131;
+    let mut odd = Reader::open(Bytes(typed), Options::default()).unwrap();
+    odd.adopt_strl_index(&index).unwrap();
+    assert_eq!(odd.read(&[0], 0, 3).unwrap_err().kind, dta::ErrorKind::Corrupt);
 }
 
 /// plan 0008 D6: rows read by index, in any order and with repeats, are
@@ -673,4 +683,49 @@ fn strl_entries_are_in_observation_then_variable_order() {
             assert_eq!((column.bytes(r), binary[r]), row[j], "row {r} var {j}");
         }
     }
+}
+
+/// A one-variable strL dataset of `rows`, each (bytes, binary).
+fn strl_rows(rows: &'static [(&'static [u8], bool)]) -> Dataset<'static> {
+    Dataset {
+        nobs: rows.len(),
+        label: String::new(),
+        timestamp: String::new(),
+        variables: vec![WriteVariable {
+            name: "s".into(),
+            storage: StorageType::StrL,
+            format: String::new(),
+            label: String::new(),
+            value_labels: String::new(),
+            values: Values::StrLs(Box::new(move |i| rows[i])),
+        }],
+        value_labels: vec![],
+        characteristics: vec![],
+        sort_order: vec![],
+    }
+}
+
+#[test]
+fn a_sort_order_naming_a_variable_twice_is_an_error() {
+    // The list holds each variable once and a terminator; a repeat
+    // would push the terminator out and cut the order short.
+    let mut data = strl_rows(&[(b"a", false)]);
+    data.sort_order = vec![0, 0, 0];
+    let err = write(&data, &mut Vec::new()).unwrap_err();
+    assert!(err.message.contains("names s twice"), "{err}");
+    data.sort_order = vec![0];
+    write(&data, &mut Vec::new()).unwrap();
+}
+
+#[test]
+fn a_reader_refusing_binary_strls_stops_before_reading_one() {
+    let mut out = Vec::new();
+    write(&strl_rows(&[(b"text", false), (b"\x00\x01", true)]), &mut out).unwrap();
+    let mut reader = Reader::open(Bytes(out.clone()), Options::default()).unwrap();
+    reader.read(&[0], 0, 2).unwrap();
+    reader.refuse_binary_strls(true);
+    // The text row alone reads; the binary one is an error naming the variable.
+    reader.read(&[0], 0, 1).unwrap();
+    let err = reader.read(&[0], 0, 2).unwrap_err();
+    assert!(err.message.contains("s holds binary strLs"), "{err}");
 }

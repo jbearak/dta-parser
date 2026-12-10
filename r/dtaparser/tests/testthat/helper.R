@@ -39,7 +39,8 @@ write_fixture <- function(..., sort_order = character(), data_label = "") {
     timestamp = "01 Jan 2026 00:00",
     notes = character(),
     characteristics = list(character(), character(), character()),
-    sort_order = match(sort_order, names(cols)) - 1L
+    sort_order = match(sort_order, names(cols)) - 1L,
+    nobs = as.double(length(cols[[1]]$x))
   )
   .Call(dtaparser:::C_dta_write, path, spec)
   path

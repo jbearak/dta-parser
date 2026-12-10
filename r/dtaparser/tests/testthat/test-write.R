@@ -7,7 +7,7 @@ test_that("a packed vector given as notes and characteristic values is made, the
   spec_src <- list(
     columns = list(c("first note é", "second note", "x")), names = "s", storage = "str", formats = "%9s",
     labels = "", label_sets = "", sets = list(), data_label = "", timestamp = "01 Jan 2026 00:00",
-    notes = character(), characteristics = list(character(), character(), character()), sort_order = integer()
+    notes = character(), characteristics = list(character(), character(), character()), sort_order = integer(), nobs = 3
   )
   .Call(dtaparser:::C_dta_write, src, spec_src)
   notes <- read_dta(src)$s
@@ -21,7 +21,8 @@ test_that("a packed vector given as notes and characteristic values is made, the
     labels = "", label_sets = "", sets = list(), data_label = "", timestamp = "01 Jan 2026 00:00",
     notes = notes,
     characteristics = list(rep("x", 3), c("a", "b", "c"), values),
-    sort_order = integer()
+    sort_order = integer(),
+    nobs = 3
   )
   .Call(dtaparser:::C_dta_write, path, spec)
   expect_identical(state(notes), -1)
