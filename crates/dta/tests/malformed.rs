@@ -356,3 +356,24 @@ fn a_last_characteristic_record_with_a_body_is_an_error() {
     assert!(Reader::open(Bytes(fixture), Options::default()).is_ok());
     assert!(Reader::open(Bytes(bytes), Options::default()).is_err());
 }
+
+/// haven 2.5.5 wrote `tests/data/haven_119_rows.dta` from data made here:
+/// `txt <- sprintf("r%d", 1:300); txt[1] <- strrep("x", 2046)`, then
+/// `haven::write_dta(data.frame(txt = txt), path, version = 15)`, and
+/// read it back as `txt`. Its strL cells split 2 and 6, as in 118; row
+/// 256's cell, read 3 and 5, is row 1's, so it gave row 1's text.
+#[test]
+fn haven_119_cells_split_as_118_read_every_row() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/haven_119_rows.dta");
+    let bytes = std::fs::read(path).unwrap();
+    let expect = |i: usize| if i == 0 { "x".repeat(2046) } else { format!("r{}", i + 1) };
+    let mut r = Reader::open(Bytes(bytes.clone()), Options::default()).unwrap();
+    let col = &r.read(&[0], 0, 300).unwrap()[0];
+    for i in 0..300 {
+        assert_eq!(col.bytes(i), expect(i).as_bytes(), "row {i}");
+    }
+    // A read that starts past the first 255 rows chooses the same way.
+    let mut r = Reader::open(Bytes(bytes), Options::default()).unwrap();
+    let col = &r.read(&[0], 255, 1).unwrap()[0];
+    assert_eq!(col.bytes(0), b"r256");
+}

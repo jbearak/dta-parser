@@ -521,7 +521,9 @@ impl<S: Source> Reader<S> {
     /// that the file has not changed.
     #[doc(hidden)]
     pub fn adopt_strl_index(&mut self, bytes: &[u8]) -> Result<()> {
-        self.strls = Some(StrlIndex::from_bytes(bytes, &self.shape())?);
+        let index = StrlIndex::from_bytes(bytes, &self.shape())?;
+        self.choose_strl_split(&index)?;
+        self.strls = Some(index);
         self.adopted = true;
         Ok(())
     }
@@ -982,7 +984,8 @@ impl<S: Source> Reader<S> {
         }
         let index = self.strls.as_ref().ok_or_else(|| Error::new("strLs not indexed"))?;
         let get = |(v, o): (u64, u64)| strl_index::key(v, o).and_then(|k| index.get(k).map(|e| (e, k)));
-        // haven 2.5.5 writes 119 cells with the 118 split (ADR 0005).
+        // haven 2.5.5 writes 119 cells with the 118 split (ADR 0005;
+        // choose_strl_split).
         let found = get(key).or_else(|| (self.layout.release == 119).then(|| get(self.strl_key(cell, 2))).flatten());
         match found {
             Some(e) => Ok(Some(e)),
@@ -1261,7 +1264,43 @@ impl<S: Source> Reader<S> {
         // Two strLs with one id would show one's text in the other's
         // cells, so `finish` rejects the file.
         index.finish(start)?;
+        self.choose_strl_split(&index)?;
         Ok(index)
+    }
+
+    /// Release 119 cells split their 8 bytes 3 and 5, but haven 2.5.5
+    /// writes them 2 and 6, as in 118 (ADR 0005). Some cells read either
+    /// way: row 256's under 2 and 6 is row 1's under 3 and 5. So the
+    /// split is chosen once for the file, from the first cell in its
+    /// first 255 rows that only one split finds; where none does, cells
+    /// are read 3 and 5, and 2 and 6 only where that finds nothing.
+    fn choose_strl_split(&mut self, index: &StrlIndex) -> Result<()> {
+        if self.layout.release != 119 || index.len() == 0 {
+            return Ok(());
+        }
+        let cols: Vec<usize> = (0..self.meta.variables.len())
+            .filter(|&c| self.meta.variables[c].storage == StorageType::StrL)
+            .collect();
+        let found = |r: &Self, cell: &[u8; 8], v_len: usize| {
+            let (v, o) = r.strl_key(cell, v_len);
+            strl_index::key(v, o).is_some_and(|k| index.get(k).is_some())
+        };
+        let mut row = vec![0u8; self.row_len];
+        for i in 0..self.meta.nobs.min(255) {
+            self.source.read_at(self.sections.data + i * self.row_len as u64, &mut row)?;
+            for &c in &cols {
+                let cell: [u8; 8] = row[self.offsets[c]..self.offsets[c] + 8].try_into().unwrap();
+                match (found(self, &cell, 3), found(self, &cell, 2)) {
+                    (true, false) => return Ok(()),
+                    (false, true) => {
+                        self.layout.strl_v_len = 2;
+                        return Ok(());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Every value label set in the file, in file order.
