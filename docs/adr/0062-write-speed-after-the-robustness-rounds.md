@@ -23,9 +23,12 @@ columns first name them.
 
 `integer_storage()` compared a labelled integer column with `>`, which
 dispatches through vctrs; it took about half of a DHS write in 4.0.1
-too. It compares the column's numbers.
+too. It now scans the integers in C (`dta_int_past`): comparing
+`unclass(x)` instead was as fast but copied each column, which raised
+the R heap's peak during a DHS write from 327 MB (4.0.1) to 376 MB.
 
-A DHS write went from 0.92 s (4.0.1) and 1.02 s (main) to 0.30 s.
+A DHS write went from 0.92 s (4.0.1) and 1.02 s (main) to 0.22 s, and
+its R heap's peak to 237 MB.
 
 ## npm
 
@@ -62,7 +65,7 @@ This replaces the `Float64Array` part of ADR 0061's "Writing" section.
 |---|---|---|---|
 | `long`, npm write | 2.2 s, 3.05 GB | 3.1 s, 4.0 GB | 2.1 s, 3.16 GB |
 | DHS Senegal `wm`, npm write | 0.80 s, 0.99 GB | 0.63 s, 1.44 GB | 0.60 s, 0.96 GB |
-| DHS Senegal `wm`, R write | 0.92 s | 1.02 s | 0.30 s |
+| DHS Senegal `wm`, R write | 0.92 s, 327 MB heap | 1.02 s | 0.22 s, 237 MB heap |
 
 Measured on a laptop, one process per run; haumea's numbers are in
 `bench/RESULTS.md`.
