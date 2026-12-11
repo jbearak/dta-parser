@@ -515,3 +515,19 @@ test("a sort order the rows do not follow is written only as far as they do", ()
   assert.deepEqual(sorted([2, 1, 3], ["a", "b", "c"]), []);
   assert.deepEqual(sorted([1, null, MISSING[".a"]], ["a", "a", "a"]), ["id", "s"]);
 });
+
+test("a column whose length changes during the write is an error, not bytes from elsewhere", () => {
+  // A getter that gives a shorter array once the lengths were checked.
+  let reads = 0;
+  const shrinking = { name: "b", type: "double", get values() { return ++reads < 5 ? new Float64Array(1000) : new Float64Array(1); } };
+  assert.throws(() => writeDta({ variables: [{ name: "a", values: new Float64Array(1000) }, shrinking] }), { code: "DTA_INVALID" });
+  // A resizable buffer shrunk by a later variable's getter.
+  const buffer = new ArrayBuffer(8000, { maxByteLength: 8000 });
+  const a = new Float64Array(buffer);
+  const b = { name: "b", values: new Float64Array(1000), get label() { buffer.resize(8); return "x"; } };
+  assert.throws(() => writeDta({ variables: [{ name: "a", values: a }, b] }), { code: "DTA_INVALID" });
+  // A string column whose array is replaced likewise.
+  reads = 0;
+  const s = { name: "s", type: "string", get values() { return ++reads < 5 ? Array(1000).fill("x") : ["x"]; } };
+  assert.throws(() => writeDta({ variables: [{ name: "a", values: new Float64Array(1000) }, s] }), { code: "DTA_INVALID" });
+});

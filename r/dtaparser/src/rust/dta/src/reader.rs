@@ -1337,10 +1337,14 @@ impl<S: Source> Reader<S> {
         // readstata13 and ReadStat (writer, and reader since dev 69d8f91)
         // have it. Released ReadStat read 33, so a file written to match
         // that is read too.
-        match sets {
-            Err(e) if self.layout.release == 108 => self.label_sets(&section, start, 33).map_err(|_| e),
-            sets => sets,
-        }
+        let mut sets = match sets {
+            Err(e) if self.layout.release == 108 => self.label_sets(&section, start, 33).map_err(|_| e)?,
+            sets => sets?,
+        };
+        // A variable with no value labels names the set "", so a set of
+        // that name would label every such variable. It labels none.
+        sets.retain(|s| !s.name.is_empty());
+        Ok(sets)
     }
 
     /// The value label sets in `section` (which starts at byte `start`),

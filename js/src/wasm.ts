@@ -224,6 +224,10 @@ function writeParts(nobs: number, parts: WritePart[], info: string[], sink: (byt
       owned.push([ptr, data.byteLength]);
       return ptr;
     };
+    // The module reads `nobs` of each from its pointer. writeDta checked
+    // the lengths, but a getter or a resizable buffer may have changed them.
+    const rows = part.kind === "numbers" ? [part.values, part.missing] : part.kind === "strings" ? [part.ends, part.binary ?? part.ends] : [];
+    if (rows.some((a) => a.length !== nobs)) throw dtaError("DTA_INVALID", `a column changed length during the write, from ${nobs} rows`, undefined, RangeError);
     let ok: number;
     try {
       if (part.kind === "numbers") {

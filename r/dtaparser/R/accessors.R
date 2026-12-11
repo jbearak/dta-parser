@@ -196,7 +196,8 @@ val_label <- function(x, values = x) {
   }
   values <- as.double(unclass(values))
   codes <- as.double(unclass(labels))
-  text <- names(labels)
+  # An empty set has no names: as.character() makes that character(0).
+  text <- as.character(names(labels))
   out <- rep(NA_character_, length(values))
   # match() pairs NA with NA, so NA keys stay out of both sides: numbers
   # against numeric codes, then letters against the codes' letters.

@@ -520,4 +520,21 @@ test_that("an empty label set saves", {
   on.exit(unlink(p))
   save_dta(data.frame(x = with_labels(1:2, numeric())), p)
   expect_identical(as.numeric(read_dta(p)$x), c(1, 2))
+  # It printed "replacement has length zero".
+  expect_identical(val_label(read_dta(p)$x), c(NA_character_, NA_character_))
+  expect_output(print(read_dta(p)$x))
+})
+
+test_that("a value label set with no name labels no column", {
+  p <- tempfile(fileext = ".dta")
+  on.exit(unlink(p))
+  save_dta(data.frame(x = c(1, 2), y = with_labels(c(1, 2), c(One = 1))), p)
+  bytes <- readBin(p, "raw", file.size(p))
+  # Release 118: <lbl>, the table's length (4), then its name, y.
+  at <- grepRaw("<lbl>", bytes, fixed = TRUE) + 5 + 4
+  expect_identical(bytes[at], charToRaw("y"))
+  bytes[at] <- as.raw(0)
+  writeBin(bytes, p)
+  expect_null(attr(read_dta(p)$x, "labels"))
+  expect_length(read_meta(p)$value_labels, 0)
 })
