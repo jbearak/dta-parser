@@ -184,8 +184,7 @@ test_that("a stale categorical reads as unmarked, with one warning naming it", {
     "shared text" = function(p) patch(p, c(charToRaw("mid"), as.raw(0)), c(charToRaw("low"), as.raw(0)),
                                       after = "<value_labels>"),
     "code past long's range" = function(p) patch(p, long_bytes(2), as.raw(c(0, 0, 0, 0x80)), # -2147483648
-                                                  after = c("<value_labels>", "gl")),
-    "label on ." = function(p) patch(p, long_bytes(2147483639), long_bytes(2147483621), after = "<value_labels>")
+                                                  after = c("<value_labels>", "gl"))
   )
   for (why in names(stale)) {
     path <- saved_categoricals()
@@ -204,6 +203,17 @@ test_that("a stale categorical reads as unmarked, with one warning naming it", {
   expect_warning(expect_warning(got <- read_dta(path, factors = TRUE), class = "dtaparser_stale_categorical"),
                  class = "dtaparser_extended_missing")
   expect_identical(got$grade, factor(c("low", "high", NA, "low", NA), levels = c("low", "mid", "high")))
+})
+
+test_that("a damaged label on . labels nothing, and the categorical still holds", {
+  # No writer labels `.`; the core drops such a label (ADR 0061), so
+  # "Refused", moved from .r to ., is gone and .r reads unlabelled.
+  path <- saved_categoricals()
+  patch(path, long_bytes(2147483639), long_bytes(2147483621), after = "<value_labels>")
+  expect_no_warning(got <- read_dta(path))
+  expect_identical(val_labels(got$grade), c(low = 1, mid = 2, high = 3))
+  expect_identical(val_label(got$grade), c("low", "high", NA, "low", NA))
+  expect_identical(na_tag(got$grade), c(NA, NA, "a", NA, "r"))
 })
 
 test_that("a categorical with a date format is stale when dates are read, and not otherwise", {

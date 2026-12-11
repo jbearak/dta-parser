@@ -1428,6 +1428,11 @@ impl<S: Source> Reader<S> {
             // Before 113 only the type's maximum is missing, as in `decode`.
             let first = if self.layout.extended_missing { missing::LONG_MISSING } else { i32::MAX };
             let code = int_code(val as i64, first as i64, self.layout.extended_missing);
+            // No writer labels `.`: a damaged table that does labels
+            // nothing, so the npm and R packages agree (ADR 0061).
+            if code == missing::SYSTEM {
+                continue;
+            }
             labels.push(ValueLabel {
                 value: if code == 0 { val as f64 } else { f64::NAN },
                 missing: code,

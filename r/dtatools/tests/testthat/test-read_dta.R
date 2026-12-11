@@ -109,3 +109,18 @@ test_that("col_select refuses where(), which would see column positions", {
   expect_error(read_dta(p, col_select = tidyselect::where(is.numeric)), "[Pp]redicate")
   expect_error(read_dta(p, col_select = c(a, tidyselect::where(is.character))), "[Pp]redicate")
 })
+
+test_that("a damaged value label on . labels nothing, as in dtaparser and npm", {
+  # No writer labels `.`; the core drops such a label (ADR 0061). Here
+  # "Skipped" moves from .a to . and so is gone.
+  path <- tempfile(fileext = ".dta")
+  save_dta(dibble(x = dta_num(c(1, NA, .a), labels = c(Yes = 1, Skipped = .a))), path)
+  bytes <- readBin(path, "raw", file.size(path))
+  table <- grepRaw("<value_labels>", bytes, fixed = TRUE)
+  at <- table - 1 + grepRaw(as.raw(c(0xe6, 0xff, 0xff, 0x7f)), bytes[-seq_len(table - 1)], fixed = TRUE)
+  bytes[at] <- as.raw(0xe5)
+  writeBin(bytes, path)
+  x <- read_dta(path)$x
+  expect_identical(val_label(x), c("Yes", NA, NA))
+  expect_identical(names(val_labels(x)), "Yes")
+})

@@ -140,8 +140,7 @@ warning, whatever `factors` says. The type can therefore depend on
 `skip` and `n_max`. The checks are a factor's, with letters and labels
 on letters allowed, and a few more: the column is stored as numbers, it
 is not read as a date (a `%td`, `%d` or `%tc` format fails only with
-`dates = TRUE`), its value label set labels no `.`, and its codes are
-whole numbers within long's range. A column that fails one, or carries
+`dates = TRUE`), and its codes are whole numbers within long's range. A column that fails one, or carries
 both markers, reads as an unmarked one would (with `factors = TRUE`, as
 a factor from its labels), with one warning of class
 `dtaparser_stale_categorical`. `save_dta()` drops both markers from the
