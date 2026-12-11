@@ -327,6 +327,19 @@ static SEXP has_letters(SEXP x) {
   return Rf_ScalarLogical(FALSE);
 }
 
+// Whether an integer vector holds a value above `limit`. NA, INT_MIN,
+// never does. save_dta's check, without the copy unclass() makes of a
+// labelled column or the vctrs dispatch of `>` on one.
+static SEXP int_past(SEXP x, SEXP limit) {
+  if (TYPEOF(x) != INTSXP) Rf_error("int_past: x must be an integer vector");
+  int lim = Rf_asInteger(limit);
+  const int *p = INTEGER_RO(x);
+  for (R_xlen_t i = 0, n = XLENGTH(x); i < n; i++) {
+    if (p[i] > lim) return Rf_ScalarLogical(TRUE);
+  }
+  return Rf_ScalarLogical(FALSE);
+}
+
 // The letter of each element of a double vector ("a" to "z"), NA where
 // it is a number or a plain NA. Names are left to the R caller.
 static SEXP na_tag(SEXP x) {
@@ -392,6 +405,7 @@ static const R_CallMethodDef routines[] = {
   {"dta_read", (DL_FUNC) &read, 6},
   {"dta_write", (DL_FUNC) &write, 2},
   {"dta_has_letters", (DL_FUNC) &has_letters, 1},
+  {"dta_int_past", (DL_FUNC) &int_past, 2},
   {"dta_na_tag", (DL_FUNC) &na_tag, 1},
   {"dta_missing_rank", (DL_FUNC) &missing_rank, 1},
   {NULL, NULL, 0}

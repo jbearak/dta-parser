@@ -312,9 +312,9 @@ written_column <- function(x, name) {
 # codes above are `.` to `.z`). R's integer NA is -2,147,483,648, so the
 # lower end, -2,147,483,647, is always within.
 integer_storage <- function(x) {
-  # unclass: a labelled column's `>` goes through vctrs, which took half
-  # of a DHS file's write.
-  if (any(unclass(x) > 2147483620L, na.rm = TRUE)) "double" else "long"
+  # In C: a labelled column's `>` goes through vctrs, which took half of
+  # a DHS file's write, and unclass() copies the column.
+  if (.Call(C_dta_int_past, x, 2147483620L)) "double" else "long"
 }
 
 # Words Stata reserves, which it cannot use as variable names (the list
