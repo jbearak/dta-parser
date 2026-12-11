@@ -362,6 +362,27 @@ fn a_value_label_set_with_no_name_labels_no_variable() {
 }
 
 #[test]
+fn a_value_label_on_system_missing_is_dropped() {
+    // No writer labels `.`. A damaged table that does gives no label, so
+    // every reader built on this one shows `.` unlabelled (ADR 0061).
+    let mut data = empty_dataset();
+    data.value_labels = vec![ValueLabelSet {
+        name: "yn".into(),
+        labels: vec![
+            ValueLabel { value: 1.0, missing: 0, text: "Yes".into() },
+            ValueLabel { value: f64::NAN, missing: 2, text: "Skipped".into() },
+        ],
+    }];
+    let mut bytes = written(&data);
+    // `.a` is 2147483622 in a release 118 table; `.` is one less.
+    let at = find(&bytes, &2147483622i32.to_le_bytes());
+    bytes[at..at + 4].copy_from_slice(&2147483621i32.to_le_bytes());
+    let mut r = Reader::open(Bytes(bytes), Options::default()).unwrap();
+    let sets = r.value_labels().unwrap();
+    assert_eq!(sets[0].labels, vec![ValueLabel { value: 1.0, missing: 0, text: "Yes".into() }]);
+}
+
+#[test]
 fn a_last_characteristic_record_with_a_body_is_an_error() {
     // Before 117 the record of type 0 ends the characteristics. Its
     // length was not read, so a body there was read as the first row.

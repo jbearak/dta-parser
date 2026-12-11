@@ -27,7 +27,7 @@ before(async () => {
   const dir = mkdtempSync(join(tmpdir(), "dta-memory-"));
   const out = join(dir, "capped.js");
   await build({
-    stdin: { contents: `export * from ${JSON.stringify(join(src, "index.ts"))}; export { test } from ${JSON.stringify(join(src, "wasm.ts"))};`, resolveDir: src, loader: "ts" },
+    stdin: { contents: `export * from ${JSON.stringify(join(src, "index.ts"))}; export { test, part, mode, read as readHandle } from ${JSON.stringify(join(src, "wasm.ts"))};`, resolveDir: src, loader: "ts" },
     bundle: true,
     format: "cjs",
     platform: "node",
@@ -358,5 +358,28 @@ test("a large binary strL that fits once is read, not copied twice", { skip }, (
   const [l] = r.readColumns(["l"]);
   assert.equal(l.values[0].length, big.length);
   r.close();
+  survivorReads();
+});
+
+test("a read's parts are given without taking the reserve back, which could detach views held of its other parts", { skip }, () => {
+  // Taking the reserve back may grow memory, which detaches every view;
+  // gather() holds one part while asking for the next.
+  const r = capped.openDta(small);
+  const h = r.handle;
+  assert.equal(capped.readHandle(h, [1], 0, 3, 1), 3);
+  // Fill memory, releasing the reserve on the way.
+  const eaten = [];
+  for (const size of [1 << 20, 1 << 16, 1 << 12, 64]) {
+    for (let p; (p = capped.test.alloc(size)); ) eaten.push([p, size]);
+  }
+  try {
+    const ends = capped.part(h, 0, 1, "u32");
+    assert.equal(capped.mode(h, 0), 1);
+    assert.deepEqual(Array.from(capped.part(h, 0, 1, "u32")), [1, 2, 3]);
+    assert.deepEqual(Array.from(ends), [1, 2, 3]);
+  } finally {
+    for (const [p, size] of eaten) capped.test.free(p, size);
+    r.close();
+  }
   survivorReads();
 });

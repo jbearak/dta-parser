@@ -6,9 +6,9 @@ import type { EncodingName, ReadAt } from "./wasm";
 
 export type { DtaError, EncodingName, ErrorCode, ReadAt };
 
-import { MISSING, MISSING_NAMES, isMissing, missingValue, typedArrayKind, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
+import { MISSING, MISSING_NAMES, isMissing, missingValue, typedArrayKind, typedBytes, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
 import { packNumbers, packTexts, wellFormed } from "./shared";
-import { NAN_PAYLOADS, applyCodes, codesOf } from "./tagged";
+import { NAN_PAYLOADS, applyCodes, codesOf, missingCode } from "./tagged";
 
 export type { Cell, Missing, MissingName, ValueLabels };
 
@@ -426,6 +426,10 @@ export class DtaReader implements TableReader {
   readColumns(columns: readonly (number | string)[], range: ReadRange = {}): (Column | DictionaryColumn)[] {
     // Array.from, not map, which skips holes and leaves them in the result.
     const indices = columnIndices(columns, (c) => this.index(c));
+    // A number or an array here has no start or count, and read every row.
+    if (typeof range !== "object" || range === null || Array.isArray(range)) {
+      throw dtaError("DTA_INVALID", `the range must be an object such as { start, count }, not ${describeArg(range)}`, undefined, TypeError);
+    }
     const start = range.start ?? 0;
     const count = range.count ?? this.info.nobs - start;
     if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 0 || start > this.info.nobs || count > this.info.nobs - start) {
@@ -807,27 +811,40 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     throw dtaError("DTA_INVALID", `${what}, not ${describeArg(x)}`, undefined, TypeError);
   };
   if (!isObject(data)) invalid("the dataset must be an object", data);
-  if (!Array.isArray(data.variables)) invalid("variables must be an array", data.variables);
-  for (const key of ["notes", "characteristics", "sortedBy"] as const) {
-    if (data[key] != null && !Array.isArray(data[key])) invalid(`${key} must be an array`, data[key]);
+  // Each variable's values are copied as soon as they are read, then
+  // its other fields read once, before anything else the caller gave is
+  // read: a getter can then change nothing already read (the row count,
+  // a column checked, or rows not yet copied).
+  const given = data.variables;
+  if (!Array.isArray(given)) invalid("variables must be an array", given);
+  const variables: DtaVariable[] = [];
+  // Index loops, not forEach, which skips an array's holes.
+  for (let i = 0, n = given.length; i < n; i++) {
+    const v = given[i];
+    if (!isObject(v)) invalid(`variable ${i + 1} must be an object`, v);
+    const values = copyValues(v.values) as WriteVariable["values"];
+    const { name, type, format, label, valueLabels } = v;
+    if (typeof name !== "string") invalid(`variable ${i + 1}'s name must be a string`, name);
+    if (!isObject(values)) invalid(`${name}'s values must be an array or a column`, values);
+    variables.push(asDtaVariable({ name, values, type, format, label, valueLabels }));
+  }
+  // The dataset's own fields, each read once, after the variables.
+  const { notes: givenNotes, characteristics: givenChars, sortedBy: givenSort, valueLabels: labelSets, label: dataLabel, timestamp } = data;
+  const lists = { notes: givenNotes, characteristics: givenChars, sortedBy: givenSort };
+  for (const [key, list] of Object.entries(lists)) {
+    if (list != null && !Array.isArray(list)) invalid(`${key} must be an array`, list);
   }
   // A Map or Set of Maps has no entries as an object, so its sets were
   // dropped; an array's were named by their positions.
-  if (data.valueLabels != null && (!isObject(data.valueLabels) || isMapOrSet(data.valueLabels) || Array.isArray(data.valueLabels))) {
-    invalid("valueLabels must be an object of Maps", data.valueLabels);
+  if (labelSets != null && (!isObject(labelSets) || isMapOrSet(labelSets) || Array.isArray(labelSets))) {
+    invalid("valueLabels must be an object of Maps", labelSets);
   }
-  // Index loops, not forEach, which skips an array's holes.
-  for (let i = 0; i < data.variables.length; i++) {
-    const v = data.variables[i];
-    if (!isObject(v)) invalid(`variable ${i + 1} must be an object`, v);
-    if (typeof v.name !== "string") invalid(`variable ${i + 1}'s name must be a string`, v.name);
-    if (!isObject(v.values)) invalid(`${v.name}'s values must be an array or a column`, v.values);
-  }
-  const characteristics = data.characteristics ?? [];
-  for (let i = 0; i < characteristics.length; i++) {
-    if (!isObject(characteristics[i])) invalid(`characteristic ${i + 1} must be an object`, characteristics[i]);
-  }
-  const variables = data.variables.map(asDtaVariable);
+  // Array.from, not map, which skips holes.
+  const characteristics = Array.from(snapshot(givenChars ?? []), (c, i) => {
+    if (!isObject(c)) invalid(`characteristic ${i + 1} must be an object`, c);
+    const { variable, name, value } = c;
+    return { variable, name, value };
+  });
   warnReserved(variables.map((v) => v.name));
   const nobs = variables[0]?.values.length ?? 0;
   const parts: wasm.WritePart[] = variables.map((v) => {
@@ -875,7 +892,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     untaggedNaNs(v.name, v.values as readonly unknown[], packed.missing);
     return { kind: "numbers", meta, storage, ...packed };
   });
-  for (const [name, labels] of Object.entries(data.valueLabels ?? {})) {
+  for (const [name, labels] of Object.entries(labelSets ?? {})) {
     field(name, "a value label set name");
     // A Map from any realm; Map's own entries() refuses anything else.
     let entries: [unknown, unknown][] = [];
@@ -894,7 +911,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   }
   const names = variables.map((v) => v.name);
   const kept = new Set([...names, "_dta"]);
-  const chars = (data.characteristics ?? []).filter(
+  const chars = characteristics.filter(
     (c) => kept.has(c.variable) && !(c.variable === "_dta" && /^note(0|[1-9][0-9]*)$/.test(c.name)),
   );
   if (chars.length) {
@@ -908,13 +925,16 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     parts.push({ kind: "characteristics", text });
   }
   const sorted: number[] = [];
-  for (const name of data.sortedBy ?? []) {
-    const i = names.indexOf(name);
+  // Each name read as the loop reaches it: names past the first one not
+  // written are never read.
+  const sortList = givenSort ?? [];
+  for (let k = 0, n = sortList.length; k < n; k++) {
+    const i = names.indexOf(sortList[k]);
     if (i < 0) break;
     sorted.push(i);
   }
   if (sorted.length) parts.push({ kind: "sortOrder", indices: Uint32Array.from(sorted) });
-  const t = data.timestamp ?? new Date();
+  const t = timestamp ?? new Date();
   // A Date of any realm (not instanceof, which fails across them); an
   // invalid one was written as "NaN undefined NaN NaN:NaN".
   const time = (): number => {
@@ -931,10 +951,10 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   const stamp =
     typeof t === "string"
       ? field(t, "the timestamp")
-      : `${pad(t.getDate())} ${MONTHS[t.getMonth()]} ${t.getFullYear()} ${pad(t.getHours())}:${pad(t.getMinutes())}`;
-  const notes = Array.from(data.notes ?? [], (n, i) => (typeof n === "string" ? field(n, "a note") : invalid(`note ${i + 1} must be a string`, n)));
+      : `${pad(dateField(t, "getDate"))} ${MONTHS[dateField(t, "getMonth")]} ${dateField(t, "getFullYear")} ${pad(dateField(t, "getHours"))}:${pad(dateField(t, "getMinutes"))}`;
+  const notes = Array.from(snapshot(givenNotes ?? []), (n, i) => (typeof n === "string" ? field(n, "a note") : invalid(`note ${i + 1} must be a string`, n)));
   // Each piece is a view of module memory that the next one reuses.
-  wasm.write(nobs, parts, [field(data.label, "the data label"), stamp, ...notes], (bytes) => sink(bytes.slice()));
+  wasm.write(nobs, parts, [field(dataLabel, "the data label"), stamp, ...notes], (bytes) => sink(bytes.slice()));
 }
 
 /**
@@ -1005,29 +1025,89 @@ function warnReserved(names: readonly string[]): void {
   else console.warn(`DTA_RESERVED_NAME: ${text}`);
 }
 
+/**
+ * A plain array's values, its length and each value read once, by
+ * index. A tagged NaN becomes its missing value as it is read: the copy
+ * could clear its payload (V8's optimized code stores NaNs as one NaN).
+ */
+function snapshot<T>(x: readonly T[]): T[] {
+  const n = x.length;
+  const out = new Array<unknown>(n);
+  for (let i = 0; i < n; i++) {
+    let e = x[i] as unknown;
+    if (typeof e === "object" && e !== null) {
+      // A binary strL's bytes, copied as read by the typed arrays' own
+      // getters: a later row's getter could change them.
+      if (isA(e, "Uint8Array")) e = typedBytes(e as Uint8Array).slice();
+    } else if (e !== e) {
+      const code = missingCode(e as number);
+      if (code) e = missingValue(code);
+    }
+    out[i] = e;
+  }
+  return out as T[];
+}
+
+/** `v`, whose fields were read once, with plain-array values copied (see writeDtaTo). */
+/**
+ * A copy of a variable's values, made as they are read (see
+ * writeDtaTo): a Float64Array's bytes by the typed arrays' own getters,
+ * a plain array by `snapshot`, and a column's parts likewise, with a
+ * dictionary's strings looked up. Anything else is left for
+ * `asDtaVariable` to refuse.
+ */
+function copyValues(x: unknown): unknown {
+  if (isA(x, "Float64Array")) return new Float64Array(typedBytes(x as Float64Array).slice().buffer);
+  if (Array.isArray(x)) return snapshot(x as readonly unknown[]);
+  if (!isObject(x) || typedArrayKind(x) !== undefined) return x;
+  const c = x as TableColumn;
+  const kind = c.kind;
+  if (kind === "number") return { kind, values: copyValues(c.values) };
+  if (kind !== "string" && kind !== "dictionary") return { kind };
+  // Parquet's null strings, which a .dta file cannot hold.
+  const missing = c.missing;
+  const nulls = missing != null && (isA(missing, "Uint8Array") ? typedBytes(missing).includes(1) : Array.prototype.includes.call(missing, 1));
+  if (kind === "string") {
+    // A preview's values may be cut short (see PreviewColumn).
+    return { kind, values: copyValues(c.values), nulls, preview: "storedBytes" in c };
+  }
+  const values = copyValues(c.values) as unknown[];
+  const given = c.codes as unknown;
+  const codes = isA(given, "Uint32Array") ? new Uint32Array(typedBytes(given as Uint32Array).slice().buffer) : (copyValues(given) as number[]);
+  const strings = new Array<unknown>(codes.length);
+  for (let i = 0; i < codes.length; i++) strings[i] = values[codes[i]];
+  return { kind, values: strings, nulls };
+}
+
+/** A Date's field by Date's own method, which an instance's own cannot replace. */
+function dateField(t: Date, method: "getDate" | "getMonth" | "getFullYear" | "getHours" | "getMinutes"): number {
+  return Date.prototype[method].call(t);
+}
+
+/** `v`, whose values `copyValues` copied, in the terms writeDtaTo packs. */
 function asDtaVariable(v: WriteVariable): DtaVariable {
   const x = v.values;
   const reject = (what: string): never => {
     throw dtaError("DTA_INVALID", `${v.name}: a .dta file cannot hold ${what}; convert the column first`, undefined, TypeError);
   };
   if (isA(x, "BigInt64Array") || isA(x, "BigUint64Array")) return reject("64-bit integers");
-  if (isA(x, "Float64Array") || Array.isArray(x)) {
-    if ((x as readonly unknown[]).some?.((e) => typeof e === "bigint")) reject("64-bit integers");
+  if (isA(x, "Float64Array")) return v as DtaVariable;
+  if (Array.isArray(x)) {
+    if (x.some((e) => typeof e === "bigint")) reject("64-bit integers");
     return v as DtaVariable;
   }
-  const c = x as TableColumn;
+  const c = x as unknown as { kind: string; values: DtaVariable["values"]; nulls?: boolean; preview?: boolean };
   switch (c.kind) {
     case "number":
       return { ...v, values: c.values };
     // A string column stays one with no rows to show it ("string").
     case "string":
-      if (c.missing?.includes(1)) reject("a missing string");
-      // A preview's values may be cut short (see PreviewColumn).
-      if ("storedBytes" in c) reject("a preview's values, which may be cut short; read the column without maxStringBytes");
+      if (c.nulls) reject("a missing string");
+      if (c.preview) reject("a preview's values, which may be cut short; read the column without maxStringBytes");
       return { ...v, type: v.type ?? "string", values: c.values };
     case "dictionary":
-      if (c.missing?.includes(1)) reject("a missing string");
-      return { ...v, type: v.type === "categorical" || v.type === undefined ? "string" : v.type, values: Array.from(c.codes, (k) => c.values[k]) };
+      if (c.nulls) reject("a missing string");
+      return { ...v, type: v.type === "categorical" || v.type === undefined ? "string" : v.type, values: c.values };
     default:
       return reject("64-bit integers");
   }

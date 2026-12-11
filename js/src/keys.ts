@@ -30,7 +30,9 @@ export function dtaKey(value: number | Missing): number {
 export function dtaKeys(column: { readonly values: Float64Array }): Float64Array {
   const values = column.values;
   const codes = codesOf(values);
-  const out = new Float64Array(values.length);
+  // The codes' length is the array's own, which a `length` property
+  // set on the array cannot change.
+  const out = new Float64Array(codes.length);
   for (let i = 0; i < out.length; i++) {
     const x = values[i];
     out[i] = x === x ? x : MISSING_KEYS[Math.max(codes[i], 1) - 1];

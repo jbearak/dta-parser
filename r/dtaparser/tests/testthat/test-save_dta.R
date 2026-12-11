@@ -606,3 +606,26 @@ test_that("a column named after a set another column names with other labels get
   save_dta(data.frame(x = with_labels(c(1, 1), c(Yes = 1)), y = y), p)
   expect_identical(read_meta(p)$variables$label_set, c("x", "x"))
 })
+
+test_that("a Date or POSIXct with another unit's format is refused, not written in the wrong unit", {
+  # Days under %tc read back as milliseconds: 1970-01-02 as 3.654 s past 1960.
+  p <- tempfile(fileext = ".dta")
+  d <- data.frame(x = as.Date("1970-01-02"))
+  for (bad in c("%tc", "%tm", "%9.0g")) {
+    attr(d$x, "format") <- bad
+    expect_error(save_dta(d, p), "is not a %td format", label = bad)
+  }
+  for (good in c("%td", "%tdCCYY-NN-DD", "%-td", "%dD_m_Y")) {
+    attr(d$x, "format") <- good
+    save_dta(d, p)
+    got <- read_dta(p)$x
+    expect_s3_class(got, "Date")
+    expect_identical(as.double(got), 1, label = good)
+  }
+  t <- data.frame(x = as.POSIXct("1970-01-02", tz = "UTC"))
+  attr(t$x, "format") <- "%td"
+  expect_error(save_dta(t, p), "is not a %tc format")
+  attr(t$x, "format") <- "%tcCCYY"
+  save_dta(t, p)
+  expect_equal(as.double(read_dta(p)$x), 86400)
+})

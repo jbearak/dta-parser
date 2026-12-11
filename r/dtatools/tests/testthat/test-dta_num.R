@@ -217,3 +217,21 @@ test_that("a text NA compares as `.`, as NA does", {
   y <- dta_num(c(1, NA, .a))
   expect_identical(y == NA_character_, y == NA)
 })
+
+test_that("rows_update() refuses a value its column cannot hold or label", {
+  # 16777217 in a float column was saved as 16777216.
+  a <- dibble(id = 1L, x = dta_num(1, storage = "float"))
+  b <- dibble(id = 1L, x = dta_num(16777217))
+  expect_error(dplyr::rows_update(a, b, by = "id"), "float column cannot hold 16777217")
+  expect_error(dplyr::rows_update(a, dibble(id = 1L, x = 16777217), by = "id"), "float column")
+  expect_error(dplyr::rows_update(a, dibble(id = 1L, x = 2^127), by = "id"), "float column")
+  expect_error(dplyr::rows_update(a, dibble(id = 1L, x = -Inf), by = "id"), "float column")
+  expect_identical(as.double(dplyr::rows_update(a, dibble(id = 1L, x = 0.5), by = "id")$x), 0.5)
+  # No on 2 was dropped: the row read 2 with no label.
+  a <- dibble(id = 1L, x = dta_num(1, labels = c(Yes = 1)))
+  b <- dibble(id = 1L, x = dta_num(2, labels = c(No = 2)))
+  expect_error(dplyr::rows_update(a, b, by = "id"), "is labelled \"No\" here but not")
+  # A label on a code no row holds is no loss.
+  b <- dibble(id = 1L, x = dta_num(1, labels = c(Yes = 1, No = 2)))
+  expect_identical(val_label(dplyr::rows_update(a, b, by = "id")$x), "Yes")
+})

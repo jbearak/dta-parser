@@ -44,7 +44,8 @@ double otherwise. A \code{POSIXct} is written as milliseconds since
 1960 as double, with \verb{\%tc}. Stata's datetimes have no time zone, so
 the clock time written is the UTC one, which is what \code{read_dta()}
 gives back. A \code{format} or \code{storage} attribute takes the place of
-either default.
+either default; the format must be a \verb{\%td} one for a \code{Date} and a
+\verb{\%tc} one for a \code{POSIXct}, as \code{read_dta()} reads them back.
 
 \strong{Factors.} A factor is written as Stata's \code{encode} would make it:
 codes 1 to k, stored as long, labelled with the levels in order. A

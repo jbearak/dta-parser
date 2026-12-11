@@ -395,13 +395,41 @@ vec_ptype2.logical.dta_num <- function(x, y, ...) restore(double(), y)
 vec_cast.dta_num.dta_num <- function(x, to, ...) {
   # A code `x` labels otherwise would show `to`'s text (rows_update()).
   from <- attr(x, "labels", exact = TRUE)
+  into <- attr(to, "labels", exact = TRUE)
   # single.NA = FALSE, or `.a` and `.b` would be the same.
-  if (!is.null(from) && !identical(from, attr(to, "labels", exact = TRUE), single.NA = FALSE)) {
-    merged_labels(list(attr(to, "labels", exact = TRUE), from))
+  if (!is.null(from) && !identical(from, into, single.NA = FALSE)) {
+    merged_labels(list(into, from))
+    # A value `x` labels and `to` does not would lose its label.
+    lost <- from[dta_keys(from) %in% setdiff(dta_keys(x), dta_keys(into))]
+    if (length(lost)) {
+      stop("dtatools: cannot cast: ", code_text(lost[1]), " is labelled \"", printable(names(lost)[[1]]),
+           "\" here but not in the column it goes into; label it there first", call. = FALSE)
+    }
   }
+  fits_storage(x, to)
   restore(numbers(x), to)
 }
-vec_cast.dta_num.double <- function(x, to, ...) restore(numbers(x), to)
-vec_cast.dta_num.integer <- function(x, to, ...) restore(as.double(x), to)
+vec_cast.dta_num.double <- function(x, to, ...) {
+  fits_storage(x, to)
+  restore(numbers(x), to)
+}
+vec_cast.dta_num.integer <- function(x, to, ...) {
+  fits_storage(x, to)
+  restore(as.double(x), to)
+}
+
+# A float column holds only floats: a number cast into one would be
+# rounded when saved (16777217 written as 16777216).
+fits_storage <- function(x, to) {
+  if (!identical(attr(to, "storage", exact = TRUE), "float")) return(invisible())
+  v <- as.double(numbers(x))
+  v <- v[!is.na(v)]
+  # 2^127 and up are float's missing codes, which the writer refuses.
+  off <- v[v != readBin(writeBin(v, raw(), size = 4), "double", n = length(v), size = 4) | abs(v) >= 2^127]
+  if (length(off)) {
+    stop("dtatools: cannot cast: a float column cannot hold ", format(off[[1]], digits = 17),
+         " exactly; make the column double first", call. = FALSE)
+  }
+}
 vec_cast.dta_num.logical <- function(x, to, ...) restore(as.double(x), to)
 vec_cast.double.dta_num <- function(x, to, ...) numbers(x)

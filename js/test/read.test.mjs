@@ -82,3 +82,12 @@ test("isMissing is true of the 27 missing values only, not of a column or anothe
   assert.equal(isMissing({ missing: undefined }), false);
   assert.equal(isMissing(null), false);
 });
+
+test("readColumns refuses a range that is not an object", () => {
+  // A number or an array read every row.
+  const { writeDta } = require("../dist/index.js");
+  const r = openDta(writeDta({ variables: [{ name: "x", values: [1, 2] }] }));
+  for (const range of [1, [0, 1], null]) {
+    assert.throws(() => r.readColumns(["x"], range), (e) => e.code === "DTA_INVALID");
+  }
+});

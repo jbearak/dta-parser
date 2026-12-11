@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { openDta, writeDta } = require("../dist/index.js");
+const { openDta, writeDta, formatValue, MISSING } = require("../dist/index.js");
 
 const find = (hay, needle) => {
   const at = Buffer.from(hay).indexOf(Buffer.from(needle));
@@ -100,6 +100,18 @@ test("value labels sharing one long text are DTA_CORRUPT, every time they are as
   // Not an empty list the second time.
   assert.throws(() => r.valueLabelNames(), corrupt);
   assert.throws(() => r.valueLabels("big"), corrupt);
+});
+
+test("a damaged value label on . labels nothing, as in R", () => {
+  // No writer labels `.`. A table that does gave npm a label on `.`
+  // while dtaparser showed none (ADR 0061).
+  const labels = new Map([[1, "Yes"], [MISSING[".a"], "Skipped"]]);
+  const bytes = writeDta({ variables: [{ name: "x", values: [1, MISSING["."]], valueLabels: "yn" }], valueLabels: { yn: labels } });
+  const at = find(bytes.subarray(find(bytes, "<value_labels>")), Buffer.from([0xe6, 0xff, 0xff, 0x7f])) + find(bytes, "<value_labels>");
+  bytes.set([0xe5, 0xff, 0xff, 0x7f], at); // .a (2147483622) becomes . (2147483621)
+  const got = openDta(bytes).valueLabels("yn");
+  assert.deepEqual([...got], [[1, "Yes"]]);
+  assert.equal(formatValue(MISSING["."], "%8.0g", got), ".");
 });
 
 test("rows repeating one long strL read at the cost of one", () => {

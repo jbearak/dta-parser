@@ -92,8 +92,8 @@ letters and their labels included, without a warning, whatever
 numbers for others. The checks are a factor's, except that \code{.a} to
 \code{.z} and labels on them are allowed; the column must also be stored
 as numbers, not be read as a date (with \code{dates = TRUE}, its format
-is not one that makes a \code{Date} or \code{POSIXct}), not label \code{.}, and
-label only whole numbers within long's range. A column failing one
+is not one that makes a \code{Date} or \code{POSIXct}), and label only whole
+numbers within long's range. A column failing one
 of them, or carrying both characteristics, is read as unmarked
 (with \code{factors = TRUE}, as any labelled column), with one warning
 of class \code{dtaparser_stale_categorical} naming such columns.

@@ -67,8 +67,8 @@
 #'   numbers for others. The checks are a factor's, except that `.a` to
 #'   `.z` and labels on them are allowed; the column must also be stored
 #'   as numbers, not be read as a date (with `dates = TRUE`, its format
-#'   is not one that makes a `Date` or `POSIXct`), not label `.`, and
-#'   label only whole numbers within long's range. A column failing one
+#'   is not one that makes a `Date` or `POSIXct`), and label only whole
+#'   numbers within long's range. A column failing one
 #'   of them, or carrying both characteristics, is read as unmarked
 #'   (with `factors = TRUE`, as any labelled column), with one warning
 #'   of class `dtaparser_stale_categorical` naming such columns.
@@ -231,7 +231,7 @@ marked_factor_holds <- function(x, mark, set) {
 # Whether `x`, read from a column stored as `storage` with display format
 # `format` and label set `set`, marked as a categorical with `mark`, still
 # holds what that categorical held (plan 0023): numbers, not read as
-# dates, whose set is the one marked, labels no `.`, gives each code a
+# dates, whose set is the one marked, gives each code a
 # whole number within long's range and its own text, and labels every
 # value read. Unlike a factor, it may hold .a to .z, labelled or not.
 marked_categorical_holds <- function(x, mark, set, storage, format, dates) {
@@ -240,7 +240,7 @@ marked_categorical_holds <- function(x, mark, set, storage, format, dates) {
   if (!(storage %in% c("byte", "int", "long", "float", "double"))) return(FALSE)
   if (dates && grepl("^%-?(td|d|tc)", format)) return(FALSE)
   labels <- attr(x, "labels", exact = TRUE)
-  if (is.null(labels) || any(is.na(labels) & is.na(na_tag(unclass(labels))))) return(FALSE)
+  if (is.null(labels)) return(FALSE)
   codes <- unclass(labels)[!is.na(labels)]
   if (any(codes != trunc(codes) | codes < -2147483647 | codes > 2147483620)) return(FALSE)
   if (anyDuplicated(names(codes))) return(FALSE)
@@ -262,7 +262,7 @@ warn_stale_categorical <- function(cols) {
   rlang::warn(
     paste0("The file marks ", show_columns(cols), " as categoricals, but has changed since they were written: ",
            "their value label set changed, a value has no label, two codes share a text, ",
-           "a code is not a whole number within long's range, `.` is labelled, a date format was given, ",
+           "a code is not a whole number within long's range, a date format was given, ",
            "they are stored as text, or they have both markers; read as unmarked columns."),
     class = "dtaparser_stale_categorical"
   )

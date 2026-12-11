@@ -190,11 +190,24 @@ impl From<&str> for Fail {
 
 /// Run `f` on the state, turning an error or a panic into `fail`.
 pub(crate) fn call<T>(fail: T, f: impl FnOnce(&mut State) -> Result<T, Fail>) -> T {
+    run(true, fail, f)
+}
+
+/// `call` for a call that only looks at what a read left: it does not
+/// take the reserve back, which could grow memory and so detach the
+/// views JavaScript holds of the read's other parts. Its success path
+/// allocates nothing; only a wrong handle, column or part (which the
+/// package never passes) makes an error message.
+pub(crate) fn call_held<T>(fail: T, f: impl FnOnce(&mut State) -> Result<T, Fail>) -> T {
+    run(false, fail, f)
+}
+
+fn run<T>(reserve: bool, fail: T, f: impl FnOnce(&mut State) -> Result<T, Fail>) -> T {
     STATE.with(|cell| {
         let mut state = cell.borrow_mut();
         state.error = Cow::Borrowed("");
         state.error_kind = 0;
-        if !take_reserve() {
+        if reserve && !take_reserve() {
             state.error = Cow::Borrowed("module memory is full; close readers or read less at once");
             state.error_kind = TOO_LARGE;
             return fail;

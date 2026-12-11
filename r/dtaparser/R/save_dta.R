@@ -26,7 +26,8 @@
 #' 1960 as double, with `%tc`. Stata's datetimes have no time zone, so
 #' the clock time written is the UTC one, which is what `read_dta()`
 #' gives back. A `format` or `storage` attribute takes the place of
-#' either default.
+#' either default; the format must be a `%td` one for a `Date` and a
+#' `%tc` one for a `POSIXct`, as `read_dta()` reads them back.
 #'
 #' **Factors.** A factor is written as Stata's `encode` would make it:
 #' codes 1 to k, stored as long, labelled with the levels in order. A
@@ -193,6 +194,17 @@ one_text <- function(x, what) {
 # Days from 1960-01-01, Stata's origin, to 1970-01-01, R's.
 DAYS_1960_TO_1970 <- 3653
 
+# A Date's or POSIXct's own format must be one read_dta() reads back as
+# that class (`%td...` or the old `%d...`, or `%tc...`): days written
+# under `%tc` came back as milliseconds.
+check_time_format <- function(format, what, unit, name) {
+  if (is.null(format)) return()
+  f <- sub("^%-?", "", format)
+  if (startsWith(format, "%") && (startsWith(f, unit) || (unit == "td" && startsWith(f, "d")))) return()
+  stop("save_dta: ", printable(name), " is ", what, " but its format ", printable(format),
+       " is not a %", unit, " format; drop the format or give a %", unit, " one")
+}
+
 # What the writer gets for column `x` named `name`: the values, storage
 # type, display format and value labels with their set's name ("" for
 # none).
@@ -226,12 +238,14 @@ written_column <- function(x, name) {
     stop("save_dta: ", printable(name), " has value labels, which a .dta file holds only on numbers; ",
          "recode it as labelled numbers or drop its labels")
   } else if (inherits(x, "Date")) {
+    check_time_format(format, "a Date", "td", name)
     x <- as.double(x) + DAYS_1960_TO_1970
     known <- x[is.finite(x)]
     storage <- storage %||% if (all(known == trunc(known))) "long" else "double"
     format <- format %||% "%td"
     labels <- NULL
   } else if (inherits(x, "POSIXct")) {
+    check_time_format(format, "a POSIXct", "tc", name)
     # Seconds to milliseconds before the offset is added, which then adds
     # exactly: adding first rounds the milliseconds away.
     seconds <- as.double(x)
