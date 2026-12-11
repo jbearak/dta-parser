@@ -73,3 +73,12 @@ test("errors name the problem", () => {
   r.close();
   assert.throws(() => r.readColumns([0]), /closed/);
 });
+
+test("isMissing is true of the 27 missing values only, not of a column or another name", () => {
+  for (const m of Object.values(MISSING)) assert.equal(isMissing(m), true);
+  assert.equal(isMissing({ missing: ".q" }), true);
+  assert.equal(isMissing({ kind: "string", values: [""], missing: Uint8Array.of(1) }), false);
+  assert.equal(isMissing({ missing: "unknown" }), false);
+  assert.equal(isMissing({ missing: undefined }), false);
+  assert.equal(isMissing(null), false);
+});
