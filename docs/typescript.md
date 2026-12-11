@@ -161,7 +161,9 @@ There are three ways to get data:
   per variable: fast, and the shape you want for analysis.
 - **`readRows(start, count, columns?)`** returns an array per row, with
   each cell a `number`, `string`, `Uint8Array` (binary strL) or a
-  missing value. Convenient for display.
+  missing value. Convenient for display, a page at a time: each row is
+  its own array, so a whole large file read this way can take many
+  times the file's size in memory. Read whole files with `readColumns`.
 - **`readRowsAt(rows, columns?)`** returns the rows listed, in their
   order, as `readRows` does: a sorted or filtered page in one read
   rather than one per row: `r.readRowsAt([4, 1, 1, 5])` gives rows 4, 1,
@@ -677,13 +679,16 @@ r.close();
 
 ### Rows as objects
 
+Read a page of rows this way, and a whole file with `readColumns`
+(see [Open and read a file](#open-and-read-a-file)).
+
 ```ts
 import { isMissing } from "@jbearak/dta-parser";
 import { openDtaFile } from "@jbearak/dta-parser/node";
 
 const r = openDtaFile("survey.dta");
 const names = r.variables.map((v) => v.name);
-const records = r.readRows(0, r.info.nobs).map((row) =>
+const records = r.readRows(0, Math.min(r.info.nobs, 100)).map((row) =>
   Object.fromEntries(row.map((cell, i) => [names[i], isMissing(cell) ? null : cell])),
 );
 console.log(records[0]);   // { id: 1, region: 1, age: 34, income: 2100, interviewed: 23436, comment: '' }
@@ -723,7 +728,7 @@ wrong, or `"latin1"` or `"utf-8"` (see the [guide](guide/encodings.md)).
 | `ds.metadata.rowCount` | `r.info.nobs` |
 | `ds.variables[i].name`, `.label`, `.format` | `r.variables[i].name`, `.label`, `.format` |
 | `ds.variables[i].valueLabels` (array of `{ value, label }`) | `r.valueLabels(r.variables[i].valueLabels)` (a `Map`) |
-| `ds.rows`, `ds.toObjects()` | `r.readRows(0, r.info.nobs)`; see [Rows as objects](#rows-as-objects) |
+| `ds.rows`, `ds.toObjects()` | `readColumns(cols)` for a whole file, `readRows(start, count)` for a page; see [Rows as objects](#rows-as-objects) |
 | missing values as `null` | `MISSING["."]` ... `MISSING[".z"]` in rows; `NA` and tagged NaNs in columns |
 | `writeDta({ variables, rows, valueLabelSets, fileLabel })` | `writeDta({ variables: [{ name, values }], valueLabels, label })`: values by column, not by row |
 | `ReadStatType.INT8` ... `DOUBLE`, `STRING` | `type: "byte"` ... `"double"`; strings need no type |
