@@ -14,7 +14,7 @@ use dta::{Column, Encoding, Options, Reader, StorageType};
 use crate::json;
 use crate::strings::{self, Dict, Strings};
 use crate::wasm_common::{
-    call, copy, ensure_room, result, too_large, Fail, HostFile, HostSink, State, CLOSED, STATE, TOO_LARGE,
+    call, call_held, copy, ensure_room, result, too_large, Fail, HostFile, HostSink, State, CLOSED, STATE, TOO_LARGE,
 };
 
 struct Handle {
@@ -331,7 +331,7 @@ pub extern "C" fn dta_read_end(h: u32) {
 /// may repeat a text (see `Dict::code_ids`).
 #[no_mangle]
 pub extern "C" fn dta_column_mode(h: u32, k: usize) -> u32 {
-    call(0, |state| {
+    call_held(0, |state| {
         Ok(match handle(state, h)?.strings.get(k).ok_or("no such column")? {
             None => 0,
             Some(Strings::Plain { .. }) => 1,
@@ -361,7 +361,7 @@ const STRING_LIMIT: usize = (1 << 29) - 24;
 /// per row). Returns a pointer; `dta_result_len` gives the element count.
 #[no_mangle]
 pub extern "C" fn dta_column_part(h: u32, k: usize, part: u32) -> *const u8 {
-    call(std::ptr::null(), |state| {
+    call_held(std::ptr::null(), |state| {
         let handle = handle(state, h)?;
         let column = handle.columns.get(k).ok_or("no such column")?;
         let strings = handle.strings.get(k).and_then(Option::as_ref);
