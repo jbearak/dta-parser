@@ -37,3 +37,21 @@ test("rows outside the file are DTA_OUT_OF_RANGE", () => {
   }
   assert.equal(r.readRowsAt([N - 1])[0][0], (N - 1) * 1.5);
 });
+
+test("rows that are not a list, and an unknown strings option, are DTA_INVALID", () => {
+  const r = openDta(bytes);
+  for (const rows of [5, null, "12", { length: 2 }]) {
+    assert.throws(() => r.readRowsAt(rows), (e) => e.code === "DTA_INVALID" && e instanceof TypeError, String(rows));
+  }
+  assert.deepEqual(r.readRowsAt(Uint32Array.of(2, 1)), r.readRowsAt([2, 1]));
+  assert.throws(() => r.readColumns([1], { strings: "bogus" }), (e) => e.code === "DTA_INVALID");
+  assert.deepEqual(r.readColumns([1], { strings: null, count: 1 }), r.readColumns([1], { count: 1 }));
+  // A hole in the columns asked for, which map skipped.
+  assert.throws(() => r.readRows(0, 1, new Array(1)), (e) => e.code === "DTA_OUT_OF_RANGE");
+  assert.throws(() => r.readColumns(new Array(1), { count: 0 }), (e) => e.code === "DTA_OUT_OF_RANGE");
+  assert.throws(() => r.readRowsAt([0], new Array(1)), (e) => e.code === "DTA_OUT_OF_RANGE");
+  // Not lists of columns: Array.from(5) is empty, so these read nothing.
+  assert.throws(() => r.readColumns(5), (e) => e.code === "DTA_INVALID");
+  assert.throws(() => r.readColumns(null), (e) => e.code === "DTA_INVALID");
+  assert.throws(() => r.readRowsAt([0], 5), (e) => e.code === "DTA_INVALID");
+});

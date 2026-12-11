@@ -69,3 +69,20 @@ test_that("columns of one name keep their own data and labels", {
   names(df) <- c("x", "x")
   expect_identical(labelbook(df)$mappings$text, c("one", "two"))
 })
+
+test_that("a column without one value per row is refused", {
+  # Each gave a dibble of two rows with a column of four values.
+  df <- data.frame(x = 1:2)
+  df$m <- matrix(1:4, 2)
+  expect_error(as_dibble(df), "2 dimensions")
+  expect_error(dibble(m = matrix(1:4, 2)), "2 dimensions")
+  short <- structure(list(a = 1:4), class = "data.frame", row.names = 1:2)
+  expect_error(as_dibble(short), "one value per row")
+  expect_identical(nrow(as_dibble(data.frame(x = 1:2, s = c("a", "b")))), 2L)
+})
+
+test_that("labels on a string column are refused on save, not dropped", {
+  skip_if_not_installed("haven")
+  d <- dibble(x = haven::labelled(c("Y", "N"), c(Yes = "Y", No = "N")))
+  expect_error(save_dta(d, tempfile(fileext = ".dta")), "value labels")
+})

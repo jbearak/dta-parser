@@ -31,12 +31,23 @@ as_dibble <- function(x) {
   # By position: by name, a second column of one name got the first's data.
   cols <- lapply(seq_along(x), function(i) dta_column(x[[i]], names(x)[[i]]))
   names(cols) <- names(x)
+  # new_tibble() does not check that each column has a value per row, so
+  # a data frame whose row names say fewer rows than its columns hold
+  # gave a dibble of mismatched columns.
+  for (i in seq_along(cols)) {
+    if (length(cols[[i]]) != nrow(x)) {
+      stop("dibble: column ", names(x)[[i]], " does not hold one value per row (", nrow(x), " rows)")
+    }
+  }
   out <- tibble::new_tibble(cols, nrow = nrow(x), class = "dibble")
   for (i in seq_along(keep)) attr(out, keep[[i]]) <- meta[[i]]
   out
 }
 
 dta_column <- function(x, name) {
+  # dta_num() and a character column would keep a matrix's cells as one
+  # column of them all.
+  if (!is.null(dim(x))) stop("dibble: cannot make column ", name, ", of ", length(dim(x)), " dimensions, a Stata column")
   if (inherits(x, "dta_num") || is.character(x)) return(x)
   if (is.factor(x)) return(as.character(x))
   if (inherits(x, "Date")) {

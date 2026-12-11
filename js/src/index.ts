@@ -419,7 +419,8 @@ export class DtaReader implements TableReader {
   readColumns(columns: readonly (number | string)[], range?: ReadRange): (Column | DictionaryColumn)[];
   /** The one implementation of the three forms above. */
   readColumns(columns: readonly (number | string)[], range: ReadRange = {}): (Column | DictionaryColumn)[] {
-    const indices = columns.map((c) => this.index(c));
+    // Array.from, not map, which skips holes and leaves them in the result.
+    const indices = columnIndices(columns, (c) => this.index(c));
     const start = range.start ?? 0;
     const count = range.count ?? this.info.nobs - start;
     if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 0 || start > this.info.nobs || count > this.info.nobs - start) {
@@ -439,6 +440,9 @@ export class DtaReader implements TableReader {
     range: ReadRange,
     fetch: (handle: number, done: number, n: number, flags: number, cap: number) => number,
   ): (Column | DictionaryColumn)[] {
+    if (range.strings != null && range.strings !== "plain" && range.strings !== "dictionary") {
+      throw dtaError("DTA_INVALID", `strings must be "plain" or "dictionary", not ${describeArg(range.strings)}`, undefined, TypeError);
+    }
     const asDictionary = range.strings === "dictionary";
     const cap = range.maxStringBytes;
     if (cap !== undefined) {
@@ -626,7 +630,11 @@ export class DtaReader implements TableReader {
    * than one per row. Consecutive rows are read together.
    */
   readRowsAt(rows: readonly number[], columns?: readonly (number | string)[]): Cell[][] {
-    const indices = (columns ?? this.variables.map((_, i) => i)).map((c) => this.index(c));
+    // Float64Array.from(5) is empty, so a number was read as no rows.
+    if (!Array.isArray(rows) && !(ArrayBuffer.isView(rows) && !(rows instanceof DataView))) {
+      throw dtaError("DTA_INVALID", `rows must be an array of row numbers, not ${describeArg(rows)}`, undefined, TypeError);
+    }
+    const indices = columnIndices(columns ?? this.variables.map((_, i) => i), (c) => this.index(c));
     // Each checked as it is taken: Float64Array.from reads null as row 0.
     const at = Float64Array.from(rows, (r, i) => {
       if (!Number.isInteger(r) || r < 0 || r >= this.info.nobs) {
@@ -664,6 +672,10 @@ export class DtaReader implements TableReader {
 
 /** Open a .dta file held in memory. */
 export function openDta(bytes: Uint8Array, options: Options = {}): DtaReader {
+  // Any realm's Uint8Array, and Node's Buffer, which is one.
+  if (Object.prototype.toString.call(bytes) !== "[object Uint8Array]") {
+    throw dtaError("DTA_INVALID", `openDta takes a Uint8Array, not ${describeArg(bytes)}`, undefined, TypeError);
+  }
   return new DtaReader(
     (into, offset) => {
       if (offset + into.length > bytes.length) throw new RangeError("read past the end of the file");
@@ -753,9 +765,33 @@ const isText = (x: unknown): x is string | Uint8Array => typeof x === "string" |
 export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void): void {
   // Fields cross into the module separated by NULs, so none may hold one.
   const field = (text: string | undefined, what: string): string => {
+    if (text != null && typeof text !== "string") throw dtaError("DTA_INVALID", `${what} must be a string, not ${describeArg(text)}`, undefined, TypeError);
     if (text?.includes("\0")) throw dtaError("DTA_INVALID", `${what} contains a NUL`, undefined, TypeError);
     return text ?? "";
   };
+  // Plain JavaScript callers can pass anything: each part has its shape
+  // checked here, so a wrong one is DTA_INVALID rather than a TypeError
+  // from deep inside, or (a string for sortedBy) read as something else.
+  const invalid = (what: string, x: unknown): never => {
+    throw dtaError("DTA_INVALID", `${what}, not ${describeArg(x)}`, undefined, TypeError);
+  };
+  if (!isObject(data)) invalid("the dataset must be an object", data);
+  if (!Array.isArray(data.variables)) invalid("variables must be an array", data.variables);
+  for (const key of ["notes", "characteristics", "sortedBy"] as const) {
+    if (data[key] != null && !Array.isArray(data[key])) invalid(`${key} must be an array`, data[key]);
+  }
+  if (data.valueLabels != null && !isObject(data.valueLabels)) invalid("valueLabels must be an object of Maps", data.valueLabels);
+  // Index loops, not forEach, which skips an array's holes.
+  for (let i = 0; i < data.variables.length; i++) {
+    const v = data.variables[i];
+    if (!isObject(v)) invalid(`variable ${i + 1} must be an object`, v);
+    if (typeof v.name !== "string") invalid(`variable ${i + 1}'s name must be a string`, v.name);
+    if (!isObject(v.values)) invalid(`${v.name}'s values must be an array or a column`, v.values);
+  }
+  const characteristics = data.characteristics ?? [];
+  for (let i = 0; i < characteristics.length; i++) {
+    if (!isObject(characteristics[i])) invalid(`characteristic ${i + 1} must be an object`, characteristics[i]);
+  }
   const variables = data.variables.map(asDtaVariable);
   warnReserved(variables.map((v) => v.name));
   const nobs = variables[0]?.values.length ?? 0;
@@ -795,8 +831,15 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   });
   for (const [name, labels] of Object.entries(data.valueLabels ?? {})) {
     field(name, "a value label set name");
-    const keys = [...labels.keys()];
-    const labelTexts = [...labels.values()];
+    // A Map from any realm; Map's own entries() refuses anything else.
+    let entries: [unknown, unknown][] = [];
+    try {
+      entries = [...Map.prototype.entries.call(labels)];
+    } catch {
+      invalid(`value label set ${name} must be a Map`, labels);
+    }
+    const keys = entries.map((e) => e[0]) as (number | Missing | null)[];
+    const labelTexts = entries.map((e) => e[1]) as string[];
     if (!labelTexts.every((t) => typeof t === "string")) {
       throw dtaError("DTA_INVALID", `value label set ${name} has a label that is not a string`, undefined, TypeError);
     }
@@ -843,7 +886,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     typeof t === "string"
       ? field(t, "the timestamp")
       : `${pad(t.getDate())} ${MONTHS[t.getMonth()]} ${t.getFullYear()} ${pad(t.getHours())}:${pad(t.getMinutes())}`;
-  const notes = (data.notes ?? []).map((n) => field(n, "a note"));
+  const notes = Array.from(data.notes ?? [], (n, i) => (typeof n === "string" ? field(n, "a note") : invalid(`note ${i + 1} must be a string`, n)));
   // Each piece is a view of module memory that the next one reuses.
   wasm.write(nobs, parts, [field(data.label, "the data label"), stamp, ...notes], (bytes) => sink(bytes.slice()));
 }
@@ -866,6 +909,29 @@ function untaggedNaNs(name: string, values: ArrayLike<unknown>, missing: Uint8Ar
       );
     }
   }
+}
+
+/**
+ * The indices of the columns asked for: an array, each of its places
+ * (holes too, which map skips) looked up by `index`.
+ */
+function columnIndices(columns: readonly (number | string)[], index: (c: number | string) => number): number[] {
+  if (!Array.isArray(columns)) {
+    throw dtaError("DTA_INVALID", `columns must be an array of indices or names, not ${describeArg(columns)}`, undefined, TypeError);
+  }
+  return Array.from(columns, index);
+}
+
+const isObject = (x: unknown): x is object => typeof x === "object" && x !== null;
+
+/** A caller's argument, for a message: its type, or its value if short. */
+function describeArg(x: unknown): string {
+  if (x === null) return "null";
+  if (Array.isArray(x)) return "an array";
+  if (typeof x === "string") return x.length <= 20 ? JSON.stringify(x) : "a string";
+  if (typeof x === "number" || typeof x === "boolean" || typeof x === "undefined") return String(x);
+  if (typeof x === "object") return `a ${Object.prototype.toString.call(x).slice(8, -1)}`;
+  return `a ${typeof x}`;
 }
 
 /** The variable as `writeDtaTo` takes it: a column object as plain values. */

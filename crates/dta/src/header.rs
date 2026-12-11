@@ -171,6 +171,9 @@ pub(crate) fn parse_tagged<S: Source + ?Sized>(src: &mut S, encoding: Encoding, 
     let names = fields(&mut c, nvar, layout.name_len, enc)?;
     c.tag("</varnames><sortlist>")?;
     let mut sort_order = Vec::new();
+    // A key named again ends the list: the leading keys still say how
+    // the data is sorted, and the writers refuse a repeat.
+    let mut seen = vec![false; nvar];
     let mut ended = false;
     for _ in 0..=nvar {
         let at = c.offset();
@@ -181,7 +184,11 @@ pub(crate) fn parse_tagged<S: Source + ?Sized>(src: &mut S, encoding: Encoding, 
             if v > nvar {
                 return Err(Error::at(at, "sort list names a variable that does not exist"));
             }
-            sort_order.push(v - 1);
+            if std::mem::replace(&mut seen[v - 1], true) {
+                ended = true;
+            } else {
+                sort_order.push(v - 1);
+            }
         }
     }
     c.tag("</sortlist><formats>")?;

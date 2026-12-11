@@ -295,3 +295,28 @@ fn many_characteristics_before_117_are_found_in_few_reads() {
     let all: Vec<usize> = (0..nvar).collect();
     r.read(&all, 0, nobs).unwrap();
 }
+
+#[test]
+fn a_sort_key_named_again_ends_the_sort_list() {
+    // A repeat gave a sort order the writers refuse.
+    let fixture = |name: &str| std::fs::read(format!("{}/../../compat/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut b118 = fixture("haven_118.dta");
+    let nvar = u16::from_le_bytes([b118[find(&b118, b"<K>") + 3], b118[find(&b118, b"<K>") + 4]]) as usize;
+    assert!(nvar >= 2);
+    let at = find(&b118, b"<sortlist>") + 10;
+    for (k, v) in [2u16, 1, 2, 0].iter().enumerate() {
+        b118[at + 2 * k..at + 2 * k + 2].copy_from_slice(&v.to_le_bytes());
+    }
+    let r = Reader::open(Bytes(b118), Options::default()).unwrap();
+    assert_eq!(r.metadata().sort_order, vec![1, 0]);
+
+    let mut b114 = fixture("haven_114.dta");
+    assert_eq!((b114[0], b114[1]), (114, 2), "a little-endian 114 file");
+    let nvar = u16::from_le_bytes([b114[4], b114[5]]) as usize;
+    let at = 109 + nvar * (1 + 33);
+    for (k, v) in [1u16, 1, 2, 0].iter().enumerate() {
+        b114[at + 2 * k..at + 2 * k + 2].copy_from_slice(&v.to_le_bytes());
+    }
+    let r = Reader::open(Bytes(b114), Options::default()).unwrap();
+    assert_eq!(r.metadata().sort_order, vec![0]);
+}

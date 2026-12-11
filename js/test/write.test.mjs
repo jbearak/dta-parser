@@ -415,3 +415,56 @@ test("writeDtaFile follows a link as the filesystem does, and leaves a read-only
   assert.throws(() => writeDtaFile(ro, { variables: [{ name: "x", values: [1] }] }), /EACCES|permission/i);
   assert.equal(readFileSync(ro, "utf8"), "keep");
 });
+
+test("a dataset of the wrong shape is DTA_INVALID, not a TypeError from inside", () => {
+  const v = (extra = {}) => ({ name: "a", values: [1], ...extra });
+  const bad = [
+    { variables: [v({ name: 5 })] },
+    { variables: [v({ label: 5 })] },
+    { variables: [v({ format: 5 })] },
+    { variables: [v()], notes: [5] },
+    { variables: [v()], notes: "abc" },
+    { variables: [v()], characteristics: [{ variable: "a", name: 5, value: "x" }] },
+    { variables: [v()], characteristics: [null] },
+    { variables: [v({ valueLabels: "x" })], valueLabels: { x: { 1: "a" } } },
+    { variables: [v({ valueLabels: "x" })], valueLabels: { x: new Set() } },
+    { variables: [v({ valueLabels: "x" })], valueLabels: { x: { keys: () => null, values: () => [] } } },
+    { variables: [null] },
+    { variables: [v({ values: null })] },
+    { variables: "a" },
+    // A string was read as the list of its characters.
+    { variables: [v()], sortedBy: "a" },
+  ];
+  for (const data of bad) {
+    assert.throws(() => writeDta(data), (e) => e.code === "DTA_INVALID" && e instanceof TypeError, JSON.stringify(data));
+  }
+  assert.throws(() => writeDta(null), (e) => e.code === "DTA_INVALID");
+  // Holes, which forEach and map skip.
+  assert.throws(() => writeDta({ variables: new Array(1) }), (e) => e.code === "DTA_INVALID");
+  assert.throws(() => writeDta({ variables: [v()], characteristics: new Array(1) }), (e) => e.code === "DTA_INVALID");
+  assert.throws(() => writeDta({ variables: [v()], notes: new Array(1) }), (e) => e.code === "DTA_INVALID");
+  // null stays as good as absent for each optional part.
+  const back = openDta(writeDta({
+    variables: [v({ label: null, format: null, valueLabels: null })],
+    label: null, notes: null, characteristics: null, sortedBy: null, valueLabels: null, timestamp: null,
+  }));
+  assert.deepEqual(back.readColumns(["a"])[0].values, Float64Array.of(1));
+});
+
+test("openDta takes only a Uint8Array", () => {
+  for (const x of [null, undefined, [1, 2, 3], "abc", new ArrayBuffer(8)]) {
+    assert.throws(() => openDta(x), (e) => e.code === "DTA_INVALID" && e instanceof TypeError);
+  }
+});
+
+test("a path with half a surrogate pair is refused, not taken as U+FFFD", () => {
+  const dir = mkdtempSync(join(tmpdir(), "dta-"));
+  const other = join(dir, "a�.dta");
+  writeFileSync(other, "another file");
+  const data = { variables: [{ name: "x", values: [1] }] };
+  // Not path.join, which Bun has spell the surrogate as U+FFFD already.
+  assert.throws(() => writeDtaFile(`${dir}/a\uD800.dta`, data), (e) => e.code === "DTA_INVALID");
+  assert.throws(() => openDtaFile(`${dir}/a\uDC00.dta`), (e) => e.code === "DTA_INVALID");
+  assert.equal(readFileSync(other, "utf8"), "another file");
+  assert.deepEqual(readdirSync(dir), ["a�.dta"]);
+});

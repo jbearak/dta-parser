@@ -116,14 +116,22 @@ save_dta <- function(data, file) {
     sets[[key]] <- entry
     tags[[key]] <- tag
   }
+  # The writer takes NA text as "", and only the first of several, so
+  # each text is checked here rather than changed without a word.
   text_attr <- function(name) {
-    vapply(data, function(x) enc2utf8(attr(x, name, exact = TRUE) %||% ""), "", USE.NAMES = FALSE)
+    vapply(seq_along(data), function(k) {
+      one_text(attr(data[[k]], name, exact = TRUE), paste0("the ", name, " of ", names(data)[[k]]))
+    }, "", USE.NAMES = FALSE)
   }
-  notes <- enc2utf8(attr(data, "notes", exact = TRUE) %||% character())
+  notes <- attr(data, "notes", exact = TRUE) %||% character()
+  if (!is.character(notes) || anyNA(notes)) stop("save_dta: notes must be text, without NA")
+  notes <- enc2utf8(notes)
   chars <- with_factor_marks(kept_characteristics(attr(data, "characteristics", exact = TRUE), names(data)), data, cols)
   chars <- lapply(c("variable", "name", "value"), function(n) enc2utf8(as.character(chars[[n]])))
+  # Again after as.character: a factor with an NA level is not anyNA().
+  if (anyNA(unlist(chars))) stop("save_dta: a characteristic's variable, name or value is NA")
   keys <- kept_sort_order(attr(data, "sort_order", exact = TRUE), names(data))
-  timestamp <- attr(data, "timestamp", exact = TRUE) %||% stata_timestamp(Sys.time())
+  timestamp <- one_text(attr(data, "timestamp", exact = TRUE) %||% stata_timestamp(Sys.time()), "the timestamp")
   spec <- list(
     columns = unname(lapply(cols, `[[`, "x")),
     names = enc2utf8(names(data)),
@@ -132,8 +140,8 @@ save_dta <- function(data, file) {
     labels = text_attr("label"),
     label_sets = label_sets,
     sets = unname(sets),
-    data_label = enc2utf8(attr(data, "label", exact = TRUE) %||% ""),
-    timestamp = enc2utf8(timestamp),
+    data_label = one_text(attr(data, "label", exact = TRUE), "the data label"),
+    timestamp = timestamp,
     notes = notes,
     characteristics = chars,
     sort_order = match(keys, names(data)) - 1L,
@@ -141,6 +149,15 @@ save_dta <- function(data, file) {
   )
   .Call(C_dta_write, path.expand(file), spec)
   invisible(file)
+}
+
+# `x` as one UTF-8 text, "" for NULL; an error for NA or several.
+one_text <- function(x, what) {
+  if (is.null(x)) return("")
+  if (!is.character(x) || length(x) != 1 || is.na(x)) {
+    stop("save_dta: ", what, " must be one text, not NA or several")
+  }
+  enc2utf8(x)
 }
 
 # Days from 1960-01-01, Stata's origin, to 1970-01-01, R's.
@@ -168,6 +185,10 @@ written_column <- function(x, name) {
     x <- as.integer(x)
     labels <- stats::setNames(as.double(seq_along(levels)), levels)
     storage <- storage %||% "long"
+  } else if ((inherits(x, "Date") || inherits(x, "POSIXct") || is.character(x)) && !is.null(labels)) {
+    # Stata labels only numbers, and these were dropped without a word.
+    stop("save_dta: ", name, " has value labels, which a .dta file holds only on numbers; ",
+         "recode it as labelled numbers or drop its labels")
   } else if (inherits(x, "Date")) {
     x <- as.double(x) + DAYS_1960_TO_1970
     known <- x[is.finite(x)]
@@ -241,6 +262,11 @@ kept_characteristics <- function(chars, names) {
   if (is.null(chars)) return(NULL)
   if (!is.data.frame(chars) || !all(c("variable", "name", "value") %in% names(chars))) {
     stop("characteristics must be a data frame with columns variable, name and value")
+  }
+  # Before the filter, which drops a row whose variable is NA; the writer
+  # would take an NA name or value as "".
+  if (anyNA(chars$variable) || anyNA(chars$name) || anyNA(chars$value)) {
+    stop("save_dta: a characteristic's variable, name or value is NA")
   }
   note <- chars$variable == "_dta" & grepl("^note[0-9]+$", chars$name)
   chars <- chars[chars$variable %in% c("_dta", names) & !note, c("variable", "name", "value"), drop = FALSE]

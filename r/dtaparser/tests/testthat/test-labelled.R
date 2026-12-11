@@ -314,3 +314,10 @@ test_that("read_dta puts a label table stored out of order in code order", {
   expect_identical(names(labels), c("two", "one", "a"))
   expect_identical(unname(labels[1:2]), c(1, 2))
 })
+
+test_that("-0 and 0 are one code to label", {
+  # Each kept its own label; val_label() then gave the first for both and
+  # the writer refused the pair.
+  expect_error(with_labels(c(-0, 0), c(negative = -0, positive = 0)), "more than once")
+  expect_identical(val_label(with_labels(-0, c(zero = 0))), "zero")
+})

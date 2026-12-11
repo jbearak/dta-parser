@@ -220,3 +220,15 @@ test("formatValue never throws", () => {
     for (const f of [...units, "%9.0g", "%400.300f", "%1.0e", "%0.0gc"]) assert.equal(typeof formatValue(v, f), "string");
   }
 });
+
+test("formatValue does not throw on a cell that is not one", () => {
+  assert.equal(formatValue(null, "%9.0g"), ".");
+  assert.equal(formatValue(undefined, "%9.0g"), ".");
+  assert.equal(formatValue({}, "%9.0g"), ".");
+});
+
+test("formatValue passes over labels that are not a Map, and names only real missing values", () => {
+  assert.equal(formatValue(1, "%9.0g", {}), "1");
+  assert.equal(formatValue({ missing: "bogus" }, "%9.0g"), ".");
+  assert.equal(formatValue({ missing: ".b" }, "%9.0g"), ".b");
+});
