@@ -114,7 +114,9 @@ save_dta <- function(data, file) {
     labels <- in_code_order(cols[[k]]$labels)
     list(as.double(unclass(labels)), na_tag(unname(as.double(unclass(labels)))), enc2utf8(as.character(names(labels))))
   }
-  for (k in which(!named & nzchar(label_sets))) {
+  # Only names some set is given by name are looked at: a wide file has
+  # thousands of sets named after their columns.
+  for (k in which(!named & nzchar(label_sets) & label_sets %in% label_sets[named])) {
     key <- label_sets[[k]]
     others <- which(named & label_sets == key)
     if (!length(others) || all(vapply(others, function(j) identical(set_of(j), set_of(k)), NA))) next
