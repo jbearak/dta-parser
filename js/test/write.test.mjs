@@ -772,24 +772,35 @@ test("a column grown by one getter and shrunk back by a later one is an error", 
 });
 
 test("a column resized by a patched Uint8Array set during the copy is not seen by the copy", () => {
-  // The copy into module memory uses the set taken as the module loaded.
+  // The copy into module memory uses the set taken as the module loaded,
+  // called without looking up its `call` again.
   const set = Uint8Array.prototype.set;
-  for (const change of ["shrink", "detach"]) {
+  const call = Function.prototype.call;
+  for (const change of ["shrink", "detach", "call"]) {
     const buffer = new ArrayBuffer(8000, { maxByteLength: 8000 });
     const values = new Float64Array(buffer).fill(5);
-    Uint8Array.prototype.set = function (...args) {
+    const patched = function (...args) {
       if (args[0]?.buffer === buffer) {
         if (change === "shrink") buffer.resize(8);
         else buffer.transfer();
       }
       return set.apply(this, args);
     };
+    if (change === "call") {
+      // On the captured set itself, then on every function.
+      set.call = (into, ...args) => { buffer.transfer(); return set.apply(into, args); };
+      Function.prototype.call = function (into, ...args) { if (this === set) buffer.transfer(); return this.apply(into, args); };
+    } else {
+      Uint8Array.prototype.set = patched;
+    }
     try {
       const r = openDta(writeDta({ variables: [{ name: "a", values }] }));
       assert.equal(r.info.nobs, 1000, change);
       assert.equal(r.readColumns([0])[0].values[999], 5, change);
     } finally {
       Uint8Array.prototype.set = set;
+      delete set.call;
+      Function.prototype.call = call;
     }
   }
 });
