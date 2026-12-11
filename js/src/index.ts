@@ -925,8 +925,11 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     parts.push({ kind: "characteristics", text });
   }
   const sorted: number[] = [];
-  for (const name of snapshot(givenSort ?? [])) {
-    const i = names.indexOf(name);
+  // Each name read as the loop reaches it: names past the first one not
+  // written are never read.
+  const sortList = givenSort ?? [];
+  for (let k = 0, n = sortList.length; k < n; k++) {
+    const i = names.indexOf(sortList[k]);
     if (i < 0) break;
     sorted.push(i);
   }
@@ -1028,26 +1031,19 @@ function warnReserved(names: readonly string[]): void {
  * could clear its payload (V8's optimized code stores NaNs as one NaN).
  */
 function snapshot<T>(x: readonly T[]): T[] {
-  let out: unknown[];
-  // A plain array copies at once, its NaNs bit for bit. An Array subclass,
-  // or one with its own constructor, could make slice() run its code.
-  if (Object.getPrototypeOf(x) === Array.prototype && !Object.prototype.hasOwnProperty.call(x, "constructor")) {
-    out = Array.prototype.slice.call(x);
-  } else {
-    const n = x.length;
-    out = [];
-    for (let i = 0; i < n; i++) {
-      const e = x[i] as unknown;
-      if (e !== e) {
-        const code = missingCode(e as number);
-        out.push(code ? missingValue(code) : e);
-      } else out.push(e);
+  const n = x.length;
+  const out = new Array<unknown>(n);
+  for (let i = 0; i < n; i++) {
+    let e = x[i] as unknown;
+    if (typeof e === "object" && e !== null) {
+      // A binary strL's bytes, copied as read by the typed arrays' own
+      // getters: a later row's getter could change them.
+      if (isA(e, "Uint8Array")) e = typedBytes(e as Uint8Array).slice();
+    } else if (e !== e) {
+      const code = missingCode(e as number);
+      if (code) e = missingValue(code);
     }
-  }
-  // A binary strL's bytes, by the typed arrays' own getters.
-  for (let i = 0; i < out.length; i++) {
-    const e = out[i];
-    if (typeof e === "object" && e !== null && isA(e, "Uint8Array")) out[i] = typedBytes(e as Uint8Array).slice();
+    out[i] = e;
   }
   return out as T[];
 }

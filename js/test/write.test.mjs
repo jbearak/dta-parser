@@ -669,6 +669,16 @@ test("writeDta reads each variable and value once, before running anything else 
   const cell = new Uint8Array(buffer).fill(9);
   const shrunk = writeDta({ variables: [{ name: "b", values: [cell, "t"], get label() { buffer.resize(1); return "l"; } }] });
   assert.deepEqual(rows(shrunk), [Uint8Array.of(9, 9, 9, 9), "t"]);
+  // ... or by a later row's getter.
+  const later = new ArrayBuffer(4, { maxByteLength: 4 });
+  const early = new Uint8Array(later).fill(8);
+  const cells = [early, "t"];
+  Object.defineProperty(cells, 1, { get() { later.resize(1); return "t"; } });
+  assert.deepEqual(rows(writeDta({ variables: [{ name: "b", values: cells }] })), [Uint8Array.of(8, 8, 8, 8), "t"]);
+  // sortedBy is read up to its first name not written, and no further.
+  const sortedBy = ["x", "nope"];
+  Object.defineProperty(sortedBy, 2, { get() { throw new Error("read past the first unknown name"); } });
+  assert.deepEqual(openDta(writeDta({ variables: [{ name: "x", values: [1, 2] }], sortedBy })).info.sortedBy, ["x"]);
   // A characteristic's name read once: one getter gave a name for the
   // check and a note's name for the file.
   reads = 0;

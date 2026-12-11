@@ -53,7 +53,7 @@ reserve alone.
   change only what is not yet read, and a row it empties is an error.
   A `Float64Array` is copied by the typed arrays' own getters, so its
   values are those it held when read, not when the module copied it
-  (ADR 0059 copied them later). The copies cost about 13% of a write
+  (ADR 0059 copied them later). The copies cost about 15% of a write
   from plain arrays (2 million rows each of numbers and strings), and
   a `Float64Array` column's size in memory while the write runs.
 - `save_dta()` refuses a `Date` whose `format` is not a `%td` one, and
