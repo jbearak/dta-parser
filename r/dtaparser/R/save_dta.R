@@ -130,8 +130,12 @@ save_dta <- function(data, file) {
     label_sets[[k]] <- new
     cols[[k]]$label_set <- new
   }
-  sets <- list()
-  tags <- list()
+  # Each set once, in the order columns first name it. Environments, as
+  # a list looked up by name scans it: a file of thousands of sets, one
+  # per column, spent a tenth of its write there.
+  sets <- new.env(hash = TRUE, parent = emptyenv())
+  tags <- new.env(hash = TRUE, parent = emptyenv())
+  first <- logical(length(cols))
   for (k in seq_along(cols)) {
     c <- cols[[k]]
     key <- label_sets[[k]]
@@ -141,12 +145,15 @@ save_dta <- function(data, file) {
     entry <- list(name = key, codes = as.double(unclass(labels)), texts = enc2utf8(as.character(names(labels))))
     # identical() takes every NA as one, so .a and .b are compared by tag.
     tag <- na_tag(unname(entry$codes))
-    if (!is.null(sets[[key]]) && !(identical(sets[[key]], entry) && identical(tags[[key]], tag))) {
+    if (is.null(sets[[key]])) {
+      first[[k]] <- TRUE
+      sets[[key]] <- entry
+      tags[[key]] <- tag
+    } else if (!(identical(sets[[key]], entry) && identical(tags[[key]], tag))) {
       stop("save_dta: columns sharing label set \"", printable(key), "\" have different labels")
     }
-    sets[[key]] <- entry
-    tags[[key]] <- tag
   }
+  sets <- lapply(label_sets[first], function(key) sets[[key]])
   # The writer takes NA text as "", and only the first of several, so
   # each text is checked here rather than changed without a word.
   text_attr <- function(name) {
@@ -305,7 +312,9 @@ written_column <- function(x, name) {
 # codes above are `.` to `.z`). R's integer NA is -2,147,483,648, so the
 # lower end, -2,147,483,647, is always within.
 integer_storage <- function(x) {
-  if (any(x > 2147483620L, na.rm = TRUE)) "double" else "long"
+  # unclass: a labelled column's `>` goes through vctrs, which took half
+  # of a DHS file's write.
+  if (any(unclass(x) > 2147483620L, na.rm = TRUE)) "double" else "long"
 }
 
 # Words Stata reserves, which it cannot use as variable names (the list
