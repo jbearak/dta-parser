@@ -249,6 +249,11 @@ impl StrlIndex {
         Some(self.entry(i))
     }
 
+    /// The (variable, observation) of the strL with the smallest key.
+    pub fn first(&self) -> Option<(u64, u64)> {
+        self.keys.first().map(|&k| (k >> O_BITS, k & ((1 << O_BITS) - 1)))
+    }
+
     /// How many strLs the index holds.
     pub fn len(&self) -> usize {
         self.keys.len()

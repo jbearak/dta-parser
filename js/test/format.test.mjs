@@ -238,4 +238,10 @@ test("bytes of another realm show as bytes", () => {
   const other = require("node:vm").runInNewContext("new Uint8Array([3, 9])");
   assert.equal(formatValue(other, ""), "<2 bytes>");
   assert.equal(formatValue(Uint8Array.of(3, 9), ""), "<2 bytes>");
+  class Tagged extends Uint8Array {
+    get [Symbol.toStringTag]() {
+      return "Other";
+    }
+  }
+  assert.equal(formatValue(Tagged.of(3, 9), ""), "<2 bytes>");
 });

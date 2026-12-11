@@ -6,7 +6,7 @@ import type { EncodingName, ReadAt } from "./wasm";
 
 export type { DtaError, EncodingName, ErrorCode, ReadAt };
 
-import { MISSING, MISSING_NAMES, isMissing, missingValue, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
+import { MISSING, MISSING_NAMES, isMissing, missingValue, typedArrayKind, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
 import { packNumbers, packTexts } from "./shared";
 import { NAN_PAYLOADS, applyCodes, codesOf } from "./tagged";
 
@@ -641,7 +641,7 @@ export class DtaReader implements TableReader {
    */
   readRowsAt(rows: readonly number[], columns?: readonly (number | string)[]): Cell[][] {
     // Float64Array.from(5) is empty, so a number was read as no rows.
-    if (!Array.isArray(rows) && !(ArrayBuffer.isView(rows) && !isA(rows, "DataView"))) {
+    if (!Array.isArray(rows) && typedArrayKind(rows) === undefined) {
       throw dtaError("DTA_INVALID", `rows must be an array of row numbers, not ${describeArg(rows)}`, undefined, TypeError);
     }
     const indices = columnIndices(columns ?? this.variables.map((_, i) => i), (c) => this.index(c));
@@ -768,7 +768,7 @@ const storageCode = (type: string | undefined): number | undefined => {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** Whether `x` is a `type` (such as Float64Array) of any realm, where instanceof sees only this one's. */
 const isA = (x: unknown, type: string): boolean =>
-  (type === "Map" || ArrayBuffer.isView(x)) && Object.prototype.toString.call(x) === `[object ${type}]`;
+  (type === "Map" || type === "Set" || ArrayBuffer.isView(x)) && Object.prototype.toString.call(x) === `[object ${type}]`;
 const isBytes = (x: unknown): x is Uint8Array => isA(x, "Uint8Array");
 const isText = (x: unknown): x is string | Uint8Array => typeof x === "string" || isBytes(x);
 
@@ -797,7 +797,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   }
   // A Map or Set of Maps has no entries as an object, so its sets were
   // dropped; an array's were named by their positions.
-  if (data.valueLabels != null && Object.prototype.toString.call(data.valueLabels) !== "[object Object]") {
+  if (data.valueLabels != null && (!isObject(data.valueLabels) || isA(data.valueLabels, "Map") || isA(data.valueLabels, "Set") || Array.isArray(data.valueLabels))) {
     invalid("valueLabels must be an object of Maps", data.valueLabels);
   }
   // Index loops, not forEach, which skips an array's holes.

@@ -19,9 +19,11 @@ disagreed with another read path. Astra looked for wrong results.
 But where an observation's low byte is 0, haven's cell for row 256
 reads under 3 and 5 as row 1's, which exists. So rows 256, 512, ...
 of a haven file showed the text of rows 1, 2, .... The reader now
-chooses the split for the whole file. It reads the first cells of the
-first 255 rows, which cannot be read both ways, until one is found
-under only one split. A read starting at row 256 chooses the same way.
+chooses the split for the whole file, before any read. It reads the
+cell where the first strL is stored, which names that strL under one
+split only. If that cell does not, it reads the first 255 rows, whose
+cells cannot be read both ways. Once the split is chosen, a cell it
+does not find is an error, not a second try with the other split.
 
 **A value label without its closing NUL is an error.** A damaged last
 NUL in `Yes\0No\0` made the last label `No!`. A label at the very end
@@ -50,8 +52,8 @@ already escaped them.
   `with_labels(x, numeric())` made one, which it could not save.
 - `read_dta()` and `read_meta()` refuse an `encoding` of more than one
   string. All but the first were ignored.
-- npm's `formatValue()` shows a `Uint8Array` from another realm as
-  bytes, not as missing.
+- npm's `formatValue()` shows a `Uint8Array` from another realm, or
+  one with its own `Symbol.toStringTag`, as bytes, not as missing.
 - `readRowsAt()` refuses a `DataView` from another realm, which read as
   no rows.
 - `writeDta()` refuses `valueLabels` given as a `Set`, whose sets were
@@ -64,6 +66,9 @@ already escaped them.
 and the publish jobs hold tokens that publish to npm and GitHub Pages.
 Each `uses:` names the commit its tag pointed to on 2026-12-10, with the
 tag in a comment. Updating an action now means changing its commit.
+`actions/upload-pages-artifact` names `actions/upload-artifact@v4` by
+tag inside it, so the Pages job now makes the archive itself and
+uploads it with the pinned `upload-artifact`.
 
 ## Left as they are
 

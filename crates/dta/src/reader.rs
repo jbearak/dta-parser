@@ -287,6 +287,8 @@ pub struct Reader<S: Source> {
     offsets: Vec<usize>,
     row_len: usize,
     strls: Option<StrlIndex>,
+    /// Whether a 119 file's strL split was chosen (`choose_strl_split`).
+    strl_split_known: bool,
     /// The index came from `adopt_strl_index`: check each record's
     /// header as its payload is read.
     adopted: bool,
@@ -330,6 +332,7 @@ impl<S: Source> Reader<S> {
             offsets,
             row_len,
             strls: None,
+            strl_split_known: false,
             adopted: false,
             preview: None,
             stored: Vec::new(),
@@ -986,7 +989,8 @@ impl<S: Source> Reader<S> {
         let get = |(v, o): (u64, u64)| strl_index::key(v, o).and_then(|k| index.get(k).map(|e| (e, k)));
         // haven 2.5.5 writes 119 cells with the 118 split (ADR 0005;
         // choose_strl_split).
-        let found = get(key).or_else(|| (self.layout.release == 119).then(|| get(self.strl_key(cell, 2))).flatten());
+        let fall_back = self.layout.release == 119 && !self.strl_split_known;
+        let found = get(key).or_else(|| fall_back.then(|| get(self.strl_key(cell, 2))).flatten());
         match found {
             Some(e) => Ok(Some(e)),
             None => Err(Error::new(format!(
@@ -1271,32 +1275,50 @@ impl<S: Source> Reader<S> {
     /// Release 119 cells split their 8 bytes 3 and 5, but haven 2.5.5
     /// writes them 2 and 6, as in 118 (ADR 0005). Some cells read either
     /// way: row 256's under 2 and 6 is row 1's under 3 and 5. So the
-    /// split is chosen once for the file, from the first cell in its
-    /// first 255 rows that only one split finds; where none does, cells
-    /// are read 3 and 5, and 2 and 6 only where that finds nothing.
+    /// split is chosen once for the file: by the cell where the first
+    /// strL was stored, which names that strL under one split only, or
+    /// else by the first cell in the first 255 rows that only one split
+    /// finds. Where neither decides, a cell is read 2 and 6 only where 3
+    /// and 5 finds nothing.
     fn choose_strl_split(&mut self, index: &StrlIndex) -> Result<()> {
-        if self.layout.release != 119 || index.len() == 0 {
+        if self.layout.release != 119 {
             return Ok(());
         }
-        let cols: Vec<usize> = (0..self.meta.variables.len())
-            .filter(|&c| self.meta.variables[c].storage == StorageType::StrL)
-            .collect();
+        let Some((v, o)) = index.first() else { return Ok(()) };
         let found = |r: &Self, cell: &[u8; 8], v_len: usize| {
             let (v, o) = r.strl_key(cell, v_len);
             strl_index::key(v, o).is_some_and(|k| index.get(k).is_some())
         };
+        let decide = |r: &mut Self, three: bool, two: bool| match (three, two) {
+            (true, false) | (false, true) => {
+                r.layout.strl_v_len = if three { 3 } else { 2 };
+                r.strl_split_known = true;
+                true
+            }
+            _ => false,
+        };
+        let c = v.wrapping_sub(1) as usize;
+        if v >= 1 && c < self.meta.variables.len() && self.meta.variables[c].storage == StorageType::StrL && o >= 1 && o <= self.meta.nobs {
+            let mut cell = [0u8; 8];
+            self.source.read_at(self.sections.data + (o - 1) * self.row_len as u64 + self.offsets[c] as u64, &mut cell)?;
+            let names = |v_len| self.strl_key(&cell, v_len) == (v, o);
+            let (three, two) = (names(3), names(2));
+            if decide(self, three, two) {
+                return Ok(());
+            }
+        }
+        let cols: Vec<usize> = (0..self.meta.variables.len())
+            .filter(|&c| self.meta.variables[c].storage == StorageType::StrL)
+            .collect();
+        ensure_room(self.row_len)?;
         let mut row = vec![0u8; self.row_len];
         for i in 0..self.meta.nobs.min(255) {
             self.source.read_at(self.sections.data + i * self.row_len as u64, &mut row)?;
             for &c in &cols {
                 let cell: [u8; 8] = row[self.offsets[c]..self.offsets[c] + 8].try_into().unwrap();
-                match (found(self, &cell, 3), found(self, &cell, 2)) {
-                    (true, false) => return Ok(()),
-                    (false, true) => {
-                        self.layout.strl_v_len = 2;
-                        return Ok(());
-                    }
-                    _ => {}
+                let (three, two) = (found(self, &cell, 3), found(self, &cell, 2));
+                if decide(self, three, two) {
+                    return Ok(());
                 }
             }
         }

@@ -377,3 +377,25 @@ fn haven_119_cells_split_as_118_read_every_row() {
     let col = &r.read(&[0], 255, 1).unwrap()[0];
     assert_eq!(col.bytes(0), b"r256");
 }
+
+#[test]
+fn a_119_cell_read_3_and_5_is_not_retried_2_and_6() {
+    // pandas splits 3 and 5. A damaged cell that names row 1's strL only
+    // when split 2 and 6 gave row 1's text; the split is the file's.
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../compat/fixtures/pandas_119_le.dta");
+    let bytes = std::fs::read(path).unwrap();
+    let r = Reader::open(Bytes(bytes.clone()), Options::default()).unwrap();
+    let meta = r.metadata();
+    assert_eq!(meta.variables[7].storage, StorageType::StrL);
+    let row_len: usize = meta.variables.iter().map(|v| v.storage.width()).sum();
+    let at = find(&bytes, b"<data>") + 6 + 36;
+    let first: [u8; 8] = bytes[at..at + 8].try_into().unwrap();
+    assert!(first[3] != 0 && first[4..] == [0; 4], "row 1's cell names a small observation: {first:?}");
+    let mut damaged = bytes.clone();
+    let cell = &mut damaged[at + row_len..at + row_len + 8];
+    cell.copy_from_slice(&[first[0], first[1], first[3], 0, 0, 0, 0, 0]);
+    let mut r = Reader::open(Bytes(bytes), Options::default()).unwrap();
+    assert!(r.read(&[7], 0, 2).is_ok());
+    let mut r = Reader::open(Bytes(damaged), Options::default()).unwrap();
+    assert!(r.read(&[7], 0, 2).is_err());
+}

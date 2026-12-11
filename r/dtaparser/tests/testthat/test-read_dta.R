@@ -302,3 +302,19 @@ test_that("encoding is one string", {
   expect_error(read_meta(p, encoding = c("utf-8", "utf-8")), "encoding must be one string")
   expect_identical(read_dta(p, encoding = "utf-8")$x, 1)
 })
+
+test_that("haven's release 119 strLs read as haven reads them, past row 65,536 too", {
+  skip_if_not_installed("haven")
+  # haven 2.5.5 splits a 119 cell 2 and 6, as in 118. With the first 255
+  # rows empty, row 65,536's cell read 3 and 5 named row 256's strL.
+  txt <- character(65536)
+  txt[256] <- strrep("a", 2046)
+  txt[65536] <- "b"
+  p <- tempfile(fileext = ".dta")
+  on.exit(unlink(p))
+  haven::write_dta(data.frame(txt = txt), p, version = 15)
+  expected <- as.character(haven::read_dta(p)$txt)
+  expect_identical(expected, txt)
+  expect_identical(read_dta(p)$txt, expected)
+  expect_identical(read_dta(p, skip = 65535)$txt, "b")
+})
