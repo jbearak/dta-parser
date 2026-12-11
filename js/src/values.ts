@@ -89,3 +89,23 @@ const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint
  * not change.
  */
 export const typedArrayKind = (x: unknown): string | undefined => typedArrayTag.call(x) as string | undefined;
+
+// The typed arrays' own getters: a subclass can override `length` or
+// `byteLength`, and the module reads as many bytes as the row count says.
+const TYPED_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const typedGetter = (name: string) => Object.getOwnPropertyDescriptor(TYPED_PROTO, name)!.get!;
+const bufferOf = typedGetter("buffer");
+const byteOffsetOf = typedGetter("byteOffset");
+const byteLengthOf = typedGetter("byteLength");
+const lengthOf = typedGetter("length");
+export type Typed = Uint8Array | Float64Array | Uint32Array | Int32Array | BigInt64Array;
+
+/** A typed array's length, from the typed arrays' own getter. */
+export function typedLength(data: Typed): number {
+  return lengthOf.call(data) as number;
+}
+
+/** A typed array's bytes, from the typed arrays' own getters. */
+export function typedBytes(data: Typed): Uint8Array {
+  return new Uint8Array(bufferOf.call(data) as ArrayBuffer, byteOffsetOf.call(data) as number, byteLengthOf.call(data) as number);
+}

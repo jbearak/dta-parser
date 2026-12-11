@@ -228,7 +228,7 @@ interface When {
   week?: number;
 }
 
-/** JavaScript's date range, in days either side of 1970 (so of 1960, near enough). */
+/** JavaScript's date range, in days either side of 1970. */
 const MAX_DAYS = 100_000_000;
 
 function formatTime(v: number, unit: string, mask: string): string {
@@ -280,7 +280,8 @@ function iso(w: When): string {
  * JavaScript Date covers, so such values show as plain numbers.
  */
 function civil(days: number): When {
-  if (!(Math.abs(days) <= MAX_DAYS)) throw new RangeError("date out of range");
+  // MAX_DAYS counts from 1970, as JavaScript's Date does.
+  if (!(Math.abs(days - 3653) <= MAX_DAYS)) throw new RangeError("date out of range");
   const z = days - 3653 + 719_468; // days since 0000-03-01
   const era = Math.floor(z / 146_097);
   const doe = z - era * 146_097;

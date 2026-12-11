@@ -4,7 +4,8 @@
 
 import embedded from "../build/dta.wasm";
 import { dtaError } from "./errors";
-import { makeCore, typedBytes, typedLength, type CoreExports, type ReadAt } from "./wasm-core";
+import { makeCore, type CoreExports, type ReadAt } from "./wasm-core";
+import { typedBytes, typedLength } from "./values";
 
 export type { ReadAt };
 

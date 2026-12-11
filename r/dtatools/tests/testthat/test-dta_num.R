@@ -182,3 +182,33 @@ test_that("a combined column whose labels grew leaves the shared set name behind
   expect_no_error(save_dta(both, tempfile(fileext = ".dta")))
   expect_identical(attr(c(yes, yes), "label_set"), "yn")
 })
+
+test_that("rows_update() refuses a code the two columns label differently", {
+  a <- dibble(id = 1L, x = dta_num(1, labels = c(Yes = 1)))
+  b <- dibble(id = 1L, x = dta_num(1, labels = c(No = 1)))
+  expect_error(dplyr::rows_update(a, b, by = "id"), "cannot combine labels")
+  b$x <- dta_num(1, labels = c(Yes = 1))
+  expect_identical(val_label(dplyr::rows_update(a, b, by = "id")$x), "Yes")
+})
+
+test_that("assigning a factor, a Date or text into a dta_num is refused, not stored as its codes", {
+  y <- dta_num(c(12, 13))
+  expect_error(y[1] <- factor("99"), "convert it to numbers first")
+  expect_error(y[[1]] <- as.Date("2020-01-01"), "convert it to numbers first")
+  expect_error(y[1] <- "a", "convert it to numbers first")
+  expect_error(y[1] <- dta_num(1, labels = c(No = 1)), NA)
+  z <- dta_num(c(1, 2), labels = c(Yes = 1))
+  expect_error(z[2] <- dta_num(1, labels = c(No = 1)), "cannot combine labels")
+  y[2] <- 7L
+  expect_identical(as.numeric(y), c(1, 7))
+})
+
+test_that("vctrs takes `.` as missing but `.a` to `.z` as values", {
+  expect_identical(as.character(dplyr::coalesce(dta_num(c(NA, .a, 2)), 7)), c("7", ".a", "2"))
+  expect_identical(vctrs::vec_detect_missing(dta_num(c(1, NA, .a))), c(FALSE, TRUE, FALSE))
+})
+
+test_that("a text NA compares as `.`, as NA does", {
+  y <- dta_num(c(1, NA, .a))
+  expect_identical(y == NA_character_, y == NA)
+})

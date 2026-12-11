@@ -14,7 +14,7 @@
 // array's bytes keep it on every engine.
 
 import { dtaError } from "./errors";
-import { MISSING_NAMES, type MissingName } from "./values";
+import { MISSING_NAMES, typedBytes, type MissingName } from "./values";
 
 const NA_LOW = 0x7a2;
 const LITTLE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
@@ -32,9 +32,13 @@ function codeOfWords(hi: number, lo: number): number {
   return b >= 0x61 && b <= 0x7a ? b - 0x61 + 2 : 0;
 }
 
-/** The 32-bit words of `values`, two a value, over the same bytes. */
+/**
+ * The 32-bit words of `values`, two a value, over the same bytes, by the
+ * typed arrays' own getters: a subclass's `byteOffset` could name others.
+ */
 function wordsOf(values: Float64Array): Uint32Array {
-  return new Uint32Array(values.buffer, values.byteOffset, values.length * 2);
+  const b = typedBytes(values);
+  return new Uint32Array(b.buffer, b.byteOffset, b.length / 4);
 }
 
 /** The number for missing code 1 (`.`) to 27 (`.z`); 0 at index 0. */
@@ -136,8 +140,8 @@ export function isTaggedNa(x: number, letter?: string): boolean {
 /** Each value's missing code (see `missingCode`), read from the bytes, as the module takes them. */
 export function codesOf(values: Float64Array): Uint8Array {
   const w = wordsOf(values);
-  const codes = new Uint8Array(values.length);
-  for (let i = 0; i < values.length; i++) {
+  const codes = new Uint8Array(w.length / 2);
+  for (let i = 0; i < codes.length; i++) {
     // Only a NaN's high word has all exponent bits set.
     const hi = w[2 * i + HI];
     if ((hi & 0x7ff00000) === 0x7ff00000) codes[i] = codeOfWords(hi, w[2 * i + LO]);

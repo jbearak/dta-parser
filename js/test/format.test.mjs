@@ -204,6 +204,11 @@ test("values a format cannot show fall back to the plain number", () => {
   assert.equal(formatValue(12345678000000, "%9.102g"), "1.234568e+13");
   for (const f of ["%tm", "%tq", "%th", "%tw", "%ty"]) assert.equal(formatValue(1e300, f), "1e+300");
   assert.equal(formatValue(2024 * 12, "%tm"), "3984m1");
+  // JavaScript's dates reach 100,000,000 days either side of 1970, which is 1960 + 3653.
+  assert.equal(formatValue(100_003_653, "%td"), "275760-09-13");
+  assert.equal(formatValue(100_003_654, "%td"), "100003654");
+  assert.equal(formatValue(-99_996_347, "%td"), "-271821-04-20");
+  assert.equal(formatValue(-99_996_348, "%td"), "-99996348");
 });
 
 test("formatValue never throws", () => {

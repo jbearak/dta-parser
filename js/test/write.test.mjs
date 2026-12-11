@@ -589,3 +589,11 @@ test("a Float64Array subclass's own length and byteLength do not set how much is
   }
   assert.throws(() => writeDta({ variables: [{ name: "x", values: new Few(64) }] }), (e) => e.code === "DTA_INVALID");
 });
+
+test("a binary strL whose own length is short is written whole", () => {
+  const b = Uint8Array.of(15, 27);
+  Object.defineProperty(b, "length", { value: 1 });
+  const r = openDta(writeDta({ variables: [{ name: "x", values: [b, "ok"] }] }));
+  assert.deepEqual([...r.readRows(0, 1)[0][0]], [15, 27]);
+  assert.deepEqual(r.readRows(1, 1), [["ok"]]);
+});

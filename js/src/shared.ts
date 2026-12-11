@@ -2,7 +2,7 @@
 
 import { dtaError } from "./errors";
 import { missingCode } from "./tagged";
-import { MISSING_NAMES, type Missing } from "./values";
+import { MISSING_NAMES, typedBytes, type Missing } from "./values";
 
 const encoder = new TextEncoder();
 
@@ -65,9 +65,12 @@ export function packTextsBy(n: number, get: (i: number) => string | Uint8Array, 
           at += encoder.encodeInto(t, bytes.subarray(at)).written;
         }
       } else {
-        room(t.length);
-        bytes.set(t, at);
-        at += t.length;
+        // By the typed arrays' own getters: a subclass's `length` could
+        // say fewer bytes than `set` copies.
+        const b = typedBytes(t);
+        room(b.length);
+        bytes.set(b, at);
+        at += b.length;
       }
       ends[i] = at;
     }
