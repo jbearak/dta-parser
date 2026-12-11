@@ -69,7 +69,10 @@ export function missingValue(code: number): Missing {
 
 /** Whether a cell is a missing value (`.` or `.a` to `.z`) rather than a number, string or bytes. */
 export function isMissing(value: unknown): value is Missing {
-  return typeof value === "object" && value !== null && "missing" in value;
+  if (typeof value !== "object" || value === null) return false;
+  // A column has a `missing` property too: only the 27 names count.
+  const name = (value as { missing?: unknown }).missing;
+  return typeof name === "string" && (MISSING_NAMES as string[]).includes(name);
 }
 
 /** One cell: a number, a string, a binary strL, or a missing value. */

@@ -4,7 +4,7 @@
 
 import embedded from "../build/dta.wasm";
 import { dtaError } from "./errors";
-import { makeCore, type CoreExports, type ReadAt } from "./wasm-core";
+import { makeCore, typedBytes, typedLength, type CoreExports, type ReadAt } from "./wasm-core";
 
 export type { ReadAt };
 
@@ -190,7 +190,9 @@ const utf8Encoder = new TextEncoder();
 
 /** One column or label set to write, already in the module's terms. */
 export type WritePart =
-  | { kind: "numbers"; meta: string; storage: number; values: Float64Array; missing: Uint8Array }
+  // `missing` as a function is given the values as copied into the
+  // module, so the codes come from the same values as the file.
+  | { kind: "numbers"; meta: string; storage: number; values: Float64Array; missing: Uint8Array | ((copied: Float64Array) => Uint8Array) }
   // `binary` makes the column strL: 1 where a value is binary bytes.
   | { kind: "strings"; meta: string; bytes: Uint8Array; ends: Uint32Array; binary?: Uint8Array }
   | { kind: "labels"; name: string; values: Float64Array; missing: Uint8Array; texts: Uint8Array; ends: Uint32Array }
@@ -220,19 +222,32 @@ function writeParts(nobs: number, parts: WritePart[], info: string[], sink: (byt
   for (const part of parts) {
     const owned: [number, number][] = [];
     const own = (data: Uint8Array | Float64Array | Uint32Array) => {
-      const ptr = put(data);
-      owned.push([ptr, data.byteLength]);
+      // One fixed view, so the copy and its free agree on the length even
+      // if a growable shared buffer grows in between.
+      const bytes = typedBytes(data);
+      const ptr = put(bytes);
+      owned.push([ptr, bytes.length]);
       return ptr;
     };
     // The module reads `nobs` of each from its pointer. writeDta checked
     // the lengths, but a getter or a resizable buffer may have changed them.
-    const rows = part.kind === "numbers" ? [part.values, part.missing] : part.kind === "strings" ? [part.ends, part.binary ?? part.ends] : [];
-    if (rows.some((a) => a.length !== nobs)) throw dtaError("DTA_INVALID", `a column changed length during the write, from ${nobs} rows`, undefined, RangeError);
+    const changed = () => dtaError("DTA_INVALID", `a column changed length during the write, from ${nobs} rows`, undefined, RangeError);
+    const rows: (Float64Array | Uint32Array | Uint8Array)[] = part.kind === "numbers" ? [part.values] : part.kind === "strings" ? [part.ends, part.binary ?? part.ends] : [];
+    if (part.kind === "numbers" && typeof part.missing !== "function") rows.push(part.missing);
+    if (rows.some((a) => typedLength(a) !== nobs)) throw changed();
     let ok: number;
     try {
       if (part.kind === "numbers") {
         const meta = utf8Encoder.encode(part.meta);
-        ok = core.exports.dta_write_numbers(own(meta), meta.length, part.storage, own(part.values), own(part.missing));
+        const values = own(part.values);
+        let missing = part.missing;
+        if (typeof missing === "function") {
+          // The copy may not be aligned for a Float64Array view.
+          const memory = core.exports.memory.buffer;
+          const copied = values % 8 === 0 ? new Float64Array(memory, values, nobs) : new Float64Array(new Uint8Array(memory, values, nobs * 8).slice().buffer);
+          missing = missing(copied);
+        }
+        ok = core.exports.dta_write_numbers(own(meta), meta.length, part.storage, values, own(missing));
       } else if (part.kind === "strings") {
         const meta = utf8Encoder.encode(part.meta);
         const binary = part.binary ? own(part.binary) : 0;

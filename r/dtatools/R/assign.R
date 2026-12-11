@@ -305,9 +305,7 @@ combined <- function(parts, groups, m) {
   for (k in seq_along(parts)) out[groups[[k]]] <- numbers(parts[[k]])
   out <- restore(out, first)
   storages <- vapply(parts, function(p) attr(p, "storage", exact = TRUE) %||% "double", "")
-  storage <- STORAGE_ORDER[[max(match(storages, STORAGE_ORDER))]]
-  if (storage == "float" && "long" %in% storages) storage <- "double"
-  attr(out, "storage") <- storage
+  attr(out, "storage") <- common_storage(storages)
   out
 }
 

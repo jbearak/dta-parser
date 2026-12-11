@@ -17,7 +17,8 @@
 #' [`dtaparser_labelled`][with_labels] column has, is written as a value
 #' label set named by its `label_set` attribute or else the column's
 #' name; `.a` to `.z` may be labelled. Columns sharing a set must have
-#' the same labels.
+#' the same labels. A column named after a set that another column names
+#' with other labels takes a name such as `x_2` for its own set.
 #'
 #' **Dates.** A `Date` is written as days since 1 January 1960 with
 #' display format `%td`: as long when every day is a whole number, as
@@ -105,6 +106,29 @@ save_dta <- function(data, file) {
   # Set names are UTF-8 where they name a set and where a column names
   # one, else a latin1 name would leave its column without labels.
   label_sets <- enc2utf8(vapply(cols, function(c) c$label_set, "", USE.NAMES = FALSE))
+  # A column without a label_set names its set after itself. If a set
+  # given by name already has that name with other labels, it takes an
+  # unused name instead.
+  named <- vapply(cols, function(c) isTRUE(c$named), NA, USE.NAMES = FALSE)
+  set_of <- function(k) {
+    labels <- in_code_order(cols[[k]]$labels)
+    list(as.double(unclass(labels)), na_tag(unname(as.double(unclass(labels)))), enc2utf8(as.character(names(labels))))
+  }
+  # Only names some set is given by name are looked at: a wide file has
+  # thousands of sets named after their columns.
+  for (k in which(!named & nzchar(label_sets) & label_sets %in% label_sets[named])) {
+    key <- label_sets[[k]]
+    others <- which(named & label_sets == key)
+    if (!length(others) || all(vapply(others, function(j) identical(set_of(j), set_of(k)), NA))) next
+    i <- 2L
+    repeat {
+      new <- paste0(substr(key, 1, 32 - nchar(i) - 1), "_", i)
+      if (!(new %in% label_sets)) break
+      i <- i + 1L
+    }
+    label_sets[[k]] <- new
+    cols[[k]]$label_set <- new
+  }
   sets <- list()
   tags <- list()
   for (k in seq_along(cols)) {
@@ -117,7 +141,7 @@ save_dta <- function(data, file) {
     # identical() takes every NA as one, so .a and .b are compared by tag.
     tag <- na_tag(unname(entry$codes))
     if (!is.null(sets[[key]]) && !(identical(sets[[key]], entry) && identical(tags[[key]], tag))) {
-      stop("save_dta: columns sharing label set \"", key, "\" have different labels")
+      stop("save_dta: columns sharing label set \"", printable(key), "\" have different labels")
     }
     sets[[key]] <- entry
     tags[[key]] <- tag
@@ -161,7 +185,7 @@ save_dta <- function(data, file) {
 one_text <- function(x, what) {
   if (is.null(x)) return("")
   if (!is.character(x) || length(x) != 1 || is.na(x)) {
-    stop("save_dta: ", what, " must be one text, not NA or several")
+    stop("save_dta: ", printable(what), " must be one text, not NA or several")
   }
   enc2utf8(x)
 }
@@ -179,27 +203,27 @@ written_column <- function(x, name) {
   label_set <- attr(x, "label_set", exact = TRUE)
   # An NA format was written as none, so a Date came back as a number.
   if (!is.null(format) && (!is.character(format) || length(format) != 1 || is.na(format))) {
-    stop("save_dta: ", name, "'s format must be one string")
+    stop("save_dta: ", printable(name), "'s format must be one string")
   }
   # "" is no format: the writer gives a number's, so a Date read back as one.
   if (!is.null(format) && !nzchar(format)) format <- NULL
   if (!is.null(dim(x))) {
     # A matrix or array column would be written as one column of all its
     # cells.
-    stop("save_dta: cannot write ", name, ", a column of ", length(dim(x)), " dimensions")
+    stop("save_dta: cannot write ", printable(name), ", a column of ", length(dim(x)), " dimensions")
   }
   if (is.factor(x)) {
     levels <- levels(x)
     # A label cannot be NA: the level would come back as "".
     if (anyNA(levels)) {
-      stop("save_dta: ", name, " has NA as a level; make those rows missing (NA) or name the level")
+      stop("save_dta: ", printable(name), " has NA as a level; make those rows missing (NA) or name the level")
     }
     x <- as.integer(x)
     labels <- stats::setNames(as.double(seq_along(levels)), levels)
     storage <- storage %||% "long"
   } else if ((inherits(x, "Date") || inherits(x, "POSIXct") || is.character(x)) && !is.null(labels)) {
     # Stata labels only numbers, and these were dropped without a word.
-    stop("save_dta: ", name, " has value labels, which a .dta file holds only on numbers; ",
+    stop("save_dta: ", printable(name), " has value labels, which a .dta file holds only on numbers; ",
          "recode it as labelled numbers or drop its labels")
   } else if (inherits(x, "Date")) {
     x <- as.double(x) + DAYS_1960_TO_1970
@@ -210,7 +234,14 @@ written_column <- function(x, name) {
   } else if (inherits(x, "POSIXct")) {
     # Seconds to milliseconds before the offset is added, which then adds
     # exactly: adding first rounds the milliseconds away.
-    x <- as.double(x) * 1000 + DAYS_1960_TO_1970 * 86400000
+    seconds <- as.double(x)
+    x <- seconds * 1000 + DAYS_1960_TO_1970 * 86400000
+    # read_dta() gave seconds (ms - offset) / 1000, which times 1000 can
+    # miss the whole millisecond read by a hair: take the whole
+    # millisecond back when it gives exactly these seconds.
+    whole <- round(x)
+    back <- is.finite(x) & (whole - DAYS_1960_TO_1970 * 86400000) / 1000 == seconds
+    x[back] <- whole[back]
     storage <- storage %||% "double"
     format <- format %||% "%tc"
     labels <- NULL
@@ -226,32 +257,33 @@ written_column <- function(x, name) {
   } else if (inherits(x, "integer64")) {
     # bit64's integer64 is a double vector holding the integers' bits, so
     # writing it as numbers would write nonsense.
-    stop("save_dta: cannot write ", name, ", an integer64 column; convert it with as.double() or as.integer() first")
+    stop("save_dta: cannot write ", printable(name), ", an integer64 column; convert it with as.double() or as.integer() first")
   } else if (is.numeric(x) || is.logical(x)) {
     storage <- storage %||% if (is.logical(x)) "byte" else if (is.integer(x)) integer_storage(x) else "double"
   } else {
-    stop("save_dta: cannot write ", name, ", a column of class ", class(x)[[1]])
+    stop("save_dta: cannot write ", printable(name), ", a column of class ", class(x)[[1]])
   }
+  named <- !is.null(label_set)
   label_set <- if (is.null(labels)) "" else label_set %||% name
   if (!is.null(labels)) {
     # An empty set name would write the column without its labels, and
     # an NA label as "".
     if (!is.character(label_set) || length(label_set) != 1 || is.na(label_set) || !nzchar(label_set)) {
-      stop("save_dta: ", name, " has labels but its label_set is not a set name")
+      stop("save_dta: ", printable(name), " has labels but its label_set is not a set name")
     }
     # Codes without names were written as an empty set.
     if (length(labels) && is.null(names(labels))) {
-      stop("save_dta: ", name, "'s labels must be numbers named by their text")
+      stop("save_dta: ", printable(name), "'s labels must be numbers named by their text")
     }
     if (anyNA(names(labels))) {
-      stop("save_dta: ", name, " has a value label that is NA; give it a text")
+      stop("save_dta: ", printable(name), " has a value label that is NA; give it a text")
     }
     # A factor's numbers are its levels' positions, not the codes it shows.
     if (!is.numeric(labels) || is.object(labels)) {
-      stop("save_dta: ", name, "'s labels must be numbers named by their text, not ", class(labels)[[1]])
+      stop("save_dta: ", printable(name), "'s labels must be numbers named by their text, not ", class(labels)[[1]])
     }
   }
-  list(x = x, storage = storage, format = format %||% "", labels = labels, label_set = label_set)
+  list(x = x, storage = storage, format = format %||% "", labels = labels, label_set = label_set, named = named)
 }
 
 # long, or double when a value is past what a long holds: an R integer

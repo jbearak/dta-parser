@@ -207,14 +207,94 @@ rep.dta_num <- function(x, ...) restore(NextMethod(), x)
 
 #' @export
 c.dta_num <- function(..., recursive = FALSE, use.names = TRUE) {
-  parts <- lapply(list(...), function(x) {
+  args <- list(...)
+  # A factor's numbers are its levels' positions, a Date's are days
+  # from 1970, and a list or string would be flattened into text.
+  for (a in args) {
+    if (is.null(a) || inherits(a, "dta_num")) next
+    if (is.object(a) || !(is.numeric(a) || is.logical(a))) {
+      stop("c(): cannot combine a dta_num with ", if (is.object(a)) class(a)[[1]] else typeof(a),
+           "; convert it to numbers first", call. = FALSE)
+    }
+  }
+  parts <- lapply(args, function(x) {
     names <- if (use.names) names(x)
     x <- unclass(x)
     attributes(x) <- NULL
     names(x) <- names
     x
   })
-  restore(unlist(parts, use.names = use.names), ..1)
+  with_attributes(unlist(parts, use.names = use.names), combined_attributes(args))
+}
+
+# The dta_num attributes of several vectors combined: the first label,
+# format and label set found; storage that holds every dta_num's values;
+# and the union of their value labels, a code with two texts being an
+# error (as dtaparser's labelled columns combine).
+combined_attributes <- function(parts) {
+  plain <- Filter(function(p) !inherits(p, "dta_num") && (is.numeric(p) || is.logical(p)), parts)
+  parts <- Filter(function(p) inherits(p, "dta_num"), parts)
+  first <- function(a) {
+    for (p in parts) if (!is.null(v <- attr(p, a, exact = TRUE))) return(v)
+    NULL
+  }
+  storages <- vapply(parts, function(p) attr(p, "storage", exact = TRUE) %||% "double", "")
+  # Plain numbers widen the storage to hold them; a float takes no plain
+  # number, which could round.
+  values <- as.double(unlist(plain))
+  storage <- common_storage(storages)
+  storage <- if (storage == "float" && any(!is.na(values))) "double" else widened(storage, values)
+  labels <- merged_labels(lapply(parts, attr, "labels", exact = TRUE))
+  # A set name stays only with its own labels: other columns may share
+  # the set, and save_dta() refuses one set with two contents.
+  set <- NULL
+  for (p in parts) {
+    if (is.null(set <- attr(p, "label_set", exact = TRUE))) next
+    if (!same_labels(attr(p, "labels", exact = TRUE), labels)) set <- NULL
+    break
+  }
+  list(label = first("label"), format = first("format"), storage = storage, labels = labels, label_set = set)
+}
+
+same_labels <- function(a, b) {
+  length(a) == length(b) && setequal(paste(dta_keys(a), names(a)), paste(dta_keys(b), names(b)))
+}
+
+# The narrowest storage holding every one of `storages`: the widest, but
+# double for long with float, which rounds past 2^24.
+common_storage <- function(storages) {
+  at <- match(storages, STORAGE_ORDER)
+  if (!length(at) || anyNA(at)) return("double")
+  storage <- STORAGE_ORDER[[max(at)]]
+  if (storage == "float" && "long" %in% storages) "double" else storage
+}
+
+merged_labels <- function(sets) {
+  sets <- Filter(Negate(is.null), sets)
+  if (length(sets) < 2) return(if (length(sets)) sets[[1]])
+  out <- sets[[1]]
+  for (set in sets[-1]) {
+    at <- match(dta_keys(set), dta_keys(out))
+    clash <- which(!is.na(at) & names(set) != names(out)[at])
+    if (length(clash)) {
+      k <- clash[[1]]
+      stop("dtatools: cannot combine labels: ", code_text(set[k]), " is \"", printable(names(out)[at[k]]),
+           "\" in one and \"", printable(names(set)[k]), "\" in the other; relabel one first", call. = FALSE)
+    }
+    out <- c(out, set[is.na(at)])
+  }
+  out
+}
+
+widen_to <- function(x, storage) {
+  attr(x, "storage") <- common_storage(c(attr(x, "storage", exact = TRUE) %||% "double", storage))
+  x
+}
+
+with_attributes <- function(x, attrs) {
+  for (a in DTA_ATTRIBUTES) attr(x, a) <- attrs[[a]]
+  class(x) <- "dta_num"
+  x
 }
 
 #' @export
@@ -286,11 +366,13 @@ vec_proxy_equal.dta_num <- function(x, ...) dta_keys(x)
 vec_proxy_compare.dta_num <- function(x, ...) dta_keys(x)
 vec_proxy_order.dta_num <- function(x, ...) dta_keys(x)
 vec_ptype_abbr.dta_num <- function(x, ...) if (length(attr(x, "labels", exact = TRUE))) "dta+lbl" else "dta"
-vec_ptype2.dta_num.dta_num <- function(x, y, ...) restore(double(), x)
-vec_ptype2.dta_num.double <- function(x, y, ...) restore(double(), x)
-vec_ptype2.double.dta_num <- function(x, y, ...) restore(double(), y)
-vec_ptype2.dta_num.integer <- function(x, y, ...) restore(double(), x)
-vec_ptype2.integer.dta_num <- function(x, y, ...) restore(double(), y)
+vec_ptype2.dta_num.dta_num <- function(x, y, ...) with_attributes(double(), combined_attributes(list(x, y)))
+# Plain numbers' values are not known here, so the result is double,
+# which holds them all (R's integers pass long's limit).
+vec_ptype2.dta_num.double <- function(x, y, ...) widen_to(restore(double(), x), "double")
+vec_ptype2.double.dta_num <- function(x, y, ...) widen_to(restore(double(), y), "double")
+vec_ptype2.dta_num.integer <- function(x, y, ...) widen_to(restore(double(), x), "double")
+vec_ptype2.integer.dta_num <- function(x, y, ...) widen_to(restore(double(), y), "double")
 vec_ptype2.dta_num.logical <- function(x, y, ...) restore(double(), x)
 vec_ptype2.logical.dta_num <- function(x, y, ...) restore(double(), y)
 vec_cast.dta_num.dta_num <- function(x, to, ...) restore(numbers(x), to)

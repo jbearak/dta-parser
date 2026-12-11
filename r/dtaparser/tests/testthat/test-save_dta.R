@@ -567,3 +567,31 @@ test_that("columns sharing a set given in another order save", {
   b <- structure(c(2, 1), labels = c(B = 2, C = 1), label_set = "L")
   expect_error(save_dta(data.frame(a = a, b = b), p), "different labels")
 })
+
+test_that("a %tc time read and saved again keeps its millisecond", {
+  set.seed(9)
+  ms <- c(47183743997, -47183743997, 0, 1, -1, round(runif(2000, -4e12, 4e12)))
+  p <- tempfile(fileext = ".dta")
+  q <- tempfile(fileext = ".dta")
+  save_dta(data.frame(t = structure(ms, format = "%tc")), p)
+  save_dta(read_dta(p), q)
+  expect_identical(read_dta(q, dates = FALSE)$t, read_dta(p, dates = FALSE)$t)
+  expect_identical(as.double(read_dta(q, dates = FALSE)$t), ms)
+  # A time between milliseconds is written as it is.
+  save_dta(data.frame(t = as.POSIXct(c(0.0005, 1.0004), origin = "1970-01-01", tz = "UTC")), p)
+  expect_false(any(as.double(read_dta(p, dates = FALSE)$t) %% 1 == 0))
+})
+
+test_that("a column named after a set another column names with other labels gets a set of its own", {
+  p <- tempfile(fileext = ".dta")
+  x <- with_labels(c(1, 2), c(Yes = 1, No = 2))
+  y <- structure(with_labels(c(1, 1), c(Yes = 1)), label_set = "x")
+  save_dta(data.frame(x = x, y = y), p)
+  back <- read_dta(p)
+  expect_identical(attr(back$x, "labels"), c(Yes = 1, No = 2))
+  expect_identical(attr(back$y, "labels"), c(Yes = 1))
+  expect_identical(read_meta(p)$variables$label_set, c("x_2", "x"))
+  # The same labels share the set.
+  save_dta(data.frame(x = with_labels(c(1, 1), c(Yes = 1)), y = y), p)
+  expect_identical(read_meta(p)$variables$label_set, c("x", "x"))
+})

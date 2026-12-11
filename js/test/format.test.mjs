@@ -245,3 +245,20 @@ test("bytes of another realm show as bytes", () => {
   }
   assert.equal(formatValue(Tagged.of(3, 9), ""), "<2 bytes>");
 });
+
+test("%f and %g write numbers from 1e21 in full, as R's sprintf and format do", () => {
+  // R: sprintf("%30.2f", 1e21); sprintf("%.0f", -1.2345678901234568e21);
+  // format(1.2345678901234568e21, digits = 17).
+  assert.equal(formatValue(1e21, "%30.2f"), "1000000000000000000000.00");
+  assert.equal(formatValue(-1.2345678901234568e21, "%9.0f"), "-1234567890123456774144");
+  assert.equal(formatValue(1e21, "%30.0fc"), "1,000,000,000,000,000,000,000");
+  assert.equal(formatValue(1.2345678901234568e21, "%24.17g"), "1234567890123456774144");
+  assert.equal(formatValue(1e21, "%9.0g"), "1e+21");
+});
+
+test("a %f format past 100 places falls back alike for large and small numbers", () => {
+  for (const f of ["%9.101f", "%9.100000000f"]) {
+    assert.equal(formatValue(1e21, f), formatValue(1e21, "%9.0g"), f);
+    assert.equal(formatValue(1, f), "1", f);
+  }
+});

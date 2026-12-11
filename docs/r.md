@@ -173,7 +173,7 @@ names(df)   # "income" "id"
 `col_select` takes tidyselect expressions over the column names, as
 `dplyr::select()` does: bare names, a character vector, or helpers such
 as `starts_with("inc")`. Helpers that look at values, such as
-`where()`, do not work, since nothing has been read yet. Columns come
+`where()`, are an error, since nothing has been read yet. Columns come
 back in the order selected. A name the file does not have is an error naming it. A
 character vector in a variable works directly:
 
@@ -252,8 +252,13 @@ With `col_select`, characteristics keep only those of the columns read
 and `_dta`'s, and the sort order only its leading keys that were read.
 
 `dta_num` columns keep their attributes through subsetting, `c()`,
-`rep()` and dplyr verbs. Arithmetic gives a new `dta_num` without labels
-or format.
+`rep()` and dplyr verbs. Combining columns, with `c()` or
+`bind_rows()`, takes the first label and format, storage that holds
+every part's values, and the value labels of all the parts; a code
+labelled with two different texts is an error. A column whose labels
+grew loses its `label_set`, which other columns may still share.
+`c()` with a `dta_num` first refuses factors, dates, lists and strings;
+convert them to numbers first. Arithmetic gives a new `dta_num` without labels or format.
 
 ## Missing values
 

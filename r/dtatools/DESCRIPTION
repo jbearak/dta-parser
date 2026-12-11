@@ -12,7 +12,7 @@ Imports:
     pillar,
     rlang,
     tibble,
-    tidyselect,
+    tidyselect (>= 1.2.0),
     vctrs
 Suggests:
     dplyr,

@@ -843,8 +843,14 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
       const values = v.values as Float64Array;
       const storage = storageCode(v.type);
       if (storage === undefined) throw dtaError("DTA_INVALID", `${v.name}: a Float64Array cannot be ${v.type}`, undefined, TypeError);
-      const missing = codesOf(values);
-      untaggedNaNs(v.name, values, missing);
+      // The codes are taken from the values as copied into the module:
+      // a getter run after this point could change the array.
+      const name = v.name;
+      const missing = (copied: Float64Array) => {
+        const codes = codesOf(copied);
+        untaggedNaNs(name, copied, codes);
+        return codes;
+      };
       return { kind: "numbers", meta, storage, values, missing };
     }
     // A variable read (`{ ...variable, values: column }`) has its strN type.

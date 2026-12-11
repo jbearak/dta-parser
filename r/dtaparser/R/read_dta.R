@@ -128,7 +128,7 @@ read_dta <- function(file, col_select = NULL, encoding = NULL, skip = 0, n_max =
       value <- tryCatch(rlang::eval_tidy(select), error = function(e) NULL)
       if (is.character(value)) select <- rlang::quo(tidyselect::all_of(!!value))
     }
-    picked <- tidyselect::eval_select(select, stats::setNames(as.list(cols), names))
+    picked <- tidyselect::eval_select(select, stats::setNames(as.list(cols), names), allow_predicates = FALSE)
     # The new names were dropped, so c(a = x, b = x) gave two columns x.
     if (!identical(names(picked), names[picked])) {
       stop("read_dta: col_select cannot rename columns; rename them after reading", call. = FALSE)
@@ -270,7 +270,7 @@ warn_stale_categorical <- function(cols) {
 
 # `a`, `a` and `b`, or `a`, `b`, `c`, `d`, `e` and 2 more.
 show_columns <- function(cols) {
-  shown <- paste0("`", utils::head(cols, 5), "`")
+  shown <- paste0("`", printable(utils::head(cols, 5)), "`")
   if (length(cols) > 5) shown <- c(shown, paste(length(cols) - 5, "more"))
   if (length(shown) > 1) shown <- paste(paste(shown[-length(shown)], collapse = ", "), "and", shown[length(shown)])
   shown

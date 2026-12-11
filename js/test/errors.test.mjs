@@ -68,3 +68,10 @@ test("a closed reader is DTA_CLOSED", () => {
   r.close();
   assert.throws(() => r.readColumns([0]), code("DTA_CLOSED"));
 });
+
+test("a message from the core shows control characters as escapes", () => {
+  assert.throws(
+    () => writeDta({ variables: [{ name: "a\u001b]0;t\u0007", values: [1] }] }),
+    (e) => e.code === "DTA_INVALID" && e.message.includes("a\\u001b]0;t\\u0007") && !/[\u0000-\u001f]/.test(e.message),
+  );
+});
