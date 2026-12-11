@@ -255,8 +255,14 @@ fn guard(err: *mut c_char, err_len: usize, f: impl FnOnce() -> Res<()>) -> c_int
         Ok(Err(Fail::Message(m))) => m,
         Err(_) => "internal error in dtaparser".to_string(),
     };
+    // Messages can quote a file's names: control characters are escaped.
+    // A message cut to fit `err` is cut between characters.
+    let message = dta::printable(&message);
     let bytes = message.as_bytes();
-    let n = bytes.len().min(err_len.saturating_sub(1));
+    let mut n = bytes.len().min(err_len.saturating_sub(1));
+    while !message.is_char_boundary(n) {
+        n -= 1;
+    }
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), err as *mut u8, n);
         *err.add(n) = 0;

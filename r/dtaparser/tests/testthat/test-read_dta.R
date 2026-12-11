@@ -318,3 +318,16 @@ test_that("haven's release 119 strLs read as haven reads them, past row 65,536 t
   expect_identical(read_dta(p)$txt, expected)
   expect_identical(read_dta(p, skip = 65535)$txt, "b")
 })
+
+test_that("a file's variable name in an error shows control characters as escapes", {
+  path <- tempfile(fileext = ".dta")
+  save_dta(data.frame(s = c(strrep("z", 3000), "a")), path)
+  raw <- readBin(path, "raw", file.size(path))
+  gso <- grepRaw("GSO", raw, fixed = TRUE)
+  raw[gso + 15] <- as.raw(129)
+  raw[grepRaw("<varnames>", raw, fixed = TRUE) + 10] <- as.raw(0x1b)
+  writeBin(raw, path)
+  msg <- tryCatch(read_dta(path), error = conditionMessage)
+  expect_match(msg, "\\u001b holds binary strLs", fixed = TRUE)
+  expect_false(grepl("[\001-\037]", msg, useBytes = TRUE))
+})

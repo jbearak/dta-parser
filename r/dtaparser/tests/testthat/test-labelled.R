@@ -328,3 +328,19 @@ test_that("format shows control characters in labels as escapes", {
   out <- paste(capture.output(print(tibble::tibble(x = x))), collapse = " ")
   expect_false(grepl("[\001-\037]", out, useBytes = TRUE))
 })
+
+test_that("errors quoting labels show control characters as escapes", {
+  x <- with_labels(1:2, c(`a\033[2J` = 1L, b = 2L))
+  no_controls <- function(expr) {
+    msg <- tryCatch({ expr; "" }, error = conditionMessage)
+    expect_match(msg, "\\u001b", fixed = TRUE)
+    expect_false(grepl("[\001-\037]", msg, useBytes = TRUE))
+  }
+  no_controls(x == "zzz")
+  no_controls(c(x, with_labels(1:2, c(other = 1L))))
+  no_controls(x == "\033")
+  m <- with_labels(c(1, 2), c(`n\033a` = tagged_na("a"), b = 2))
+  no_controls(m == "n\033a")
+  s <- with_labels(1:2, c(`d\033` = 1L, `d\033` = 2L))
+  no_controls(s == "d\033")
+})

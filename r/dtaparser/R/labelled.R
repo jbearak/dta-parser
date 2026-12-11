@@ -149,7 +149,7 @@ union_labels <- function(x, y) {
   clash <- which(names(all) != text)
   if (length(clash)) {
     i <- clash[[1]]
-    stop("Can't combine labels: code ", keys[[i]], " is \"", text[[i]], "\" in one and \"", names(all)[[i]],
+    stop("Can't combine labels: code ", keys[[i]], " is \"", printable(text[[i]]), "\" in one and \"", printable(names(all)[[i]]),
          "\" in the other; relabel one with with_labels()", call. = FALSE)
   }
   in_code_order(kept)
@@ -294,11 +294,11 @@ text_codes <- function(text, to) {
   hit <- match(text, text_of)
   unknown <- !is.na(text) & is.na(hit)
   if (any(unknown)) {
-    shown <- if (length(text_of)) paste0("\"", text_of, "\"", collapse = ", ") else "none"
-    stop("\"", text[unknown][[1]], "\" is not a label of this column; its labels are ", shown, call. = FALSE)
+    shown <- if (length(text_of)) paste0("\"", printable(text_of), "\"", collapse = ", ") else "none"
+    stop("\"", printable(text[unknown][[1]]), "\" is not a label of this column; its labels are ", shown, call. = FALSE)
   }
   shared <- !is.na(text) & text %in% text_of[duplicated(text_of)]
-  if (any(shared)) stop("\"", text[shared][[1]], "\" labels more than one code; give the code", call. = FALSE)
+  if (any(shared)) stop("\"", printable(text[shared][[1]]), "\" labels more than one code; give the code", call. = FALSE)
   unname(as.double(labels))[hit]
 }
 
@@ -332,8 +332,8 @@ Ops.dtaparser_labelled <- function(e1, e2) {
     missing <- !is.na(text) & is.na(codes)
     if (any(missing)) {
       tag <- na_tag(codes[missing][[1]])
-      stop("\"", text[missing][[1]], "\" labels the missing value .", tag, ", and NA compares as NA; write is_tagged_na(x, \"",
-           tag, "\") or val_label(x) == \"", text[missing][[1]], "\"", call. = FALSE)
+      stop("\"", printable(text[missing][[1]]), "\" labels the missing value .", tag, ", and NA compares as NA; write is_tagged_na(x, \"",
+           tag, "\") or val_label(x) == \"", printable(text[missing][[1]]), "\"", call. = FALSE)
     }
     return(get(.Generic)(vctrs::vec_data(labelled), codes))
   }

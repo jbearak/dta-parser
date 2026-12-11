@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt;
 
 /// Everything that can go wrong reading or writing a `.dta` file.
@@ -56,13 +57,34 @@ impl Error {
     }
 }
 
+/// Shown with control characters as escapes: a message can quote a
+/// file's variable name, which then cannot drive a terminal.
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let message = printable(&self.message);
         match self.offset {
-            Some(offset) => write!(f, "{} (at byte {})", self.message, offset),
-            None => f.write_str(&self.message),
+            Some(offset) => write!(f, "{message} (at byte {offset})"),
+            None => f.write_str(&message),
         }
     }
+}
+
+/// `text` with its control characters (C0, DEL and C1) written as
+/// `\u001b` and the like, so that printing it cannot move the cursor,
+/// clear the screen or retitle a terminal. Other text is unchanged.
+pub fn printable(text: &str) -> Cow<'_, str> {
+    if !text.chars().any(char::is_control) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if c.is_control() {
+            out.push_str(&format!("\\u{:04x}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
 }
 
 impl std::error::Error for Error {}
@@ -70,5 +92,17 @@ impl std::error::Error for Error {}
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
         Error::new(e.to_string()).of(ErrorKind::Io)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_shows_control_characters_as_escapes() {
+        let e = Error::at(3, "a\u{1b}[2J\u{9b}\u{7f} é");
+        assert_eq!(e.to_string(), "a\\u001b[2J\\u009b\\u007f é (at byte 3)");
+        assert!(matches!(printable("plain é"), Cow::Borrowed(_)));
     }
 }
