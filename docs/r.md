@@ -257,8 +257,11 @@ and `_dta`'s, and the sort order only its leading keys that were read.
 every part's values, and the value labels of all the parts; a code
 labelled with two different texts is an error. A column whose labels
 grew loses its `label_set`, which other columns may still share.
-`c()` with a `dta_num` first refuses factors, dates, lists and strings;
-convert them to numbers first. Arithmetic gives a new `dta_num` without labels or format.
+`c()` with a `dta_num` first refuses factors, dates, lists and strings,
+and so does assigning them into a `dta_num` with `[<-` or `[[<-`;
+convert them to numbers first. Assigning or casting a `dta_num` into
+another (`rows_update()`, say) is an error when the two label one code
+with different texts. Arithmetic gives a new `dta_num` without labels or format.
 
 ## Missing values
 
@@ -292,6 +295,9 @@ On a `dta_num`, missing values behave as in Stata:
   missing, as Stata's `if` does.
 - **`unique()`, `duplicated()`, `%in%` and `match()`** keep `.a` apart
   from `.b`.
+- **vctrs and dplyr** see `.` as missing and `.a` to `.z` as values:
+  `coalesce()` fills `.` and keeps `.a`, and `tidyr::drop_na()` drops
+  only rows with `.`.
 - `sum()`, `mean()`, `max()` and friends keep R's rules (`NA` unless
   `na.rm = TRUE`).
 - **`dta_pmax()` and `dta_pmin()`** are `pmax()` and `pmin()` with

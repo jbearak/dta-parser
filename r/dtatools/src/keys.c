@@ -46,7 +46,7 @@ static void check_numeric(SEXP x) {
 
 SEXP dtatools_codes(SEXP x) {
   check_numeric(x);
-  R_xlen_t n = XLENGTH(x);
+  R_xlen_t n = Rf_xlength(x); // 0 for NULL, where XLENGTH is an error
   SEXP out = PROTECT(Rf_allocVector(INTSXP, n));
   int *o = INTEGER(out);
   for (R_xlen_t i = 0; i < n; i++) o[i] = code_at(x, i);
@@ -61,7 +61,7 @@ SEXP dtatools_codes(SEXP x) {
 SEXP dtatools_keys(SEXP x, SEXP keep_na) {
   check_numeric(x);
   int na = Rf_asLogical(keep_na) == TRUE;
-  R_xlen_t n = XLENGTH(x);
+  R_xlen_t n = Rf_xlength(x);
   SEXP out = PROTECT(Rf_allocVector(REALSXP, n));
   double *o = REAL(out);
   for (R_xlen_t i = 0; i < n; i++) {

@@ -2,27 +2,53 @@
 
 import { dtaError } from "./errors";
 import { missingCode } from "./tagged";
-import { MISSING_NAMES, type Missing } from "./values";
+import { MISSING_NAMES, typedBytes, typedLength, type Missing } from "./values";
 
 const encoder = new TextEncoder();
+
+const isWellFormed = (String.prototype as { isWellFormed?: (this: string) => boolean }).isWellFormed;
+
+/**
+ * False for a string holding half a UTF-16 surrogate pair, which UTF-8
+ * cannot hold. Browsers from before 2023 lack `isWellFormed`.
+ */
+export function wellFormed(s: string): boolean {
+  if (isWellFormed) return isWellFormed.call(s);
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0xd800 || c > 0xdfff) continue;
+    // A high half followed by a low half is a pair; anything else is not.
+    if (c > 0xdbff || i + 1 === s.length) return false;
+    const d = s.charCodeAt(++i);
+    if (d < 0xdc00 || d > 0xdfff) return false;
+  }
+  return true;
+}
 
 /**
  * UTF-8 bytes of `texts` (a Uint8Array as it is), end to end, with each
  * one's end offset. Encoded straight into one buffer, grown as needed: an
  * array per string cost about 100 bytes each, gigabytes for 10M strings.
  */
-export function packTexts(texts: readonly (string | Uint8Array)[]): { bytes: Uint8Array; ends: Uint32Array } {
-  return packTextsBy(texts.length, (i) => texts[i]);
+export function packTexts(texts: readonly (string | Uint8Array)[], what: string): { bytes: Uint8Array; ends: Uint32Array } {
+  return packTextsBy(texts.length, (i) => texts[i], what);
 }
 
-/** `packTexts` of the `n` values `get` gives, so a caller need not copy a column into an array first. */
-export function packTextsBy(n: number, get: (i: number) => string | Uint8Array): { bytes: Uint8Array; ends: Uint32Array } {
+/**
+ * `packTexts` of the `n` values `get` gives, so a caller need not copy a
+ * column into an array first. A string with half a UTF-16 surrogate pair
+ * is an error: the encoder would write it as U+FFFD.
+ */
+export function packTextsBy(n: number, get: (i: number) => string | Uint8Array, what: string): { bytes: Uint8Array; ends: Uint32Array } {
   let size = 64;
   let strings = true;
   for (let i = 0; i < n; i++) {
     const t = get(i);
-    size += t.length;
-    if (typeof t !== "string") strings = false;
+    if (typeof t === "string") size += t.length;
+    else {
+      size += typedLength(t);
+      strings = false;
+    }
   }
   let bytes = new Uint8Array(size);
   const ends = new Uint32Array(n);
@@ -50,14 +76,18 @@ export function packTextsBy(n: number, get: (i: number) => string | Uint8Array):
         }
         if (j === len) at += len;
         else {
+          if (!wellFormed(t)) throw dtaError("DTA_INVALID", `${what} holds half a UTF-16 surrogate pair in row ${i + 1}`, undefined, TypeError);
           // A UTF-16 unit is at most 3 bytes of UTF-8.
           room(3 * len);
           at += encoder.encodeInto(t, bytes.subarray(at)).written;
         }
       } else {
-        room(t.length);
-        bytes.set(t, at);
-        at += t.length;
+        // By the typed arrays' own getters: a subclass's `length` could
+        // say fewer bytes than `set` copies.
+        const b = typedBytes(t);
+        room(b.length);
+        bytes.set(b, at);
+        at += b.length;
       }
       ends[i] = at;
     }

@@ -94,7 +94,8 @@ code_text <- function(x) {
 Ops.dta_num <- function(e1, e2) {
   if (.Generic %in% c("==", "!=", "<", "<=", ">", ">=")) {
     if (is.character(e1) || is.character(e2)) {
-      text <- function(e) if (inherits(e, "dta_num")) code_text(e) else e
+      # NA is `.`, as `x == NA` has it.
+      text <- function(e) if (inherits(e, "dta_num")) code_text(e) else replace(e, is.na(e), ".")
       return(get(.Generic)(text(e1), text(e2)))
     }
     # Stata's comparisons: never NA; missing values above every number.
@@ -205,18 +206,33 @@ stata_number <- function(x) {
 #' @export
 rep.dta_num <- function(x, ...) restore(NextMethod(), x)
 
+# Assigned values are numbers: R stores a factor's level positions, and
+# a dta_num's labels would be dropped, so one with other text for a code
+# is an error.
+#' @export
+`[<-.dta_num` <- function(x, ..., value) {
+  plain_or_dta(value, "cannot assign to a dta_num a ")
+  if (inherits(value, "dta_num")) merged_labels(list(attr(x, "labels", exact = TRUE), attr(value, "labels", exact = TRUE)))
+  NextMethod()
+}
+
+#' @export
+`[[<-.dta_num` <- `[<-.dta_num`
+
+# NULL, a dta_num, or plain numbers or logicals; anything else is an
+# error starting `what`. A factor's numbers are its levels' positions, a
+# Date's are days from 1970, and a list or string would become text.
+plain_or_dta <- function(a, what) {
+  if (is.null(a) || inherits(a, "dta_num")) return(invisible())
+  if (is.object(a) || !(is.numeric(a) || is.logical(a))) {
+    stop(what, if (is.object(a)) class(a)[[1]] else typeof(a), "; convert it to numbers first", call. = FALSE)
+  }
+}
+
 #' @export
 c.dta_num <- function(..., recursive = FALSE, use.names = TRUE) {
   args <- list(...)
-  # A factor's numbers are its levels' positions, a Date's are days
-  # from 1970, and a list or string would be flattened into text.
-  for (a in args) {
-    if (is.null(a) || inherits(a, "dta_num")) next
-    if (is.object(a) || !(is.numeric(a) || is.logical(a))) {
-      stop("c(): cannot combine a dta_num with ", if (is.object(a)) class(a)[[1]] else typeof(a),
-           "; convert it to numbers first", call. = FALSE)
-    }
-  }
+  for (a in args) plain_or_dta(a, "c(): cannot combine a dta_num with ")
   parts <- lapply(args, function(x) {
     names <- if (use.names) names(x)
     x <- unclass(x)
@@ -362,7 +378,8 @@ as.data.frame.dta_num <- function(x, ...) as.data.frame.vector(x, ...)
 
 vec_proxy.dta_num <- function(x, ...) numbers(x)
 vec_restore.dta_num <- function(x, to, ...) restore(x, to)
-vec_proxy_equal.dta_num <- function(x, ...) dta_keys(x)
+# `.` is NA, so vctrs takes it as missing (coalesce(), drop_na()); `.a` to `.z` keep their keys.
+vec_proxy_equal.dta_num <- function(x, ...) dta_keys(x, keep_na = TRUE)
 vec_proxy_compare.dta_num <- function(x, ...) dta_keys(x)
 vec_proxy_order.dta_num <- function(x, ...) dta_keys(x)
 vec_ptype_abbr.dta_num <- function(x, ...) if (length(attr(x, "labels", exact = TRUE))) "dta+lbl" else "dta"
@@ -375,7 +392,15 @@ vec_ptype2.dta_num.integer <- function(x, y, ...) widen_to(restore(double(), x),
 vec_ptype2.integer.dta_num <- function(x, y, ...) widen_to(restore(double(), y), "double")
 vec_ptype2.dta_num.logical <- function(x, y, ...) restore(double(), x)
 vec_ptype2.logical.dta_num <- function(x, y, ...) restore(double(), y)
-vec_cast.dta_num.dta_num <- function(x, to, ...) restore(numbers(x), to)
+vec_cast.dta_num.dta_num <- function(x, to, ...) {
+  # A code `x` labels otherwise would show `to`'s text (rows_update()).
+  from <- attr(x, "labels", exact = TRUE)
+  # single.NA = FALSE, or `.a` and `.b` would be the same.
+  if (!is.null(from) && !identical(from, attr(to, "labels", exact = TRUE), single.NA = FALSE)) {
+    merged_labels(list(attr(to, "labels", exact = TRUE), from))
+  }
+  restore(numbers(x), to)
+}
 vec_cast.dta_num.double <- function(x, to, ...) restore(numbers(x), to)
 vec_cast.dta_num.integer <- function(x, to, ...) restore(as.double(x), to)
 vec_cast.dta_num.logical <- function(x, to, ...) restore(as.double(x), to)

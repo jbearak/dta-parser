@@ -5,6 +5,7 @@
 
 import { dtaError, type ErrorCode } from "./errors";
 import { inflateRaw } from "./inflate";
+import { typedBytes } from "./values";
 
 /**
  * The module's bytes. build.mjs embeds them deflated (a 4-byte length,
@@ -23,26 +24,6 @@ function moduleBytes(b: Uint8Array<ArrayBuffer>): Uint8Array {
   // cost 2 MB more at the peak.
   if (zlib) return zlib.inflateRawSync(b.subarray(4));
   return inflateRaw(b.subarray(4), size);
-}
-
-// The typed arrays' own getters: a subclass can override `length` or
-// `byteLength`, and the module reads as many bytes as the row count says.
-const TYPED_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
-const typedGetter = (name: string) => Object.getOwnPropertyDescriptor(TYPED_PROTO, name)!.get!;
-const bufferOf = typedGetter("buffer");
-const byteOffsetOf = typedGetter("byteOffset");
-const byteLengthOf = typedGetter("byteLength");
-const lengthOf = typedGetter("length");
-type Typed = Uint8Array | Float64Array | Uint32Array | Int32Array | BigInt64Array;
-
-/** A typed array's length, from the typed arrays' own getter. */
-export function typedLength(data: Typed): number {
-  return lengthOf.call(data) as number;
-}
-
-/** A typed array's bytes, from the typed arrays' own getters. */
-export function typedBytes(data: Typed): Uint8Array {
-  return new Uint8Array(bufferOf.call(data) as ArrayBuffer, byteOffsetOf.call(data) as number, byteLengthOf.call(data) as number);
 }
 
 /** The exports every module has (`wasm_common.rs`). */

@@ -5,6 +5,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 import { nanPayloads } from "./engine.mjs";
 const require = createRequire(import.meta.url);
@@ -469,6 +471,20 @@ test("a path with half a surrogate pair is refused, not taken as U+FFFD", () => 
   assert.deepEqual(readdirSync(dir), ["a�.dta"]);
 });
 
+test("text with half a surrogate pair is refused, not written as U+FFFD", () => {
+  const x = { name: "x", values: [1] };
+  const bad = (e) => e.code === "DTA_INVALID" && /surrogate/.test(e.message);
+  assert.throws(() => writeDta({ label: "L\uD800", variables: [x] }), bad);
+  assert.throws(() => writeDta({ notes: ["n\uDC00"], variables: [x] }), bad);
+  assert.throws(() => writeDta({ variables: [{ name: "x", label: "v\uD800", values: [1] }] }), bad);
+  assert.throws(() => writeDta({ variables: [{ name: "s", values: ["ok", "\uD800"] }] }), /row 2/);
+  assert.throws(() => writeDta({ variables: [{ name: "s", values: ["é".repeat(40), "\uDC00".repeat(40)] }] }), bad);
+  assert.throws(() => writeDta({ variables: [{ name: "x", values: [1], valueLabels: "s" }], valueLabels: { s: new Map([[1, "x\uD800"]]) } }), bad);
+  // A whole pair is fine.
+  const bytes = writeDta({ variables: [{ name: "s", values: ["\uD83D\uDE00"] }] });
+  assert.deepEqual(openDta(bytes).readRows(0, 1), [["\u{1F600}"]]);
+});
+
 test("valueLabels as a Map or an array is refused, not written as no sets or numbered ones", () => {
   const data = { variables: [{ name: "x", values: [17], valueLabels: "status" }], valueLabels: new Map([["status", new Map([[17, "seventeen"]])]]) };
   assert.throws(() => writeDta(data), (e) => e.code === "DTA_INVALID");
@@ -574,4 +590,34 @@ test("a Float64Array subclass's own length and byteLength do not set how much is
     }
   }
   assert.throws(() => writeDta({ variables: [{ name: "x", values: new Few(64) }] }), (e) => e.code === "DTA_INVALID");
+});
+
+test("a binary strL whose own length is short is written whole", () => {
+  const b = Uint8Array.of(15, 27);
+  Object.defineProperty(b, "length", { value: 1 });
+  const r = openDta(writeDta({ variables: [{ name: "x", values: [b, "ok"] }] }));
+  assert.deepEqual([...r.readRows(0, 1)[0][0]], [15, 27]);
+  assert.deepEqual(r.readRows(1, 1), [["ok"]]);
+});
+
+test("a binary strL's own length is not read, even to size the copy", () => {
+  const b = Uint8Array.of(15, 27);
+  Object.defineProperty(b, "length", { get() { throw new Error("read"); } });
+  const r = openDta(writeDta({ variables: [{ name: "x", values: [b] }] }));
+  assert.deepEqual([...r.readRows(0, 1)[0][0]], [15, 27]);
+});
+
+test("without String.prototype.isWellFormed, half a surrogate pair is still refused", () => {
+  const script = `
+    delete String.prototype.isWellFormed;
+    const { writeDta } = require(${JSON.stringify(fileURLToPath(new URL("../dist/index.js", import.meta.url)))});
+    writeDta({ variables: [{ name: "x", values: ["ok", "\u{1F600}"] }] });
+    const codes = [];
+    for (const t of ["a\\uD800b", "\\uDC00", "a\\uD800"]) {
+      try { writeDta({ variables: [{ name: "x", values: [t] }] }); codes.push("written"); }
+      catch (e) { codes.push(e.code); }
+    }
+    console.log(codes.join(" "));`;
+  const out = spawnSync(process.execPath, ["-e", script], { encoding: "utf8" });
+  assert.equal(out.stdout.trim(), "DTA_INVALID DTA_INVALID DTA_INVALID", out.stderr);
 });

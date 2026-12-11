@@ -12,6 +12,7 @@ test_that("val_label looks up each value, NA where unlabelled", {
   expect_identical(val_label(x, x), c("No", "Yes", "No response", NA, "Not in universe"))
   expect_identical(val_label(x, .g), "Not in universe")
   expect_identical(val_label(dta_num(1), 1), NA_character_)
+  expect_identical(val_label(x, NULL), character())
 })
 
 test_that("val_label gives each row's label by default", {

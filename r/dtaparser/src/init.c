@@ -204,15 +204,14 @@ static int threads_option(void) {
   return n;
 }
 
+// One string: the rest of a longer vector would be ignored.
 static const char *string_arg(SEXP x, const char *what) {
-  if (!Rf_isString(x) || XLENGTH(x) < 1 || STRING_ELT(x, 0) == NA_STRING) Rf_error("%s must be a string", what);
+  if (!Rf_isString(x) || XLENGTH(x) != 1 || STRING_ELT(x, 0) == NA_STRING) Rf_error("%s must be one string", what);
   return Rf_translateCharUTF8(STRING_ELT(x, 0));
 }
 
-// An encoding is one name: the rest of a longer vector would be ignored.
 static const char *encoding_arg(SEXP x) {
   if (Rf_isNull(x)) return NULL;
-  if (!Rf_isString(x) || XLENGTH(x) != 1) Rf_error("encoding must be one string");
   return string_arg(x, "encoding");
 }
 

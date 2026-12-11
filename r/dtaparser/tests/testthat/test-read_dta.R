@@ -354,3 +354,15 @@ test_that("col_select refuses where(), which would see column positions", {
   expect_error(read_dta(p, col_select = tidyselect::where(is.numeric)), "[Pp]redicate")
   expect_error(read_dta(p, col_select = c(a, tidyselect::where(is.character))), "[Pp]redicate")
 })
+
+test_that("skip and n_max take whole numbers, as npm's start and count do", {
+  p <- tempfile(fileext = ".dta")
+  on.exit(unlink(p))
+  save_dta(data.frame(x = c(1, 2, 3)), p)
+  expect_error(read_dta(p, skip = 0.9), "skip must be a whole number")
+  expect_error(read_dta(p, n_max = 1.9), "n_max must be a whole number")
+  expect_identical(read_dta(p, skip = 1, n_max = Inf)$x, c(2, 3))
+  if (requireNamespace("dtatools", quietly = TRUE)) {
+    expect_error(dtatools::read_dta(p, skip = 0.9), "skip must be a whole number")
+  }
+})

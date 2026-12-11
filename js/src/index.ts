@@ -7,7 +7,7 @@ import type { EncodingName, ReadAt } from "./wasm";
 export type { DtaError, EncodingName, ErrorCode, ReadAt };
 
 import { MISSING, MISSING_NAMES, isMissing, missingValue, typedArrayKind, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
-import { packNumbers, packTexts } from "./shared";
+import { packNumbers, packTexts, wellFormed } from "./shared";
 import { NAN_PAYLOADS, applyCodes, codesOf } from "./tagged";
 
 export type { Cell, Missing, MissingName, ValueLabels };
@@ -797,6 +797,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   const field = (text: string | undefined, what: string): string => {
     if (text != null && typeof text !== "string") throw dtaError("DTA_INVALID", `${what} must be a string, not ${describeArg(text)}`, undefined, TypeError);
     if (text?.includes("\0")) throw dtaError("DTA_INVALID", `${what} contains a NUL`, undefined, TypeError);
+    if (text != null && !wellFormed(text)) throw dtaError("DTA_INVALID", `${what} holds half a UTF-16 surrogate pair`, undefined, TypeError);
     return text ?? "";
   };
   // Plain JavaScript callers can pass anything: each part has its shape
@@ -865,7 +866,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
       const values = v.values as readonly (string | Uint8Array)[];
       const strL = v.type === "strL" || values.some(isBytes);
       const binary = strL ? Uint8Array.from(values, (x) => (isBytes(x) ? 1 : 0)) : undefined;
-      return { kind: "strings", meta, ...packTexts(values), binary };
+      return { kind: "strings", meta, ...packTexts(values, v.name), binary };
     }
     const storage = storageCode(v.type);
     if (storage === undefined) throw dtaError("DTA_INVALID", `${v.name}: unknown type ${v.type}`, undefined, TypeError);
@@ -888,7 +889,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     if (!labelTexts.every((t) => typeof t === "string")) {
       throw dtaError("DTA_INVALID", `value label set ${name} has a label that is not a string`, undefined, TypeError);
     }
-    const { bytes: texts, ends } = packTexts(labelTexts);
+    const { bytes: texts, ends } = packTexts(labelTexts, `value label set ${name}`);
     parts.push({ kind: "labels", name, ...packNumbers(keys, `value label set ${name}`), texts, ends });
   }
   const names = variables.map((v) => v.name);

@@ -44,8 +44,8 @@
 #' read_dta(path, col_select = income, skip = 1, n_max = 1)
 #' @export
 read_dta <- function(file, col_select = NULL, encoding = NULL, skip = 0, n_max = Inf) {
-  if (!is.numeric(skip) || length(skip) != 1 || is.na(skip) || skip < 0) stop("skip must be a number >= 0")
-  if (!is.numeric(n_max) || length(n_max) != 1 || is.na(n_max) || n_max < 0) stop("n_max must be a number >= 0")
+  if (!is.numeric(skip) || length(skip) != 1 || is.na(skip) || skip < 0 || skip != floor(skip)) stop("skip must be a whole number >= 0")
+  if (!is.numeric(n_max) || length(n_max) != 1 || is.na(n_max) || n_max < 0 || n_max != floor(n_max)) stop("n_max must be a whole number >= 0")
   file <- normalizePath(file, mustWork = TRUE)
   meta <- .Call(C_dta_meta, file, encoding)
   names <- meta$names

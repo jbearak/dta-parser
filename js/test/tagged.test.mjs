@@ -147,3 +147,12 @@ if (nanPayloads) {
     r.close();
   });
 }
+
+test("missingCodes reads a view's own rows, whatever its byteOffset says", () => {
+  // `.a` set by its words (little-endian), which every engine keeps.
+  const all = Float64Array.of(7, 0);
+  new Uint32Array(all.buffer).set([0x7a2, 0x7ff00061], 2);
+  const v = all.subarray(1);
+  Object.defineProperty(v, "byteOffset", { value: 0 });
+  assert.deepEqual([...missingCodes({ values: v })], [2]);
+});
