@@ -768,7 +768,19 @@ const storageCode = (type: string | undefined): number | undefined => {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** Whether `x` is a `type` (such as Float64Array) of any realm, where instanceof sees only this one's. */
 const isA = (x: unknown, type: string): boolean =>
-  (type === "Map" || type === "Set" || ArrayBuffer.isView(x)) && Object.prototype.toString.call(x) === `[object ${type}]`;
+  (type === "Map" || ArrayBuffer.isView(x)) && Object.prototype.toString.call(x) === `[object ${type}]`;
+/** Whether `x` is a Map or Set of any realm, whatever its Symbol.toStringTag: by the internal slot the methods check. */
+const isMapOrSet = (x: unknown): boolean => {
+  for (const has of [Map.prototype.has, Set.prototype.has]) {
+    try {
+      has.call(x, undefined);
+      return true;
+    } catch {
+      // Not this kind.
+    }
+  }
+  return false;
+};
 const isBytes = (x: unknown): x is Uint8Array => isA(x, "Uint8Array");
 const isText = (x: unknown): x is string | Uint8Array => typeof x === "string" || isBytes(x);
 
@@ -797,7 +809,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   }
   // A Map or Set of Maps has no entries as an object, so its sets were
   // dropped; an array's were named by their positions.
-  if (data.valueLabels != null && (!isObject(data.valueLabels) || isA(data.valueLabels, "Map") || isA(data.valueLabels, "Set") || Array.isArray(data.valueLabels))) {
+  if (data.valueLabels != null && (!isObject(data.valueLabels) || isMapOrSet(data.valueLabels) || Array.isArray(data.valueLabels))) {
     invalid("valueLabels must be an object of Maps", data.valueLabels);
   }
   // Index loops, not forEach, which skips an array's holes.
