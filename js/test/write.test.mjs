@@ -558,3 +558,20 @@ test("a Float64Array changed by a later getter is written as copied, codes inclu
   const back = writeDta({ variables: [{ name: "y", values: y }], get label() { y[0] = taggedNa("b"); return ""; } });
   assert.deepEqual(openDta(back).readRows(0, 2), [[{ missing: ".b" }], [2]]);
 });
+
+test("a Float64Array subclass's own length and byteLength do not set how much is copied", () => {
+  class Short extends Float64Array {
+    get byteLength() {
+      return 8;
+    }
+  }
+  const x = new Short(64).fill(7);
+  const rows = openDta(writeDta({ variables: [{ name: "x", values: x }] })).readRows(0, 64);
+  assert.deepEqual(rows.map((r) => r[0]), Array(64).fill(7));
+  class Few extends Float64Array {
+    get length() {
+      return 1;
+    }
+  }
+  assert.throws(() => writeDta({ variables: [{ name: "x", values: new Few(64) }] }), (e) => e.code === "DTA_INVALID");
+});
