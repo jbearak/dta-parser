@@ -35,7 +35,8 @@ value that does not fit a \code{storage} attribute's type is an error.
 \code{\link[=with_labels]{dtaparser_labelled}} column has, is written as a value
 label set named by its \code{label_set} attribute or else the column's
 name; \code{.a} to \code{.z} may be labelled. Columns sharing a set must have
-the same labels.
+the same labels. A column named after a set that another column names
+with other labels takes a name such as \code{x_2} for its own set.
 
 \strong{Dates.} A \code{Date} is written as days since 1 January 1960 with
 display format \verb{\%td}: as long when every day is a whole number, as

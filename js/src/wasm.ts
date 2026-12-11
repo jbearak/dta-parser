@@ -222,8 +222,11 @@ function writeParts(nobs: number, parts: WritePart[], info: string[], sink: (byt
   for (const part of parts) {
     const owned: [number, number][] = [];
     const own = (data: Uint8Array | Float64Array | Uint32Array) => {
-      const ptr = put(data);
-      owned.push([ptr, typedBytes(data).length]);
+      // One fixed view, so the copy and its free agree on the length even
+      // if a growable shared buffer grows in between.
+      const bytes = typedBytes(data);
+      const ptr = put(bytes);
+      owned.push([ptr, bytes.length]);
       return ptr;
     };
     // The module reads `nobs` of each from its pointer. writeDta checked

@@ -581,3 +581,17 @@ test_that("a %tc time read and saved again keeps its millisecond", {
   save_dta(data.frame(t = as.POSIXct(c(0.0005, 1.0004), origin = "1970-01-01", tz = "UTC")), p)
   expect_false(any(as.double(read_dta(p, dates = FALSE)$t) %% 1 == 0))
 })
+
+test_that("a column named after a set another column names with other labels gets a set of its own", {
+  p <- tempfile(fileext = ".dta")
+  x <- with_labels(c(1, 2), c(Yes = 1, No = 2))
+  y <- structure(with_labels(c(1, 1), c(Yes = 1)), label_set = "x")
+  save_dta(data.frame(x = x, y = y), p)
+  back <- read_dta(p)
+  expect_identical(attr(back$x, "labels"), c(Yes = 1, No = 2))
+  expect_identical(attr(back$y, "labels"), c(Yes = 1))
+  expect_identical(read_meta(p)$variables$label_set, c("x_2", "x"))
+  # The same labels share the set.
+  save_dta(data.frame(x = with_labels(c(1, 1), c(Yes = 1)), y = y), p)
+  expect_identical(read_meta(p)$variables$label_set, c("x", "x"))
+})

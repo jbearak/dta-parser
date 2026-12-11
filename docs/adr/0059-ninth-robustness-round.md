@@ -52,6 +52,11 @@ tidyselect 1.2.0, so both DESCRIPTIONs ask for it.
   copied while the module read all 64 rows, and wrote other bytes of
   module memory as the other 63.
 
+- `save_dta()` gives a column without a `label_set` a set name of its
+  own, such as `x_2`, when another column names a set after it with
+  other labels. Saving was an error saying the two had different
+  labels, and binding rows could make such data.
+
 ## dtatools
 
 - Combining `dta_num` columns, with `c()`, `vec_c()` or `bind_rows()`,
@@ -61,12 +66,13 @@ tidyselect 1.2.0, so both DESCRIPTIONs ask for it.
   file's labels were lost. A code with two different texts is an
   error, as in dtaparser ([ADR 0028](0028-dtaparser-labelled-class.md)).
   Plain numbers widen the storage too: in `c()` by their values, as
-  `:=` widens, and in vctrs, which does not see the values, to `double`
-  (`long` for integers). A column whose labels grew drops its
-  `label_set`, since other columns may still share the set with the
-  old labels.
-- `c()` refuses a factor, a `Date`, a list or text beside a `dta_num`.
-  A factor gave its level positions and a `Date` its days from 1970.
+  `:=` widens but never keeping `float`, which could round them; in
+  vctrs, which does not see the values, to `double`. A column whose
+  labels grew drops its `label_set`, since other columns may still
+  share the set with the old labels.
+- `c()` with a `dta_num` first refuses a factor, a `Date`, a list or
+  text. A factor gave its level positions and a `Date` its days from
+  1970. With another vector first, R's own `c()` runs.
 - `dta_group_id()` and `dta_group_tag()` refuse columns of different
   lengths when the first is empty. They returned `integer(0)`.
 

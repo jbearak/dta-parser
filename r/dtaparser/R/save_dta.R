@@ -17,7 +17,8 @@
 #' [`dtaparser_labelled`][with_labels] column has, is written as a value
 #' label set named by its `label_set` attribute or else the column's
 #' name; `.a` to `.z` may be labelled. Columns sharing a set must have
-#' the same labels.
+#' the same labels. A column named after a set that another column names
+#' with other labels takes a name such as `x_2` for its own set.
 #'
 #' **Dates.** A `Date` is written as days since 1 January 1960 with
 #' display format `%td`: as long when every day is a whole number, as
@@ -105,6 +106,27 @@ save_dta <- function(data, file) {
   # Set names are UTF-8 where they name a set and where a column names
   # one, else a latin1 name would leave its column without labels.
   label_sets <- enc2utf8(vapply(cols, function(c) c$label_set, "", USE.NAMES = FALSE))
+  # A column without a label_set names its set after itself. If a set
+  # given by name already has that name with other labels, it takes an
+  # unused name instead.
+  named <- vapply(cols, function(c) isTRUE(c$named), NA, USE.NAMES = FALSE)
+  set_of <- function(k) {
+    labels <- in_code_order(cols[[k]]$labels)
+    list(as.double(unclass(labels)), na_tag(unname(as.double(unclass(labels)))), enc2utf8(as.character(names(labels))))
+  }
+  for (k in which(!named & nzchar(label_sets))) {
+    key <- label_sets[[k]]
+    others <- which(named & label_sets == key)
+    if (!length(others) || all(vapply(others, function(j) identical(set_of(j), set_of(k)), NA))) next
+    i <- 2L
+    repeat {
+      new <- paste0(substr(key, 1, 32 - nchar(i) - 1), "_", i)
+      if (!(new %in% label_sets)) break
+      i <- i + 1L
+    }
+    label_sets[[k]] <- new
+    cols[[k]]$label_set <- new
+  }
   sets <- list()
   tags <- list()
   for (k in seq_along(cols)) {
@@ -239,6 +261,7 @@ written_column <- function(x, name) {
   } else {
     stop("save_dta: cannot write ", printable(name), ", a column of class ", class(x)[[1]])
   }
+  named <- !is.null(label_set)
   label_set <- if (is.null(labels)) "" else label_set %||% name
   if (!is.null(labels)) {
     # An empty set name would write the column without its labels, and
@@ -258,7 +281,7 @@ written_column <- function(x, name) {
       stop("save_dta: ", printable(name), "'s labels must be numbers named by their text, not ", class(labels)[[1]])
     }
   }
-  list(x = x, storage = storage, format = format %||% "", labels = labels, label_set = label_set)
+  list(x = x, storage = storage, format = format %||% "", labels = labels, label_set = label_set, named = named)
 }
 
 # long, or double when a value is past what a long holds: an R integer

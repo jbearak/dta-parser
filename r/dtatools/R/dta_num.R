@@ -239,8 +239,11 @@ combined_attributes <- function(parts) {
     NULL
   }
   storages <- vapply(parts, function(p) attr(p, "storage", exact = TRUE) %||% "double", "")
-  # Plain numbers widen the storage as := does.
-  storage <- widened(common_storage(storages), as.double(unlist(plain)))
+  # Plain numbers widen the storage to hold them; a float takes no plain
+  # number, which could round.
+  values <- as.double(unlist(plain))
+  storage <- common_storage(storages)
+  storage <- if (storage == "float" && any(!is.na(values))) "double" else widened(storage, values)
   labels <- merged_labels(lapply(parts, attr, "labels", exact = TRUE))
   # A set name stays only with its own labels: other columns may share
   # the set, and save_dta() refuses one set with two contents.
@@ -364,12 +367,12 @@ vec_proxy_compare.dta_num <- function(x, ...) dta_keys(x)
 vec_proxy_order.dta_num <- function(x, ...) dta_keys(x)
 vec_ptype_abbr.dta_num <- function(x, ...) if (length(attr(x, "labels", exact = TRUE))) "dta+lbl" else "dta"
 vec_ptype2.dta_num.dta_num <- function(x, y, ...) with_attributes(double(), combined_attributes(list(x, y)))
-# Plain numbers' values are not known here: their storage is taken as
-# double (or long for integers), so the result holds them.
+# Plain numbers' values are not known here, so the result is double,
+# which holds them all (R's integers pass long's limit).
 vec_ptype2.dta_num.double <- function(x, y, ...) widen_to(restore(double(), x), "double")
 vec_ptype2.double.dta_num <- function(x, y, ...) widen_to(restore(double(), y), "double")
-vec_ptype2.dta_num.integer <- function(x, y, ...) widen_to(restore(double(), x), "long")
-vec_ptype2.integer.dta_num <- function(x, y, ...) widen_to(restore(double(), y), "long")
+vec_ptype2.dta_num.integer <- function(x, y, ...) widen_to(restore(double(), x), "double")
+vec_ptype2.integer.dta_num <- function(x, y, ...) widen_to(restore(double(), y), "double")
 vec_ptype2.dta_num.logical <- function(x, y, ...) restore(double(), x)
 vec_ptype2.logical.dta_num <- function(x, y, ...) restore(double(), y)
 vec_cast.dta_num.dta_num <- function(x, to, ...) restore(numbers(x), to)
