@@ -270,7 +270,7 @@ warn_stale_categorical <- function(cols) {
 
 # `a`, `a` and `b`, or `a`, `b`, `c`, `d`, `e` and 2 more.
 show_columns <- function(cols) {
-  shown <- paste0("`", utils::head(cols, 5), "`")
+  shown <- paste0("`", printable(utils::head(cols, 5)), "`")
   if (length(cols) > 5) shown <- c(shown, paste(length(cols) - 5, "more"))
   if (length(shown) > 1) shown <- paste(paste(shown[-length(shown)], collapse = ", "), "and", shown[length(shown)])
   shown
