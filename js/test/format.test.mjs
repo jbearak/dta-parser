@@ -267,3 +267,9 @@ test("a %f format past 100 places falls back alike for large and small numbers",
     assert.equal(formatValue(1, f), "1", f);
   }
 });
+
+test("%tc past JavaScript's last millisecond is the plain number", () => {
+  const last = (100_000_000 + 3653) * 86_400_000;
+  assert.equal(formatValue(last, "%tc"), "275760-09-13 00:00:00");
+  assert.equal(formatValue(last + 1000, "%tc"), "8.640316e+15");
+});

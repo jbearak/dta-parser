@@ -621,3 +621,17 @@ test("without String.prototype.isWellFormed, half a surrogate pair is still refu
   const out = spawnSync(process.execPath, ["-e", script], { encoding: "utf8" });
   assert.equal(out.stdout.trim(), "DTA_INVALID DTA_INVALID DTA_INVALID", out.stderr);
 });
+
+test("a getter that shortens the values leaves no row of 0", () => {
+  // Rows past the new length were written as 0.
+  const values = [{ get missing() { values.length = 1; return ".a"; } }, 99];
+  assert.throws(() => writeDta({ variables: [{ name: "x", values }] }), (e) => e.code === "DTA_INVALID");
+});
+
+test("a strL's own iterator does not move bytes onto another row's text", () => {
+  // The binary flags came from the iterator, the bytes by index.
+  const values = ["A", Uint8Array.of(66)];
+  values[Symbol.iterator] = function* () { yield this[1]; yield this[0]; };
+  const got = openDta(writeDta({ variables: [{ name: "x", type: "strL", values }] })).readRows(0, 2);
+  assert.deepEqual(got, [["A"], [Uint8Array.of(66)]]);
+});

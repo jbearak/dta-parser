@@ -245,6 +245,8 @@ function formatTime(v: number, unit: string, mask: string): string {
     case "C": {
       // Whole milliseconds, as pandas reads them.
       const ms = Math.floor(v);
+      // The range ends at a millisecond, not at the end of its last day.
+      if (!(Math.abs(ms - 3653 * DAY_MS) <= MAX_DAYS * DAY_MS)) throw new RangeError("time out of range");
       const days = Math.floor(ms / DAY_MS);
       const w = civil(days);
       let rest = ms - days * DAY_MS;

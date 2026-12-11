@@ -131,8 +131,11 @@ const JOIN_ROWS = 1 << 16;
  * name) is an error naming `what`, not a silent 0.
  */
 export function packNumbers(values: readonly (number | Missing | null)[], what: string): { values: Float64Array; missing: Uint8Array } {
-  const out = { values: new Float64Array(values.length), missing: new Uint8Array(values.length) };
-  for (let i = 0; i < values.length; i++) {
+  // The length is taken once: a getter that shortens the array leaves
+  // a hole, which is an error, not a row of 0.
+  const n = values.length;
+  const out = { values: new Float64Array(n), missing: new Uint8Array(n) };
+  for (let i = 0; i < n; i++) {
     const v = values[i] as unknown;
     if (typeof v === "number") {
       const code = v === v ? 0 : missingCode(v);

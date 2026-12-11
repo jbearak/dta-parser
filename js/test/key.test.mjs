@@ -34,3 +34,9 @@ test("dtaKeys follows a column's missing values", () => {
   assert.ok(keys[3] < keys[0] && keys[0] < keys[2] && keys[2] < keys[1]);
   // dtaKey(taggedNa("z")), where numbers keep NaN payloads: tagged.test.mjs.
 });
+
+test("dtaKeys reads the array's own length", () => {
+  const values = Float64Array.of(11, 22);
+  Object.defineProperty(values, "length", { value: 1 });
+  assert.deepEqual([...dtaKeys({ values })], [11, 22]);
+});

@@ -426,6 +426,10 @@ export class DtaReader implements TableReader {
   readColumns(columns: readonly (number | string)[], range: ReadRange = {}): (Column | DictionaryColumn)[] {
     // Array.from, not map, which skips holes and leaves them in the result.
     const indices = columnIndices(columns, (c) => this.index(c));
+    // A number or an array here has no start or count, and read every row.
+    if (typeof range !== "object" || range === null || Array.isArray(range)) {
+      throw dtaError("DTA_INVALID", `the range must be an object such as { start, count }, not ${describeArg(range)}`, undefined, TypeError);
+    }
     const start = range.start ?? 0;
     const count = range.count ?? this.info.nobs - start;
     if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 0 || start > this.info.nobs || count > this.info.nobs - start) {
@@ -857,13 +861,15 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     // A variable read (`{ ...variable, values: column }`) has its strN type.
     const textType = v.type === "string" || /^str[0-9]+$/.test(v.type ?? "");
     if (v.type === "strL" || textType || (v.type === undefined && v.values.some(isText))) {
+      // Each value is read once, by index, so a getter or an iterator of
+      // the array's own cannot give the checks and the copy different rows.
+      const values: (string | Uint8Array)[] = Array.from({ length: v.values.length }, (_, i) => v.values[i] as string | Uint8Array);
       // A loop, not `every`, which skips an array's holes.
-      for (let i = 0; i < v.values.length; i++) {
-        if (!isText(v.values[i])) throw dtaError("DTA_INVALID", `${v.name} mixes strings and numbers`, undefined, TypeError);
+      for (let i = 0; i < values.length; i++) {
+        if (!isText(values[i])) throw dtaError("DTA_INVALID", `${v.name} mixes strings and numbers`, undefined, TypeError);
       }
       // R reads a string's labels as none, and its save drops them.
       if (labelSet) throw dtaError("DTA_INVALID", `${v.name} has value labels, which a .dta file holds only on numbers`, undefined, TypeError);
-      const values = v.values as readonly (string | Uint8Array)[];
       const strL = v.type === "strL" || values.some(isBytes);
       const binary = strL ? Uint8Array.from(values, (x) => (isBytes(x) ? 1 : 0)) : undefined;
       return { kind: "strings", meta, ...packTexts(values, v.name), binary };
