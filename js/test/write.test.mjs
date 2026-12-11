@@ -474,6 +474,12 @@ test("valueLabels as a Map or an array is refused, not written as no sets or num
   assert.throws(() => writeDta(data), (e) => e.code === "DTA_INVALID");
   data.valueLabels = [new Map([[17, "seventeen"]])];
   assert.throws(() => writeDta(data), (e) => e.code === "DTA_INVALID");
+  data.valueLabels = new Set([["status", new Map([[17, "seventeen"]])]]);
+  assert.throws(() => writeDta(data), (e) => e.code === "DTA_INVALID");
+  data.valueLabels = Object.assign(Object.create(null), { status: new Map([[17, "seventeen"]]) });
+  const r = openDta(writeDta(data));
+  assert.deepEqual(r.valueLabelNames(), ["status"]);
+  r.close();
 });
 
 test("typed arrays of another realm write as this realm's do", () => {

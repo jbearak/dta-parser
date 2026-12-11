@@ -641,7 +641,7 @@ export class DtaReader implements TableReader {
    */
   readRowsAt(rows: readonly number[], columns?: readonly (number | string)[]): Cell[][] {
     // Float64Array.from(5) is empty, so a number was read as no rows.
-    if (!Array.isArray(rows) && !(ArrayBuffer.isView(rows) && !(rows instanceof DataView))) {
+    if (!Array.isArray(rows) && !(ArrayBuffer.isView(rows) && !isA(rows, "DataView"))) {
       throw dtaError("DTA_INVALID", `rows must be an array of row numbers, not ${describeArg(rows)}`, undefined, TypeError);
     }
     const indices = columnIndices(columns ?? this.variables.map((_, i) => i), (c) => this.index(c));
@@ -795,9 +795,9 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   for (const key of ["notes", "characteristics", "sortedBy"] as const) {
     if (data[key] != null && !Array.isArray(data[key])) invalid(`${key} must be an array`, data[key]);
   }
-  // A Map of Maps has no entries as an object, so its sets were dropped;
-  // an array's were named by their positions.
-  if (data.valueLabels != null && (!isObject(data.valueLabels) || isA(data.valueLabels, "Map") || Array.isArray(data.valueLabels))) {
+  // A Map or Set of Maps has no entries as an object, so its sets were
+  // dropped; an array's were named by their positions.
+  if (data.valueLabels != null && Object.prototype.toString.call(data.valueLabels) !== "[object Object]") {
     invalid("valueLabels must be an object of Maps", data.valueLabels);
   }
   // Index loops, not forEach, which skips an array's holes.
