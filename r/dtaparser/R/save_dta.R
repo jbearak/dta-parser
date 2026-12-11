@@ -210,7 +210,14 @@ written_column <- function(x, name) {
   } else if (inherits(x, "POSIXct")) {
     # Seconds to milliseconds before the offset is added, which then adds
     # exactly: adding first rounds the milliseconds away.
-    x <- as.double(x) * 1000 + DAYS_1960_TO_1970 * 86400000
+    seconds <- as.double(x)
+    x <- seconds * 1000 + DAYS_1960_TO_1970 * 86400000
+    # read_dta() gave seconds (ms - offset) / 1000, which times 1000 can
+    # miss the whole millisecond read by a hair: take the whole
+    # millisecond back when it gives exactly these seconds.
+    whole <- round(x)
+    back <- is.finite(x) & (whole - DAYS_1960_TO_1970 * 86400000) / 1000 == seconds
+    x[back] <- whole[back]
     storage <- storage %||% "double"
     format <- format %||% "%tc"
     labels <- NULL

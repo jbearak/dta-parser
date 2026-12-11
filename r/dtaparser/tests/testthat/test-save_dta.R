@@ -567,3 +567,17 @@ test_that("columns sharing a set given in another order save", {
   b <- structure(c(2, 1), labels = c(B = 2, C = 1), label_set = "L")
   expect_error(save_dta(data.frame(a = a, b = b), p), "different labels")
 })
+
+test_that("a %tc time read and saved again keeps its millisecond", {
+  set.seed(9)
+  ms <- c(47183743997, -47183743997, 0, 1, -1, round(runif(2000, -4e12, 4e12)))
+  p <- tempfile(fileext = ".dta")
+  q <- tempfile(fileext = ".dta")
+  save_dta(data.frame(t = structure(ms, format = "%tc")), p)
+  save_dta(read_dta(p), q)
+  expect_identical(read_dta(q, dates = FALSE)$t, read_dta(p, dates = FALSE)$t)
+  expect_identical(as.double(read_dta(q, dates = FALSE)$t), ms)
+  # A time between milliseconds is written as it is.
+  save_dta(data.frame(t = as.POSIXct(c(0.0005, 1.0004), origin = "1970-01-01", tz = "UTC")), p)
+  expect_false(any(as.double(read_dta(p, dates = FALSE)$t) %% 1 == 0))
+})
