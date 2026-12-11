@@ -224,6 +224,8 @@ test_that("rows_update() refuses a value its column cannot hold or label", {
   b <- dibble(id = 1L, x = dta_num(16777217))
   expect_error(dplyr::rows_update(a, b, by = "id"), "float column cannot hold 16777217")
   expect_error(dplyr::rows_update(a, dibble(id = 1L, x = 16777217), by = "id"), "float column")
+  expect_error(dplyr::rows_update(a, dibble(id = 1L, x = 2^127), by = "id"), "float column")
+  expect_error(dplyr::rows_update(a, dibble(id = 1L, x = -Inf), by = "id"), "float column")
   expect_identical(as.double(dplyr::rows_update(a, dibble(id = 1L, x = 0.5), by = "id")$x), 0.5)
   # No on 2 was dropped: the row read 2 with no label.
   a <- dibble(id = 1L, x = dta_num(1, labels = c(Yes = 1)))

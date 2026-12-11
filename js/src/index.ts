@@ -1017,8 +1017,13 @@ function asDtaVariable(v: WriteVariable): DtaVariable {
     throw dtaError("DTA_INVALID", `${v.name}: a .dta file cannot hold ${what}; convert the column first`, undefined, TypeError);
   };
   if (isA(x, "BigInt64Array") || isA(x, "BigUint64Array")) return reject("64-bit integers");
-  if (isA(x, "Float64Array") || Array.isArray(x)) {
-    if ((x as readonly unknown[]).some?.((e) => typeof e === "bigint")) reject("64-bit integers");
+  if (isA(x, "Float64Array")) return v as DtaVariable;
+  if (Array.isArray(x)) {
+    // By index, from the length as first read: a getter that shortens
+    // the array here would shorten the file by as many rows.
+    const n = x.length;
+    for (let i = 0; i < n; i++) if (typeof x[i] === "bigint") reject("64-bit integers");
+    if (x.length !== n) throw dtaError("DTA_INVALID", `${v.name} changed length while it was read, from ${n} rows`, undefined, RangeError);
     return v as DtaVariable;
   }
   const c = x as TableColumn;

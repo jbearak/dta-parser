@@ -424,7 +424,8 @@ fits_storage <- function(x, to) {
   if (!identical(attr(to, "storage", exact = TRUE), "float")) return(invisible())
   v <- as.double(numbers(x))
   v <- v[!is.na(v)]
-  off <- v[v != readBin(writeBin(v, raw(), size = 4), "double", n = length(v), size = 4)]
+  # 2^127 and up are float's missing codes, which the writer refuses.
+  off <- v[v != readBin(writeBin(v, raw(), size = 4), "double", n = length(v), size = 4) | abs(v) >= 2^127]
   if (length(off)) {
     stop("dtatools: cannot cast: a float column cannot hold ", format(off[[1]], digits = 17),
          " exactly; make the column double first", call. = FALSE)

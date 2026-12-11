@@ -41,10 +41,12 @@ reserve alone.
 
 ## Writing
 
-- npm's `writeDta()` reads a column's values once each, by index. A
-  getter that shortened the array wrote the rows past the new length
-  as 0, and a string column's own iterator could put one row's bytes
-  under another's text.
+- npm's `writeDta()` reads a column's values by index, up to the
+  length it first read. A getter that shortened the array wrote the
+  rows past the new length as 0, or, run before the row count was
+  taken, wrote a file of fewer rows; both are errors now. A string
+  column's own iterator could put one row's bytes under another's
+  text.
 - `save_dta()` refuses a `Date` whose `format` is not a `%td` one, and
   a `POSIXct` whose format is not a `%tc` one. A `Date` given `%tc`
   was written as days under a format of milliseconds, so 1970-01-02
@@ -53,8 +55,8 @@ reserve alone.
 ## dtatools
 
 - Casting into a `float` column, as `rows_update()` does, refuses a
-  number a float does not hold exactly. 16777217 was saved as
-  16777216.
+  number a float does not hold exactly, or one from 2^127 up, which a
+  float keeps for missing codes. 16777217 was saved as 16777216.
 - Casting a `dta_num` into another refuses a value the first labels
   and the second does not. The value arrived without its label. Labels
   on codes no row holds are left behind, as before.

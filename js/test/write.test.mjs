@@ -628,6 +628,15 @@ test("a getter that shortens the values leaves no row of 0", () => {
   assert.throws(() => writeDta({ variables: [{ name: "x", values }] }), (e) => e.code === "DTA_INVALID");
 });
 
+test("a row's getter that shortens the array does not drop rows", () => {
+  // The row count was taken after a scan that ran the getter: a one-row file.
+  for (const values of [[1, 2], ["a", "b"]]) {
+    const first = values[0];
+    Object.defineProperty(values, 0, { get() { values.length = 1; return first; }, configurable: true });
+    assert.throws(() => writeDta({ variables: [{ name: "x", values }] }), (e) => e.code === "DTA_INVALID");
+  }
+});
+
 test("a strL's own iterator does not move bytes onto another row's text", () => {
   // The binary flags came from the iterator, the bytes by index.
   const values = ["A", Uint8Array.of(66)];
