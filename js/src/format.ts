@@ -108,7 +108,7 @@ function compile(format: string): (v: number) => string {
   if (!num) return (v) => general(v);
   const digits = num[4] === undefined ? undefined : Number(num[4]);
   let plain: (v: number) => string;
-  if (num[5] === "f") plain = (v) => v.toFixed(digits ?? 0);
+  if (num[5] === "f") plain = (v) => fixed(v, digits ?? 0);
   else if (num[5] === "e") plain = (v) => exponential(v, digits ?? 0);
   else {
     // %w.0g (and %wg) takes its digits from its width.
@@ -181,8 +181,17 @@ function general(v: number, digits = DIGITS): string {
   const decimals = Math.max(0, nsig - e10 - 1);
   const fixedWidth = neg + Math.max(1, e10 + 1) + (decimals > 0 ? decimals + 1 : 0);
   const sciWidth = neg + (nsig > 1 ? nsig + 1 : 1) + (Math.abs(e10) >= 100 ? 5 : 4);
-  if (fixedWidth <= sciWidth) return v.toFixed(decimals);
+  if (fixedWidth <= sciWidth) return fixed(v, decimals);
   return `${sig}e${e10 < 0 ? "-" : "+"}${pad(Math.abs(e10))}`;
+}
+
+/** `v` in fixed notation with `decimals` places, as R's sprintf("%.*f") writes it. */
+function fixed(v: number, decimals: number): string {
+  // toFixed switches to e+21 notation from 1e21; such a double is a
+  // whole number, which BigInt writes out in full.
+  if (Math.abs(v) < 1e21 || !Number.isFinite(v)) return v.toFixed(decimals);
+  const whole = BigInt(v).toString();
+  return decimals > 0 ? `${whole}.${"0".repeat(decimals)}` : whole;
 }
 
 function exponential(v: number, digits: number): string {
