@@ -7,6 +7,11 @@ import { dtaError, type ErrorCode } from "./errors";
 import { inflateRaw } from "./inflate";
 import { typedBytes } from "./values";
 
+// Taken as the module loads: a copy into module memory runs no code a
+// caller may have put on Uint8Array since (see wasm.ts's writeParts).
+const Bytes = Uint8Array;
+const setBytes = Uint8Array.prototype.set;
+
 /**
  * The module's bytes. build.mjs embeds them deflated (a 4-byte length,
  * then raw DEFLATE): a quarter the size, and parsing the bundle's
@@ -215,7 +220,7 @@ export function makeCore<E extends CoreExports>(embedded: Uint8Array<ArrayBuffer
     put(data) {
       const bytes = typedBytes(data);
       const ptr = alloc(bytes.length);
-      new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
+      setBytes.call(new Bytes(wasm.memory.buffer, ptr, bytes.length), bytes);
       return ptr;
     },
     forget(read: ReadAt) {

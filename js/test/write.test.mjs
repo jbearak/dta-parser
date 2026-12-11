@@ -770,3 +770,26 @@ test("a column grown by one getter and shrunk back by a later one is an error", 
   Object.defineProperty(notes, 0, { get() { buffer.resize(8); return "n"; }, enumerable: true });
   assert.throws(() => writeDta({ variables: [{ name: "a", values }], get label() { buffer.resize(16); return ""; }, notes }), { code: "DTA_INVALID" });
 });
+
+test("a column resized by a patched Uint8Array set during the copy is not seen by the copy", () => {
+  // The copy into module memory uses the set taken as the module loaded.
+  const set = Uint8Array.prototype.set;
+  for (const change of ["shrink", "detach"]) {
+    const buffer = new ArrayBuffer(8000, { maxByteLength: 8000 });
+    const values = new Float64Array(buffer).fill(5);
+    Uint8Array.prototype.set = function (...args) {
+      if (args[0]?.buffer === buffer) {
+        if (change === "shrink") buffer.resize(8);
+        else buffer.transfer();
+      }
+      return set.apply(this, args);
+    };
+    try {
+      const r = openDta(writeDta({ variables: [{ name: "a", values }] }));
+      assert.equal(r.info.nobs, 1000, change);
+      assert.equal(r.readColumns([0])[0].values[999], 5, change);
+    } finally {
+      Uint8Array.prototype.set = set;
+    }
+  }
+});
