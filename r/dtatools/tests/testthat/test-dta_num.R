@@ -122,3 +122,30 @@ test_that("duplicated() and unique() take fromLast and incomparables", {
   expect_identical(as.numeric(unique(x, fromLast = TRUE)), c(2, 1))
   expect_identical(duplicated(x, incomparables = 1), c(FALSE, FALSE, FALSE))
 })
+
+test_that("combining dta_nums keeps storage that holds both and merges their labels", {
+  x <- dta_num(1, storage = "float", labels = c(Yes = 1))
+  y <- dta_num(c(2, 16777217), storage = "double", labels = c(No = 2))
+  for (b in list(c(x, y), vctrs::vec_c(x, y), dplyr::bind_rows(dibble(x = x), dibble(x = y))$x)) {
+    expect_identical(attr(b, "storage"), "double")
+    expect_identical(val_label(b), c("Yes", "No", NA))
+  }
+  expect_identical(attr(c(dta_num(1, storage = "float"), dta_num(2, storage = "long")), "storage"), "double")
+  expect_identical(attr(c(dta_num(1, storage = "byte"), dta_num(2, storage = "int")), "storage"), "int")
+  p <- tempfile(fileext = ".dta")
+  save_dta(dplyr::bind_rows(dibble(x = x), dibble(x = y)), p)
+  expect_identical(as.double(unclass(read_dta(p)$x)), c(1, 2, 16777217))
+  no <- dta_num(2, labels = c(No = 1))
+  expect_error(c(x, no), "cannot combine labels: 1 is \"Yes\" in one and \"No\" in the other")
+  expect_error(dplyr::bind_rows(dibble(x = x), dibble(x = no)), "cannot combine labels")
+  expect_identical(val_label(c(x, dta_num(1, labels = c(Yes = 1)))), c("Yes", "Yes"))
+})
+
+test_that("c() refuses a factor, a Date, a list or text beside a dta_num", {
+  expect_error(c(dta_num(7), factor("42")), "cannot combine a dta_num with factor")
+  expect_error(c(dta_num(7), Sys.Date()), "cannot combine a dta_num with Date")
+  expect_error(c(dta_num(7), list(2, 3)), "cannot combine a dta_num with list")
+  expect_error(c(dta_num(7), list(2, 3), recursive = TRUE), "cannot combine a dta_num with list")
+  expect_error(c(dta_num(7), "a"), "cannot combine a dta_num with character")
+  expect_identical(as.double(unclass(c(dta_num(7), 1L, TRUE, NULL, NA))), c(7, 1, 1, NA))
+})

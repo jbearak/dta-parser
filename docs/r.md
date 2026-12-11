@@ -252,8 +252,12 @@ With `col_select`, characteristics keep only those of the columns read
 and `_dta`'s, and the sort order only its leading keys that were read.
 
 `dta_num` columns keep their attributes through subsetting, `c()`,
-`rep()` and dplyr verbs. Arithmetic gives a new `dta_num` without labels
-or format.
+`rep()` and dplyr verbs. Combining columns, with `c()` or
+`bind_rows()`, takes the first label and format, storage that holds
+every part's values, and the value labels of all the parts; a code
+labelled with two different texts is an error. `c()` refuses factors,
+dates, lists and strings beside a `dta_num`; convert them to numbers
+first. Arithmetic gives a new `dta_num` without labels or format.
 
 ## Missing values
 
