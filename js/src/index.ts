@@ -797,6 +797,15 @@ const isText = (x: unknown): x is string | Uint8Array => typeof x === "string" |
  * storage type is an error.
  */
 export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void): void {
+  writeViews(data, (bytes) => sink(bytes.slice()));
+}
+
+/**
+ * `writeDtaTo`, but each piece is a view of module memory that the next
+ * one reuses: for a sink that is done with a piece when it returns, as
+ * writeDtaFile's, which a copy of each made a fifth slower.
+ */
+function writeViews(data: WriteDataset, sink: (bytes: Uint8Array) => void): void {
   // Fields cross into the module separated by NULs, so none may hold one.
   const field = (text: string | undefined, what: string): string => {
     if (text != null && typeof text !== "string") throw dtaError("DTA_INVALID", `${what} must be a string, not ${describeArg(text)}`, undefined, TypeError);
@@ -953,9 +962,10 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
       ? field(t, "the timestamp")
       : `${pad(dateField(t, "getDate"))} ${MONTHS[dateField(t, "getMonth")]} ${dateField(t, "getFullYear")} ${pad(dateField(t, "getHours"))}:${pad(dateField(t, "getMinutes"))}`;
   const notes = Array.from(snapshot(givenNotes ?? []), (n, i) => (typeof n === "string" ? field(n, "a note") : invalid(`note ${i + 1} must be a string`, n)));
-  // Each piece is a view of module memory that the next one reuses.
-  wasm.write(nobs, parts, [field(dataLabel, "the data label"), stamp, ...notes], (bytes) => sink(bytes.slice()));
+  wasm.write(nobs, parts, [field(dataLabel, "the data label"), stamp, ...notes], sink);
 }
+// For node.ts, which loads this bundle at run time: kept off the exports.
+Object.defineProperty(writeDtaTo, Symbol.for("@jbearak/dta-parser/writeViews"), { value: writeViews });
 
 /**
  * On an engine that clears NaN payloads, a NaN that is not a missing
@@ -1057,7 +1067,14 @@ function snapshot<T>(x: readonly T[]): T[] {
  * `asDtaVariable` to refuse.
  */
 function copyValues(x: unknown): unknown {
-  if (isA(x, "Float64Array")) return new Float64Array(typedBytes(x as Float64Array).slice().buffer);
+  // A plain view of the same bytes, by the typed arrays' own getters, so
+  // a subclass's length is not taken for the rows. Not copied: values
+  // the caller changes during the write may be written as changed (ADR
+  // 0062); the module checks the length again as it copies them.
+  if (isA(x, "Float64Array")) {
+    const b = typedBytes(x as Float64Array);
+    return new Float64Array(b.buffer, b.byteOffset, b.length / 8);
+  }
   if (Array.isArray(x)) return snapshot(x as readonly unknown[]);
   if (!isObject(x) || typedArrayKind(x) !== undefined) return x;
   const c = x as TableColumn;

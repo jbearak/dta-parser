@@ -5,6 +5,10 @@ import * as nodePath from "node:path";
 import { DtaReader, writeDtaTo, type Options, type WriteDataset } from "./index";
 import { dtaError } from "./errors";
 
+// writeDtaTo without its copy of each piece, which writeAll is done with
+// when it returns (see index.ts).
+const writeViews = (writeDtaTo as unknown as Record<symbol, typeof writeDtaTo>)[Symbol.for("@jbearak/dta-parser/writeViews")];
+
 /**
  * Open a .dta file by path, or by a file descriptor the caller owns and
  * closes. Reads go through `fs.readSync` as they are needed, so the file
@@ -70,7 +74,7 @@ export function writeDtaFile(path: string, data: WriteDataset): void {
   let kept = false;
   try {
     try {
-      writeDtaTo(data, (bytes) => writeAll(fd, bytes));
+      writeViews(data, (bytes) => writeAll(fd, bytes));
       // On the open file, not its path: another name could be put there.
       if (mode !== undefined) fs.fchmodSync(fd, mode);
     } finally {
@@ -103,7 +107,7 @@ function writeAll(fd: number, bytes: Uint8Array): void {
 function writeInPlace(dest: string, data: WriteDataset): void {
   let fd: number | undefined;
   try {
-    writeDtaTo(data, (bytes) => writeAll((fd ??= fs.openSync(dest, "w")), bytes));
+    writeViews(data, (bytes) => writeAll((fd ??= fs.openSync(dest, "w")), bytes));
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
   }
