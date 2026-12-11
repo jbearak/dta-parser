@@ -8,7 +8,7 @@ export type { DtaError, EncodingName, ErrorCode, ReadAt };
 
 import { MISSING, MISSING_NAMES, isMissing, missingValue, typedArrayKind, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
 import { packNumbers, packTexts, wellFormed } from "./shared";
-import { NAN_PAYLOADS, applyCodes, codesOf } from "./tagged";
+import { NAN_PAYLOADS, applyCodes, codesOf, missingCode } from "./tagged";
 
 export type { Cell, Missing, MissingName, ValueLabels };
 
@@ -811,7 +811,23 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     throw dtaError("DTA_INVALID", `${what}, not ${describeArg(x)}`, undefined, TypeError);
   };
   if (!isObject(data)) invalid("the dataset must be an object", data);
-  if (!Array.isArray(data.variables)) invalid("variables must be an array", data.variables);
+  // Each variable, and each of its fields and plain-array values, is
+  // read once, here, before anything else the caller gave is read: a
+  // getter can then change nothing already read (the row count, a
+  // column checked, or rows not yet copied). Typed arrays are checked
+  // again when copied into the module (a resizable buffer may shrink).
+  const given = data.variables;
+  if (!Array.isArray(given)) invalid("variables must be an array", given);
+  const variables: DtaVariable[] = [];
+  // Index loops, not forEach, which skips an array's holes.
+  for (let i = 0, n = given.length; i < n; i++) {
+    const v = given[i];
+    if (!isObject(v)) invalid(`variable ${i + 1} must be an object`, v);
+    const { name, values, type, format, label, valueLabels } = v;
+    if (typeof name !== "string") invalid(`variable ${i + 1}'s name must be a string`, name);
+    if (!isObject(values)) invalid(`${name}'s values must be an array or a column`, values);
+    variables.push(asDtaVariable({ name, values, type, format, label, valueLabels }));
+  }
   for (const key of ["notes", "characteristics", "sortedBy"] as const) {
     if (data[key] != null && !Array.isArray(data[key])) invalid(`${key} must be an array`, data[key]);
   }
@@ -820,27 +836,9 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   if (data.valueLabels != null && (!isObject(data.valueLabels) || isMapOrSet(data.valueLabels) || Array.isArray(data.valueLabels))) {
     invalid("valueLabels must be an object of Maps", data.valueLabels);
   }
-  // Index loops, not forEach, which skips an array's holes.
-  for (let i = 0; i < data.variables.length; i++) {
-    const v = data.variables[i];
-    if (!isObject(v)) invalid(`variable ${i + 1} must be an object`, v);
-    if (typeof v.name !== "string") invalid(`variable ${i + 1}'s name must be a string`, v.name);
-    if (!isObject(v.values)) invalid(`${v.name}'s values must be an array or a column`, v.values);
-  }
   const characteristics = data.characteristics ?? [];
   for (let i = 0; i < characteristics.length; i++) {
     if (!isObject(characteristics[i])) invalid(`characteristic ${i + 1} must be an object`, characteristics[i]);
-  }
-  // Each plain array's length as its scan for 64-bit integers read it.
-  const scanned = new Map<unknown, number>();
-  const variables = data.variables.map((v) => asDtaVariable(v, scanned));
-  // A getter run by a later column's scan could shorten an earlier
-  // column, and so the file, after that column was scanned.
-  for (const v of variables) {
-    const rows = scanned.get(v.values);
-    if (rows !== undefined && v.values.length !== rows) {
-      throw dtaError("DTA_INVALID", `${v.name} changed length while it was read, from ${rows} rows`, undefined, RangeError);
-    }
   }
   warnReserved(variables.map((v) => v.name));
   const nobs = variables[0]?.values.length ?? 0;
@@ -871,15 +869,13 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     // A variable read (`{ ...variable, values: column }`) has its strN type.
     const textType = v.type === "string" || /^str[0-9]+$/.test(v.type ?? "");
     if (v.type === "strL" || textType || (v.type === undefined && v.values.some(isText))) {
-      // Each value is read once, by index, so a getter or an iterator of
-      // the array's own cannot give the checks and the copy different rows.
-      const values: (string | Uint8Array)[] = Array.from({ length: v.values.length }, (_, i) => v.values[i] as string | Uint8Array);
       // A loop, not `every`, which skips an array's holes.
-      for (let i = 0; i < values.length; i++) {
-        if (!isText(values[i])) throw dtaError("DTA_INVALID", `${v.name} mixes strings and numbers`, undefined, TypeError);
+      for (let i = 0; i < v.values.length; i++) {
+        if (!isText(v.values[i])) throw dtaError("DTA_INVALID", `${v.name} mixes strings and numbers`, undefined, TypeError);
       }
       // R reads a string's labels as none, and its save drops them.
       if (labelSet) throw dtaError("DTA_INVALID", `${v.name} has value labels, which a .dta file holds only on numbers`, undefined, TypeError);
+      const values = v.values as readonly (string | Uint8Array)[];
       const strL = v.type === "strL" || values.some(isBytes);
       const binary = strL ? Uint8Array.from(values, (x) => (isBytes(x) ? 1 : 0)) : undefined;
       return { kind: "strings", meta, ...packTexts(values, v.name), binary };
@@ -1021,7 +1017,31 @@ function warnReserved(names: readonly string[]): void {
   else console.warn(`DTA_RESERVED_NAME: ${text}`);
 }
 
-function asDtaVariable(v: WriteVariable, scanned: Map<unknown, number>): DtaVariable {
+/**
+ * A plain array's values, its length and each value read once, by
+ * index. A tagged NaN becomes its missing value as it is read: the copy
+ * could clear its payload (V8's optimized code stores NaNs as one NaN).
+ */
+function snapshot<T>(x: readonly T[]): T[] {
+  // A plain array copies at once, its NaNs bit for bit. An Array subclass,
+  // or one with its own constructor, could make slice() run its code.
+  if (Object.getPrototypeOf(x) === Array.prototype && !Object.prototype.hasOwnProperty.call(x, "constructor")) {
+    return Array.prototype.slice.call(x) as T[];
+  }
+  const n = x.length;
+  const out: unknown[] = [];
+  for (let i = 0; i < n; i++) {
+    const e = x[i] as unknown;
+    if (e !== e) {
+      const code = missingCode(e as number);
+      out.push(code ? missingValue(code) : e);
+    } else out.push(e);
+  }
+  return out as T[];
+}
+
+/** `v`, whose fields were read once, with plain-array values copied (see writeDtaTo). */
+function asDtaVariable(v: WriteVariable): DtaVariable {
   const x = v.values;
   const reject = (what: string): never => {
     throw dtaError("DTA_INVALID", `${v.name}: a .dta file cannot hold ${what}; convert the column first`, undefined, TypeError);
@@ -1029,26 +1049,27 @@ function asDtaVariable(v: WriteVariable, scanned: Map<unknown, number>): DtaVari
   if (isA(x, "BigInt64Array") || isA(x, "BigUint64Array")) return reject("64-bit integers");
   if (isA(x, "Float64Array")) return v as DtaVariable;
   if (Array.isArray(x)) {
-    // By index, from the length as first read, which writeDtaTo checks
-    // again once every column is scanned.
-    const n = x.length;
-    for (let i = 0; i < n; i++) if (typeof x[i] === "bigint") reject("64-bit integers");
-    scanned.set(x, n);
-    return v as DtaVariable;
+    const values = snapshot(x as readonly unknown[]);
+    if (values.some((e) => typeof e === "bigint")) reject("64-bit integers");
+    return { ...v, values } as DtaVariable;
   }
   const c = x as TableColumn;
   switch (c.kind) {
-    case "number":
-      return { ...v, values: c.values };
+    case "number": {
+      const values = c.values as unknown;
+      return { ...v, values: Array.isArray(values) ? snapshot(values) : values } as DtaVariable;
+    }
     // A string column stays one with no rows to show it ("string").
     case "string":
       if (c.missing?.includes(1)) reject("a missing string");
       // A preview's values may be cut short (see PreviewColumn).
       if ("storedBytes" in c) reject("a preview's values, which may be cut short; read the column without maxStringBytes");
-      return { ...v, type: v.type ?? "string", values: c.values };
-    case "dictionary":
+      return { ...v, type: v.type ?? "string", values: snapshot(c.values) };
+    case "dictionary": {
       if (c.missing?.includes(1)) reject("a missing string");
-      return { ...v, type: v.type === "categorical" || v.type === undefined ? "string" : v.type, values: Array.from(c.codes, (k) => c.values[k]) };
+      const values = c.values;
+      return { ...v, type: v.type === "categorical" || v.type === undefined ? "string" : v.type, values: Array.from(c.codes, (k) => values[k]) };
+    }
     default:
       return reject("64-bit integers");
   }

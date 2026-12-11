@@ -41,12 +41,16 @@ reserve alone.
 
 ## Writing
 
-- npm's `writeDta()` reads a column's values by index, up to the
-  length it first read. A getter that shortened the array wrote the
-  rows past the new length as 0, or, run before the row count was
-  taken, wrote a file of fewer rows; both are errors now. A string
-  column's own iterator could put one row's bytes under another's
-  text.
+- npm's `writeDta()` reads each variable's fields, and copies each
+  plain array of values, once, before it reads anything else it was
+  given. Getters on values, names or labels ran between the checks:
+  one that shortened an array wrote the rows past the new length as
+  0, or, run before the row count was taken, wrote a file of fewer
+  rows. A string column's own iterator could put one row's bytes
+  under another's text. Now a getter can change only what is not yet
+  read, and a row it empties is an error. The copy costs about 6% of
+  a write from plain arrays; typed arrays are not copied, and their
+  lengths are checked again as they go into the module.
 - `save_dta()` refuses a `Date` whose `format` is not a `%td` one, and
   a `POSIXct` whose format is not a `%tc` one. A `Date` given `%tc`
   was written as days under a format of milliseconds, so 1970-01-02
