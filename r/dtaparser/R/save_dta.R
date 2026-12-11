@@ -109,7 +109,7 @@ save_dta <- function(data, file) {
     c <- cols[[k]]
     key <- label_sets[[k]]
     if (!nzchar(key)) next
-    entry <- list(name = key, codes = as.double(unclass(c$labels)), texts = enc2utf8(names(c$labels)))
+    entry <- list(name = key, codes = as.double(unclass(c$labels)), texts = enc2utf8(as.character(names(c$labels))))
     # identical() takes every NA as one, so .a and .b are compared by tag.
     tag <- na_tag(unname(entry$codes))
     if (!is.null(sets[[key]]) && !(identical(sets[[key]], entry) && identical(tags[[key]], tag))) {
@@ -173,6 +173,10 @@ written_column <- function(x, name) {
   format <- attr(x, "format", exact = TRUE)
   labels <- attr(x, "labels", exact = TRUE)
   label_set <- attr(x, "label_set", exact = TRUE)
+  # An NA format was written as none, so a Date came back as a number.
+  if (!is.null(format) && (!is.character(format) || length(format) != 1 || is.na(format))) {
+    stop("save_dta: ", name, "'s format must be one string")
+  }
   if (!is.null(dim(x))) {
     # A matrix or array column would be written as one column of all its
     # cells.

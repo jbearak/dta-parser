@@ -123,3 +123,15 @@ test_that("haven agrees on Date and POSIXct values", {
   expect_identical(attr(ours$t, "tzone"), attr(theirs$t, "tzone"))
   expect_equal(as.double(ours$t), as.double(theirs$t))
 })
+
+test_that("a code labelled twice takes its first label as a factor too", {
+  # The writer refuses such a set, so the code 77 is made 1 in the file.
+  path <- write_fixture(x = col(c(1, 2), "long", labels = c(Yes = 1, No = 77, Two = 2)))
+  bytes <- readBin(path, "raw", file.size(path))
+  lbl <- grepRaw("<lbl>", bytes, fixed = TRUE)
+  at <- lbl - 1 + grepRaw(as.raw(c(77, 0, 0, 0)), bytes[lbl:length(bytes)], fixed = TRUE)
+  bytes[at] <- as.raw(1)
+  writeBin(bytes, path)
+  expect_identical(as.character(read_dta(path, factors = TRUE)$x), c("Yes", "Two"))
+  expect_identical(val_label(read_dta(path)$x), c("Yes", "Two"))
+})

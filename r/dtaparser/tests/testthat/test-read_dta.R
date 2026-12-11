@@ -293,3 +293,12 @@ test_that("col_select cannot rename columns", {
   expect_error(read_dta(path, col_select = c(x = a)), "rename")
   expect_named(read_dta(path, col_select = tidyselect::all_of(c(a = "a"))), "a")
 })
+
+test_that("encoding is one string", {
+  p <- tempfile(fileext = ".dta")
+  on.exit(unlink(p))
+  save_dta(data.frame(x = 1), p)
+  expect_error(read_dta(p, encoding = c("utf-8", "garbage")), "encoding must be one string")
+  expect_error(read_meta(p, encoding = c("utf-8", "utf-8")), "encoding must be one string")
+  expect_identical(read_dta(p, encoding = "utf-8")$x, 1)
+})
