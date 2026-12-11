@@ -6,7 +6,7 @@ import type { EncodingName, ReadAt } from "./wasm";
 
 export type { DtaError, EncodingName, ErrorCode, ReadAt };
 
-import { MISSING, MISSING_NAMES, isMissing, missingValue, typedArrayKind, typedBytes, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
+import { MISSING, MISSING_NAMES, isMissing, missingValue, typedArrayKind, typedBytes, typedLength, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
 import { packNumbers, packTexts, wellFormed } from "./shared";
 import { NAN_PAYLOADS, applyCodes, codesOf, missingCode } from "./tagged";
 
@@ -857,8 +857,14 @@ function writeViews(data: WriteDataset, sink: (bytes: Uint8Array) => void): void
   warnReserved(variables.map((v) => v.name));
   // A view's rows as it was made: one whose resizable buffer has since
   // shrunk shows none, and is then refused below, not written empty.
-  const nobs = variables[0] ? (viewRows.get(variables[0].values as Float64Array) ?? variables[0].values.length) : 0;
+  const nobs = variables[0] ? (viewRows.get(variables[0].values as Float64Array)?.rows ?? variables[0].values.length) : 0;
   const parts: wasm.WritePart[] = variables.map((v) => {
+    // The array given, grown, shrunk or detached by a getter since its
+    // view was made: the view's fixed length would hide growth.
+    const made = viewRows.get(v.values as Float64Array);
+    if (made && (typedLength(made.given) !== made.rows || !attached(v.values as Float64Array))) {
+      throw dtaError("DTA_INVALID", `${v.name} changed length during the write`, undefined, RangeError);
+    }
     if (v.values.length !== nobs) throw dtaError("DTA_INVALID", `${v.name} has ${v.values.length} values, not ${nobs}`, undefined, RangeError);
     // Read once: a getter could give the check and the file different sets.
     const labelSet = field(v.valueLabels, `the value label set of ${v.name}`);
@@ -1068,8 +1074,18 @@ function snapshot<T>(x: readonly T[]): T[] {
  * dictionary's strings looked up. Anything else is left for
  * `asDtaVariable` to refuse.
  */
-/** Each Float64Array view copyValues made, with its length then. */
-const viewRows = new WeakMap<Float64Array, number>();
+/** Each Float64Array view copyValues made: the array given, and its rows then. */
+const viewRows = new WeakMap<Float64Array, { given: Float64Array; rows: number }>();
+
+/** Whether `x`'s buffer is still attached (a detached one has no bytes to view). */
+function attached(x: Float64Array): boolean {
+  try {
+    typedBytes(x);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function copyValues(x: unknown): unknown {
   // A plain view of the same bytes, by the typed arrays' own getters, so
@@ -1079,7 +1095,7 @@ function copyValues(x: unknown): unknown {
   if (isA(x, "Float64Array")) {
     const b = typedBytes(x as Float64Array);
     const view = new Float64Array(b.buffer, b.byteOffset, b.length / 8);
-    viewRows.set(view, view.length);
+    viewRows.set(view, { given: x as Float64Array, rows: view.length });
     return view;
   }
   if (Array.isArray(x)) return snapshot(x as readonly unknown[]);
