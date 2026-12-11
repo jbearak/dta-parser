@@ -859,12 +859,6 @@ function writeViews(data: WriteDataset, sink: (bytes: Uint8Array) => void): void
   // shrunk shows none, and is then refused below, not written empty.
   const nobs = variables[0] ? (viewRows.get(variables[0].values as Float64Array)?.rows ?? variables[0].values.length) : 0;
   const parts: wasm.WritePart[] = variables.map((v) => {
-    // The array given, grown, shrunk or detached by a getter since its
-    // view was made: the view's fixed length would hide growth.
-    const made = viewRows.get(v.values as Float64Array);
-    if (made && (typedLength(made.given) !== made.rows || !attached(v.values as Float64Array))) {
-      throw dtaError("DTA_INVALID", `${v.name} changed length during the write`, undefined, RangeError);
-    }
     if (v.values.length !== nobs) throw dtaError("DTA_INVALID", `${v.name} has ${v.values.length} values, not ${nobs}`, undefined, RangeError);
     // Read once: a getter could give the check and the file different sets.
     const labelSet = field(v.valueLabels, `the value label set of ${v.name}`);
@@ -970,6 +964,15 @@ function writeViews(data: WriteDataset, sink: (bytes: Uint8Array) => void): void
       ? field(t, "the timestamp")
       : `${pad(dateField(t, "getDate"))} ${MONTHS[dateField(t, "getMonth")]} ${dateField(t, "getFullYear")} ${pad(dateField(t, "getHours"))}:${pad(dateField(t, "getMinutes"))}`;
   const notes = Array.from(snapshot(givenNotes ?? []), (n, i) => (typeof n === "string" ? field(n, "a note") : invalid(`note ${i + 1} must be a string`, n)));
+  // After the last of the caller's getters (the notes'): an array grown,
+  // shrunk or detached since its view was made is an error, as the
+  // view's fixed length would hide growth.
+  for (const v of variables) {
+    const made = viewRows.get(v.values as Float64Array);
+    if (made && (typedLength(made.given) !== made.rows || !attached(v.values as Float64Array))) {
+      throw dtaError("DTA_INVALID", `${v.name} changed length during the write`, undefined, RangeError);
+    }
+  }
   wasm.write(nobs, parts, [field(dataLabel, "the data label"), stamp, ...notes], sink);
 }
 // For node.ts, which loads this bundle at run time: kept off the exports.

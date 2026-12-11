@@ -552,14 +552,24 @@ test("a column whose length changes during the write is an error, not bytes from
   }
   // Grown by the dataset's label, a growable shared buffer too: not a
   // file of the rows first counted. Detached, though it had none.
-  for (const shared of [false, true]) {
-    const buffer = shared ? new SharedArrayBuffer(8, { maxByteLength: 16 }) : new ArrayBuffer(8, { maxByteLength: 16 });
-    const grows = new Float64Array(buffer);
-    const grow = () => { if (shared) buffer.grow(16); else buffer.resize(16); return ""; };
-    assert.throws(() => writeDta({ variables: [{ name: "a", values: grows }], get label() { return grow(); } }), { code: "DTA_INVALID" }, shared ? "shared" : "resizable");
+  // The dataset's label or its first note, the last field read.
+  // Not spread into the dataset, which would call the getter there.
+  const dataset = (values, where, change) => {
+    if (where === "label") return { variables: [{ name: "a", values }], get label() { return change(); } };
+    const notes = [];
+    Object.defineProperty(notes, 0, { get() { change(); return "a note"; }, enumerable: true });
+    return { variables: [{ name: "a", values }], notes };
+  };
+  for (const where of ["label", "note"]) {
+    for (const shared of [false, true]) {
+      const buffer = shared ? new SharedArrayBuffer(8, { maxByteLength: 16 }) : new ArrayBuffer(8, { maxByteLength: 16 });
+      const grows = new Float64Array(buffer);
+      const grow = () => { if (shared) buffer.grow(16); else buffer.resize(16); return ""; };
+      assert.throws(() => writeDta(dataset(grows, where, grow)), { code: "DTA_INVALID" }, `${where} ${shared ? "shared" : "resizable"}`);
+    }
+    const empty = new Float64Array(new ArrayBuffer(0));
+    assert.throws(() => writeDta(dataset(empty, where, () => { empty.buffer.transfer(); return ""; })), { code: "DTA_INVALID" }, `${where} detached`);
   }
-  const empty = new Float64Array(new ArrayBuffer(0));
-  assert.throws(() => writeDta({ variables: [{ name: "a", values: empty }], get label() { empty.buffer.transfer(); return ""; } }), { code: "DTA_INVALID" });
   // The only column, shrunk by the dataset's label: not a file of no rows.
   for (const left of [0, 1]) {
     const buffer = new ArrayBuffer(8000, { maxByteLength: 8000 });
