@@ -2,13 +2,19 @@
 
 import { dtaError } from "./errors";
 import { missingCode } from "./tagged";
-import { MISSING_NAMES, typedBytes, type Missing } from "./values";
+import { MISSING_NAMES, typedBytes, typedLength, type Missing } from "./values";
 
 const encoder = new TextEncoder();
 
-/** False for a string holding half a UTF-16 surrogate pair, which UTF-8 cannot hold. */
+const isWellFormed = (String.prototype as { isWellFormed?: (this: string) => boolean }).isWellFormed;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * False for a string holding half a UTF-16 surrogate pair, which UTF-8
+ * cannot hold. Browsers from before 2023 lack `isWellFormed`.
+ */
 export function wellFormed(s: string): boolean {
-  return (s as string & { isWellFormed(): boolean }).isWellFormed();
+  return isWellFormed ? isWellFormed.call(s) : !LONE_SURROGATE.test(s);
 }
 
 /**
@@ -30,8 +36,11 @@ export function packTextsBy(n: number, get: (i: number) => string | Uint8Array, 
   let strings = true;
   for (let i = 0; i < n; i++) {
     const t = get(i);
-    size += t.length;
-    if (typeof t !== "string") strings = false;
+    if (typeof t === "string") size += t.length;
+    else {
+      size += typedLength(t);
+      strings = false;
+    }
   }
   let bytes = new Uint8Array(size);
   const ends = new Uint32Array(n);

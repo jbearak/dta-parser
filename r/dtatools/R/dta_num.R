@@ -212,7 +212,7 @@ rep.dta_num <- function(x, ...) restore(NextMethod(), x)
 #' @export
 `[<-.dta_num` <- function(x, ..., value) {
   plain_or_dta(value, "cannot assign to a dta_num a ")
-  merged_labels(list(attr(x, "labels", exact = TRUE), attr(value, "labels", exact = TRUE)))
+  if (inherits(value, "dta_num")) merged_labels(list(attr(x, "labels", exact = TRUE), attr(value, "labels", exact = TRUE)))
   NextMethod()
 }
 
@@ -395,7 +395,8 @@ vec_ptype2.logical.dta_num <- function(x, y, ...) restore(double(), y)
 vec_cast.dta_num.dta_num <- function(x, to, ...) {
   # A code `x` labels otherwise would show `to`'s text (rows_update()).
   from <- attr(x, "labels", exact = TRUE)
-  if (!is.null(from) && !identical(from, attr(to, "labels", exact = TRUE))) {
+  # single.NA = FALSE, or `.a` and `.b` would be the same.
+  if (!is.null(from) && !identical(from, attr(to, "labels", exact = TRUE), single.NA = FALSE)) {
     merged_labels(list(attr(to, "labels", exact = TRUE), from))
   }
   restore(numbers(x), to)

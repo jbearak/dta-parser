@@ -189,6 +189,10 @@ test_that("rows_update() refuses a code the two columns label differently", {
   expect_error(dplyr::rows_update(a, b, by = "id"), "cannot combine labels")
   b$x <- dta_num(1, labels = c(Yes = 1))
   expect_identical(val_label(dplyr::rows_update(a, b, by = "id")$x), "Yes")
+  # .a and .b swapped: identical() alone takes every NA as the same.
+  a <- dibble(id = 1L, x = dta_num(.a, labels = c(Yes = .a, No = .b)))
+  b <- dibble(id = 1L, x = dta_num(.a, labels = c(Yes = .b, No = .a)))
+  expect_error(dplyr::rows_update(a, b, by = "id"), "cannot combine labels")
 })
 
 test_that("assigning a factor, a Date or text into a dta_num is refused, not stored as its codes", {
@@ -197,10 +201,11 @@ test_that("assigning a factor, a Date or text into a dta_num is refused, not sto
   expect_error(y[[1]] <- as.Date("2020-01-01"), "convert it to numbers first")
   expect_error(y[1] <- "a", "convert it to numbers first")
   expect_error(y[1] <- dta_num(1, labels = c(No = 1)), NA)
+  expect_error(y[1] <- structure(2, labels = "a"), NA)
   z <- dta_num(c(1, 2), labels = c(Yes = 1))
   expect_error(z[2] <- dta_num(1, labels = c(No = 1)), "cannot combine labels")
   y[2] <- 7L
-  expect_identical(as.numeric(y), c(1, 7))
+  expect_identical(as.numeric(y), c(2, 7))
 })
 
 test_that("vctrs takes `.` as missing but `.a` to `.z` as values", {

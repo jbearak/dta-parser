@@ -5,6 +5,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { spawnSync } from "node:child_process";
 
 import { nanPayloads } from "./engine.mjs";
 const require = createRequire(import.meta.url);
@@ -596,4 +597,22 @@ test("a binary strL whose own length is short is written whole", () => {
   const r = openDta(writeDta({ variables: [{ name: "x", values: [b, "ok"] }] }));
   assert.deepEqual([...r.readRows(0, 1)[0][0]], [15, 27]);
   assert.deepEqual(r.readRows(1, 1), [["ok"]]);
+});
+
+test("a binary strL's own length is not read, even to size the copy", () => {
+  const b = Uint8Array.of(15, 27);
+  Object.defineProperty(b, "length", { get() { throw new Error("read"); } });
+  const r = openDta(writeDta({ variables: [{ name: "x", values: [b] }] }));
+  assert.deepEqual([...r.readRows(0, 1)[0][0]], [15, 27]);
+});
+
+test("without String.prototype.isWellFormed, half a surrogate pair is still refused", () => {
+  const script = `
+    delete String.prototype.isWellFormed;
+    const { writeDta } = require(${JSON.stringify(new URL("../dist/index.js", import.meta.url).pathname)});
+    writeDta({ variables: [{ name: "x", values: ["ok", "\u{1F600}"] }] });
+    try { writeDta({ variables: [{ name: "x", values: ["a\\uD800b"] }] }); console.log("written"); }
+    catch (e) { console.log(e.code); }`;
+  const out = spawnSync(process.execPath, ["-e", script], { encoding: "utf8" });
+  assert.equal(out.stdout.trim(), "DTA_INVALID", out.stderr);
 });
