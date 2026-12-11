@@ -320,3 +320,39 @@ fn a_sort_key_named_again_ends_the_sort_list() {
     let r = Reader::open(Bytes(b114), Options::default()).unwrap();
     assert_eq!(r.metadata().sort_order, vec![0]);
 }
+
+#[test]
+fn a_value_label_without_its_nul_is_an_error() {
+    // `Yes\0No\0` with the last NUL damaged read as "No!".
+    let mut data = empty_dataset();
+    data.value_labels = vec![ValueLabelSet {
+        name: "yn".into(),
+        labels: vec![
+            ValueLabel { value: 1.0, missing: 0, text: "Yes".into() },
+            ValueLabel { value: 2.0, missing: 0, text: "No".into() },
+        ],
+    }];
+    let bytes = written(&data);
+    let at = find(&bytes, b"Yes\0No\0") + 6;
+    let mut damaged = bytes.clone();
+    damaged[at] = b'!';
+    for (file, ok) in [(bytes, true), (damaged, false)] {
+        let mut r = Reader::open(Bytes(file), Options::default()).unwrap();
+        assert_eq!(r.value_labels().is_ok(), ok);
+    }
+}
+
+#[test]
+fn a_last_characteristic_record_with_a_body_is_an_error() {
+    // Before 117 the record of type 0 ends the characteristics. Its
+    // length was not read, so a body there was read as the first row.
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../compat/fixtures/haven_114.dta");
+    let fixture = std::fs::read(path).unwrap();
+    let nvar = u16::from_le_bytes([fixture[4], fixture[5]]) as usize;
+    assert_eq!((fixture[0], fixture[1]), (114, 2), "a little-endian 114 file");
+    let at = 109 + nvar * (1 + 33 + 49 + 33 + 81) + 2 * (nvar + 1);
+    assert_eq!(&fixture[at..at + 5], &[0, 0, 0, 0, 0], "the last record, with no body");
+    let bytes = [&fixture[..at], &[0, 4, 0, 0, 0, 99, 0, 0, 0], &fixture[at + 5..]].concat();
+    assert!(Reader::open(Bytes(fixture), Options::default()).is_ok());
+    assert!(Reader::open(Bytes(bytes), Options::default()).is_err());
+}

@@ -1349,7 +1349,13 @@ impl<S: Source> Reader<S> {
                 return Err(Error::at(base, "value label text offset out of range"));
             };
             let rest = &rest[..rest.len().min(room + 1)];
-            let len = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+            // A label ends at a NUL. Only an offset at the pool's end may
+            // go without one: that label is empty.
+            let len = match rest.iter().position(|&b| b == 0) {
+                Some(len) => len,
+                None if rest.is_empty() => 0,
+                None => return Err(Error::at(base, "value label text does not end")),
+            };
             if len > room {
                 return Err(Error::at(base, "value label texts are longer than their table"));
             }

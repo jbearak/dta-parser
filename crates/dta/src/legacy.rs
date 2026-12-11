@@ -160,6 +160,11 @@ pub(crate) fn parse_binary<S: Source + ?Sized>(src: &mut S, encoding: Encoding, 
             }
             pos += 1 + len_width as u64;
             if kind == 0 {
+                // The last record has no body; a length here would move
+                // where the data starts.
+                if body != 0 {
+                    return Err(Error::at(pos, "the characteristics' last record has a body"));
+                }
                 break;
             }
             pos += body as u64;
