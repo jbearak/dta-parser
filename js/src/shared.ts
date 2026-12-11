@@ -7,14 +7,22 @@ import { MISSING_NAMES, typedBytes, typedLength, type Missing } from "./values";
 const encoder = new TextEncoder();
 
 const isWellFormed = (String.prototype as { isWellFormed?: (this: string) => boolean }).isWellFormed;
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /**
  * False for a string holding half a UTF-16 surrogate pair, which UTF-8
  * cannot hold. Browsers from before 2023 lack `isWellFormed`.
  */
 export function wellFormed(s: string): boolean {
-  return isWellFormed ? isWellFormed.call(s) : !LONE_SURROGATE.test(s);
+  if (isWellFormed) return isWellFormed.call(s);
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0xd800 || c > 0xdfff) continue;
+    // A high half followed by a low half is a pair; anything else is not.
+    if (c > 0xdbff || i + 1 === s.length) return false;
+    const d = s.charCodeAt(++i);
+    if (d < 0xdc00 || d > 0xdfff) return false;
+  }
+  return true;
 }
 
 /**

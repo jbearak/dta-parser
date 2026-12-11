@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 import { nanPayloads } from "./engine.mjs";
 const require = createRequire(import.meta.url);
@@ -609,10 +610,14 @@ test("a binary strL's own length is not read, even to size the copy", () => {
 test("without String.prototype.isWellFormed, half a surrogate pair is still refused", () => {
   const script = `
     delete String.prototype.isWellFormed;
-    const { writeDta } = require(${JSON.stringify(new URL("../dist/index.js", import.meta.url).pathname)});
+    const { writeDta } = require(${JSON.stringify(fileURLToPath(new URL("../dist/index.js", import.meta.url)))});
     writeDta({ variables: [{ name: "x", values: ["ok", "\u{1F600}"] }] });
-    try { writeDta({ variables: [{ name: "x", values: ["a\\uD800b"] }] }); console.log("written"); }
-    catch (e) { console.log(e.code); }`;
+    const codes = [];
+    for (const t of ["a\\uD800b", "\\uDC00", "a\\uD800"]) {
+      try { writeDta({ variables: [{ name: "x", values: [t] }] }); codes.push("written"); }
+      catch (e) { codes.push(e.code); }
+    }
+    console.log(codes.join(" "));`;
   const out = spawnSync(process.execPath, ["-e", script], { encoding: "utf8" });
-  assert.equal(out.stdout.trim(), "DTA_INVALID", out.stderr);
+  assert.equal(out.stdout.trim(), "DTA_INVALID DTA_INVALID DTA_INVALID", out.stderr);
 });
