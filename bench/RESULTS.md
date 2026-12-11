@@ -37,11 +37,12 @@ the read + every value gap 5.4 times (3.2 s for dtaparser). TypeScript's
 readers make every string inside the read, so that task is not run
 there.
 
-**What changed since the last run.** Writes got faster. Over all 52
-files, against the 2026-11-29 run (dtaparser 3.1.0, @jbearak/dta-parser
-1.2.1), dtaparser's write takes 0.30 times as long, with 16% less peak
-memory, and @jbearak/dta-parser's 0.68 times as long, with the same
-memory. haven now takes 12 times as long as dtaparser to write the NSFG
+**What changed since the last run.** Writes got faster. Against the
+2026-11-29 run (dtaparser 3.1.0, @jbearak/dta-parser 1.2.1), as
+geometric means: dtaparser's write takes 0.34 times as long over the 52
+files, with 16% less peak memory, and @jbearak/dta-parser's 0.68 times
+as long over the 51 it writes (wide.dta fails in both runs), with the
+same memory. haven now takes 12 times as long as dtaparser to write the NSFG
 files and 21 times the DHS files; readstata13 18 and 31 times. ADR 0062 has the causes:
 label sets looked up by scanning a list, a comparison through vctrs,
 and copies in the npm writer. Reads are within 1 to 5% of the last
@@ -57,7 +58,9 @@ loading the packages. dtaparser decodes on more than one thread, so its
 CPU time is about twice its wall time on a full read (0.016 s against
 0.0067 s on the NSFG files, 0.52 s against 0.22 s on the synthetic
 ones); the others' CPU time is close to their wall time. Ours still uses
-less CPU than every other reader to read whole files or five columns.
+less CPU than every other reader to read whole files or five columns,
+as a geometric mean; on single files it can tie (1976_PSU's five
+columns: 1 ms for dtaparser and readstata13).
 
 Earlier runs used dtatools as R's reader and timed a full read followed
 by a pass over every value. They and the fixes they led to are in this
@@ -66,9 +69,9 @@ file's git history.
 ### Targets missed, and why
 
 - **R metadata** (14 files). dtaparser's `read_meta()` takes 0.5 ms on
-  the small NSFG files and 1.8 ms on the synthetic ones; haven's
-  `read_dta(n_max = 0)` and readstata13's one-row read take 0.1 to
-  1.4 ms. `read_meta()` returns every part of the metadata, value
+  the small NSFG files and 1.8 ms on the synthetic ones; the faster of
+  haven's `read_dta(n_max = 0)` and readstata13's one-row read takes
+  0.1 to 1.4 ms on each of those files. `read_meta()` returns every part of the metadata, value
   labels, notes and characteristics included.
 - **TypeScript, writing wide.dta (4.8 GB)**: ours fails, because
   writing copies every column into wasm memory, which stops at 4 GiB.
