@@ -660,6 +660,22 @@ test("writeDta reads each variable and value once, before running anything else 
   // A variable's own label getter shortening its values.
   x = [1, 2];
   assert.deepEqual(rows(writeDta({ variables: [{ name: "x", values: x, get label() { x.length = 1; return "l"; } }] })), [1, 2]);
+  // A dictionary's codes read twice: the second, shorter array was copied.
+  let reads = 0;
+  const dict = { kind: "dictionary", values: ["p", "q"], get codes() { return ++reads === 1 ? Uint32Array.of(0, 1) : Uint32Array.of(0); } };
+  assert.deepEqual(rows(writeDta({ variables: [{ name: "d", values: dict }] })), ["p", "q"]);
+  // A binary strL's bytes, shrunk by a label getter, were written short.
+  const buffer = new ArrayBuffer(4, { maxByteLength: 4 });
+  const cell = new Uint8Array(buffer).fill(9);
+  const shrunk = writeDta({ variables: [{ name: "b", values: [cell, "t"], get label() { buffer.resize(1); return "l"; } }] });
+  assert.deepEqual(rows(shrunk), [Uint8Array.of(9, 9, 9, 9), "t"]);
+  // A characteristic's name read once: one getter gave a name for the
+  // check and a note's name for the file.
+  reads = 0;
+  const char = { variable: "_dta", get name() { return ++reads === 1 ? "mine" : "note1"; }, value: "v" };
+  const withChar = openDta(writeDta({ variables: [{ name: "x", values: [1] }], characteristics: [char] }));
+  assert.deepEqual(withChar.notes(), []);
+  assert.deepEqual(withChar.characteristics().map((c) => c.name), ["mine"]);
   // A later variable's name getter shortening an earlier column.
   x = [1, 2];
   const got = writeDta({ variables: [{ name: "x", values: x }, { get name() { x.length = 1; return "y"; }, values: [3, 4] }] });

@@ -42,8 +42,10 @@ reserve alone.
 ## Writing
 
 - npm's `writeDta()` copies each variable's values as soon as it
-  reads them, then reads the variable's other fields once, before it
-  reads anything else it was given. Getters on values, names, labels
+  reads them (a binary strL's bytes and a dictionary's codes
+  included), then reads the variable's other fields once, before it
+  reads anything else it was given. The dataset's own fields follow,
+  each read once, with each characteristic copied as it is read. Getters on values, names, labels
   or the dataset's fields ran between the checks: one that shortened
   an array, or a resizable buffer, wrote the rows past the new length
   as 0 or wrote a file of fewer rows. A string column's own iterator
@@ -51,9 +53,9 @@ reserve alone.
   change only what is not yet read, and a row it empties is an error.
   A `Float64Array` is copied by the typed arrays' own getters, so its
   values are those it held when read, not when the module copied it
-  (ADR 0059 copied them later). The copies cost about 6% of a write
-  from plain arrays, and a `Float64Array` column's size in memory
-  while the write runs.
+  (ADR 0059 copied them later). The copies cost about 13% of a write
+  from plain arrays (2 million rows each of numbers and strings), and
+  a `Float64Array` column's size in memory while the write runs.
 - `save_dta()` refuses a `Date` whose `format` is not a `%td` one, and
   a `POSIXct` whose format is not a `%tc` one. A `Date` given `%tc`
   was written as days under a format of milliseconds, so 1970-01-02
