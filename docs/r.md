@@ -173,7 +173,7 @@ names(df)   # "income" "id"
 `col_select` takes tidyselect expressions over the column names, as
 `dplyr::select()` does: bare names, a character vector, or helpers such
 as `starts_with("inc")`. Helpers that look at values, such as
-`where()`, do not work, since nothing has been read yet. Columns come
+`where()`, are an error, since nothing has been read yet. Columns come
 back in the order selected. A name the file does not have is an error naming it. A
 character vector in a variable works directly:
 

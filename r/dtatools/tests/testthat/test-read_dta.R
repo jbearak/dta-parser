@@ -102,3 +102,10 @@ test_that("col_select cannot rename columns", {
   save_dta(dibble(val = c(1, 2)), path)
   expect_error(read_dta(path, col_select = c(old = val, new = val)), "rename")
 })
+
+test_that("col_select refuses where(), which would see column positions", {
+  p <- tempfile(fileext = ".dta")
+  save_dta(data.frame(a = 1, b = "text"), p)
+  expect_error(read_dta(p, col_select = tidyselect::where(is.numeric)), "[Pp]redicate")
+  expect_error(read_dta(p, col_select = c(a, tidyselect::where(is.character))), "[Pp]redicate")
+})

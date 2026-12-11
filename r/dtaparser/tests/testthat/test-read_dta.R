@@ -347,3 +347,10 @@ test_that("warnings and save_dta errors naming a file's column show control char
   expect_match(msg, "\\u001b has value labels", fixed = TRUE)
   expect_false(grepl("[\001-\037]", msg, useBytes = TRUE))
 })
+
+test_that("col_select refuses where(), which would see column positions", {
+  p <- tempfile(fileext = ".dta")
+  save_dta(data.frame(a = 1, b = "text"), p)
+  expect_error(read_dta(p, col_select = tidyselect::where(is.numeric)), "[Pp]redicate")
+  expect_error(read_dta(p, col_select = c(a, tidyselect::where(is.character))), "[Pp]redicate")
+})

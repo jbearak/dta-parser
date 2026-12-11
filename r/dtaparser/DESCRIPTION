@@ -13,7 +13,7 @@ Imports:
     rlang,
     stats,
     tibble,
-    tidyselect,
+    tidyselect (>= 1.2.0),
     utils,
     vctrs
 Suggests:
