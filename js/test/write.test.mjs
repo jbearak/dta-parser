@@ -635,6 +635,11 @@ test("a row's getter that shortens the array does not drop rows", () => {
     Object.defineProperty(values, 0, { get() { values.length = 1; return first; }, configurable: true });
     assert.throws(() => writeDta({ variables: [{ name: "x", values }] }), (e) => e.code === "DTA_INVALID");
   }
+  // A later column's getter shortening an earlier column.
+  const x = [1, 2];
+  const y = [3];
+  Object.defineProperty(y, 0, { get() { x.length = 1; return 3; }, configurable: true });
+  assert.throws(() => writeDta({ variables: [{ name: "x", values: x }, { name: "y", values: y }] }), (e) => e.code === "DTA_INVALID");
 });
 
 test("a strL's own iterator does not move bytes onto another row's text", () => {

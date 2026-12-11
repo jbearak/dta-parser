@@ -831,7 +831,17 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   for (let i = 0; i < characteristics.length; i++) {
     if (!isObject(characteristics[i])) invalid(`characteristic ${i + 1} must be an object`, characteristics[i]);
   }
-  const variables = data.variables.map(asDtaVariable);
+  // Each plain array's length as its scan for 64-bit integers read it.
+  const scanned = new Map<unknown, number>();
+  const variables = data.variables.map((v) => asDtaVariable(v, scanned));
+  // A getter run by a later column's scan could shorten an earlier
+  // column, and so the file, after that column was scanned.
+  for (const v of variables) {
+    const rows = scanned.get(v.values);
+    if (rows !== undefined && v.values.length !== rows) {
+      throw dtaError("DTA_INVALID", `${v.name} changed length while it was read, from ${rows} rows`, undefined, RangeError);
+    }
+  }
   warnReserved(variables.map((v) => v.name));
   const nobs = variables[0]?.values.length ?? 0;
   const parts: wasm.WritePart[] = variables.map((v) => {
@@ -1011,7 +1021,7 @@ function warnReserved(names: readonly string[]): void {
   else console.warn(`DTA_RESERVED_NAME: ${text}`);
 }
 
-function asDtaVariable(v: WriteVariable): DtaVariable {
+function asDtaVariable(v: WriteVariable, scanned: Map<unknown, number>): DtaVariable {
   const x = v.values;
   const reject = (what: string): never => {
     throw dtaError("DTA_INVALID", `${v.name}: a .dta file cannot hold ${what}; convert the column first`, undefined, TypeError);
@@ -1019,11 +1029,11 @@ function asDtaVariable(v: WriteVariable): DtaVariable {
   if (isA(x, "BigInt64Array") || isA(x, "BigUint64Array")) return reject("64-bit integers");
   if (isA(x, "Float64Array")) return v as DtaVariable;
   if (Array.isArray(x)) {
-    // By index, from the length as first read: a getter that shortens
-    // the array here would shorten the file by as many rows.
+    // By index, from the length as first read, which writeDtaTo checks
+    // again once every column is scanned.
     const n = x.length;
     for (let i = 0; i < n; i++) if (typeof x[i] === "bigint") reject("64-bit integers");
-    if (x.length !== n) throw dtaError("DTA_INVALID", `${v.name} changed length while it was read, from ${n} rows`, undefined, RangeError);
+    scanned.set(x, n);
     return v as DtaVariable;
   }
   const c = x as TableColumn;
