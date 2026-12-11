@@ -855,7 +855,9 @@ function writeViews(data: WriteDataset, sink: (bytes: Uint8Array) => void): void
     return { variable, name, value };
   });
   warnReserved(variables.map((v) => v.name));
-  const nobs = variables[0]?.values.length ?? 0;
+  // A view's rows as it was made: one whose resizable buffer has since
+  // shrunk shows none, and is then refused below, not written empty.
+  const nobs = variables[0] ? (viewRows.get(variables[0].values as Float64Array) ?? variables[0].values.length) : 0;
   const parts: wasm.WritePart[] = variables.map((v) => {
     if (v.values.length !== nobs) throw dtaError("DTA_INVALID", `${v.name} has ${v.values.length} values, not ${nobs}`, undefined, RangeError);
     // Read once: a getter could give the check and the file different sets.
@@ -1066,6 +1068,9 @@ function snapshot<T>(x: readonly T[]): T[] {
  * dictionary's strings looked up. Anything else is left for
  * `asDtaVariable` to refuse.
  */
+/** Each Float64Array view copyValues made, with its length then. */
+const viewRows = new WeakMap<Float64Array, number>();
+
 function copyValues(x: unknown): unknown {
   // A plain view of the same bytes, by the typed arrays' own getters, so
   // a subclass's length is not taken for the rows. Not copied: values
@@ -1073,7 +1078,9 @@ function copyValues(x: unknown): unknown {
   // 0062); the module checks the length again as it copies them.
   if (isA(x, "Float64Array")) {
     const b = typedBytes(x as Float64Array);
-    return new Float64Array(b.buffer, b.byteOffset, b.length / 8);
+    const view = new Float64Array(b.buffer, b.byteOffset, b.length / 8);
+    viewRows.set(view, view.length);
+    return view;
   }
   if (Array.isArray(x)) return snapshot(x as readonly unknown[]);
   if (!isObject(x) || typedArrayKind(x) !== undefined) return x;

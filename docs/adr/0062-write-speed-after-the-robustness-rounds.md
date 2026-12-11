@@ -46,8 +46,11 @@ arrays' own getters, so a subclass's `length` or `byteLength` still
 does not set the row count (ADR 0059). Values a getter changes before
 the module copies them are written as changed, with missing codes taken
 from the module's copy, so codes and values agree. A column that
-shrinks is an error, as the module checks each length again as it
-copies it; it never reads past what it was given. Plain arrays are
+shrinks is an error: the rows are counted as each view is made, and
+the module checks each length again as it copies it, so it never reads
+past what it was given. (A view of a resizable buffer that shrinks
+below it shows no rows; counted then, the only column would have
+written a file of none.) Plain arrays are
 still copied as they are read (references only).
 
 This replaces the `Float64Array` part of ADR 0061's "Writing" section.

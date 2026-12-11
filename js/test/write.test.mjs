@@ -550,6 +550,13 @@ test("a column whose length changes during the write is an error, not bytes from
     const data = where === "dataset" ? { variables, get characteristics() { return shrink(); } } : { variables };
     assert.throws(() => writeDta(data), { code: "DTA_INVALID" }, where);
   }
+  // The only column, shrunk by the dataset's label: not a file of no rows.
+  for (const left of [0, 1]) {
+    const buffer = new ArrayBuffer(8000, { maxByteLength: 8000 });
+    const only = new Float64Array(buffer).fill(5);
+    const data = { variables: [{ name: "a", values: only }], get label() { buffer.resize(left * 8); return ""; } };
+    assert.throws(() => writeDta(data), { code: "DTA_INVALID" }, `${left} left`);
+  }
   // A string column whose array is replaced likewise.
   reads = 0;
   const s = { name: "s", type: "string", get values() { return ++reads < 2 ? Array(1000).fill("x") : ["x"]; } };
