@@ -535,6 +535,10 @@ test("a column whose length changes during the write is an error, not bytes from
 test("a string column with value labels is an error, as in R", () => {
   const data = { variables: [{ name: "s", values: ["1"], valueLabels: "L" }], valueLabels: { L: new Map([[1, "one"]]) } };
   assert.throws(() => writeDta(data), { code: "DTA_INVALID", message: /only on numbers/ });
+  // A getter that gives the set first and "" when checked.
+  let reads = 0;
+  const s = { name: "s", values: ["1"], get valueLabels() { return ++reads === 1 ? "L" : ""; } };
+  assert.throws(() => writeDta({ variables: [s], valueLabels: data.valueLabels }), { code: "DTA_INVALID", message: /only on numbers/ });
 });
 
 test("a Uint8Array subclass with its own Symbol.toStringTag is still bytes", () => {

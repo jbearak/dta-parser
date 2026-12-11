@@ -831,11 +831,13 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   const nobs = variables[0]?.values.length ?? 0;
   const parts: wasm.WritePart[] = variables.map((v) => {
     if (v.values.length !== nobs) throw dtaError("DTA_INVALID", `${v.name} has ${v.values.length} values, not ${nobs}`, undefined, RangeError);
+    // Read once: a getter could give the check and the file different sets.
+    const labelSet = field(v.valueLabels, `the value label set of ${v.name}`);
     const meta = [
       field(v.name, "a variable name"),
       field(v.format, `the format of ${v.name}`),
       field(v.label, `the label of ${v.name}`),
-      field(v.valueLabels, `the value label set of ${v.name}`),
+      labelSet,
     ].join("\0");
     if (isA(v.values, "Float64Array")) {
       const values = v.values as Float64Array;
@@ -853,7 +855,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
         if (!isText(v.values[i])) throw dtaError("DTA_INVALID", `${v.name} mixes strings and numbers`, undefined, TypeError);
       }
       // R reads a string's labels as none, and its save drops them.
-      if (v.valueLabels) throw dtaError("DTA_INVALID", `${v.name} has value labels, which a .dta file holds only on numbers`, undefined, TypeError);
+      if (labelSet) throw dtaError("DTA_INVALID", `${v.name} has value labels, which a .dta file holds only on numbers`, undefined, TypeError);
       const values = v.values as readonly (string | Uint8Array)[];
       const strL = v.type === "strL" || values.some(isBytes);
       const binary = strL ? Uint8Array.from(values, (x) => (isBytes(x) ? 1 : 0)) : undefined;

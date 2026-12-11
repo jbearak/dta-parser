@@ -550,7 +550,7 @@ test_that("a date with an empty format is still a date", {
   on.exit(unlink(p))
   d <- as.Date("1970-01-02")
   t <- as.POSIXct("1970-01-01 00:00:01", tz = "UTC")
-  save_dta(data.frame(d = structure(d, format = ""), t = structure(t, format = "")), p)
+  save_dta(data.frame(d = structure(d, format = c(f = "")), t = structure(t, format = "")), p)
   back <- read_dta(p)
   expect_identical(as.Date(back$d), d)
   expect_equal(as.numeric(back$t), as.numeric(t))

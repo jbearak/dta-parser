@@ -182,7 +182,7 @@ written_column <- function(x, name) {
     stop("save_dta: ", name, "'s format must be one string")
   }
   # "" is no format: the writer gives a number's, so a Date read back as one.
-  if (identical(format, "")) format <- NULL
+  if (!is.null(format) && !nzchar(format)) format <- NULL
   if (!is.null(dim(x))) {
     # A matrix or array column would be written as one column of all its
     # cells.
