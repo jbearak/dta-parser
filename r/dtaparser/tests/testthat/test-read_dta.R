@@ -286,3 +286,10 @@ test_that("2^31 rows or more are refused before they are read", {
   expect_error(read_dta(path), "more than a data frame holds")
   expect_identical(nrow(read_dta(path, n_max = 5)), 5L)
 })
+
+test_that("col_select cannot rename columns", {
+  path <- write_fixture(a = col(1:2, "long"), b = col(3:4, "long"))
+  expect_error(read_dta(path, col_select = c(x = a, y = a)), "rename")
+  expect_error(read_dta(path, col_select = c(x = a)), "rename")
+  expect_named(read_dta(path, col_select = tidyselect::all_of(c(a = "a"))), "a")
+})

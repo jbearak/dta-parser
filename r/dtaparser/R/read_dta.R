@@ -30,7 +30,9 @@
 #'
 #'   By default a column with value labels keeps its numbers as a
 #'   [`dtaparser_labelled`][with_labels], whose `labels` attribute holds
-#'   the codes, `.a` to `.z` among them, named by their text.
+#'   the codes, `.a` to `.z` among them, named by their text. A set not
+#'   named after its column is named in the `label_set` attribute, so
+#'   [save_dta()] writes columns that shared a set with one set again.
 #'   [val_labels()] gives them and [val_label()] each value's text. The
 #'   class keeps the labels through dplyr's `bind_rows()`, `case_when()`
 #'   and `if_else()`; `as.numeric()` gives the plain codes.
@@ -126,7 +128,12 @@ read_dta <- function(file, col_select = NULL, encoding = NULL, skip = 0, n_max =
       value <- tryCatch(rlang::eval_tidy(select), error = function(e) NULL)
       if (is.character(value)) select <- rlang::quo(tidyselect::all_of(!!value))
     }
-    cols <- unname(tidyselect::eval_select(select, stats::setNames(as.list(cols), names)))
+    picked <- tidyselect::eval_select(select, stats::setNames(as.list(cols), names))
+    # The new names were dropped, so c(a = x, b = x) gave two columns x.
+    if (!identical(names(picked), names[picked])) {
+      stop("read_dta: col_select cannot rename columns; rename them after reading", call. = FALSE)
+    }
+    cols <- unname(picked)
   }
   mode <- if (dates) 2L else 0L
   rows <- min(max(meta$nobs - floor(skip), 0), floor(n_max))

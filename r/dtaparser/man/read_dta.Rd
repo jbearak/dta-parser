@@ -55,7 +55,9 @@ read is a double instead, so its type can depend on \code{skip} and
 
 By default a column with value labels keeps its numbers as a
 \code{\link[=with_labels]{dtaparser_labelled}}, whose \code{labels} attribute holds
-the codes, \code{.a} to \code{.z} among them, named by their text.
+the codes, \code{.a} to \code{.z} among them, named by their text. A set not
+named after its column is named in the \code{label_set} attribute, so
+\code{\link[=save_dta]{save_dta()}} writes columns that shared a set with one set again.
 \code{\link[=val_labels]{val_labels()}} gives them and \code{\link[=val_label]{val_label()}} each value's text. The
 class keeps the labels through dplyr's \code{bind_rows()}, \code{case_when()}
 and \code{if_else()}; \code{as.numeric()} gives the plain codes.

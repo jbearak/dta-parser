@@ -1408,20 +1408,25 @@ impl<S: Source> Reader<S> {
     }
 
     /// The dataset's notes in order: the `_dta` characteristics `note1`,
-    /// `note2`, ... (`note0` holds their count and is not a note).
+    /// `note2`, ... (`note0` holds their count and is not a note). A
+    /// note's number has no leading zero and may be of any length.
     pub fn notes(&mut self) -> Result<Vec<String>> {
-        let mut notes: Vec<(u32, String)> = self
+        let mut notes: Vec<(String, String)> = self
             .characteristics()?
             .into_iter()
-            .filter(|ch| ch.variable == "_dta")
-            .filter_map(|ch| {
-                let n: u32 = ch.name.strip_prefix("note")?.parse().ok()?;
-                (n > 0).then_some((n, ch.value))
-            })
+            .filter(|ch| ch.variable == "_dta" && is_note(&ch.name))
+            .map(|ch| (ch.name, ch.value))
             .collect();
-        notes.sort_by_key(|(n, _)| *n);
+        // Numbers without leading zeros sort as numbers by length, then text.
+        notes.sort_by(|(a, _), (b, _)| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
         Ok(notes.into_iter().map(|(_, v)| v).collect())
     }
+}
+
+/// Whether a `_dta` characteristic's name is a note's: `note` and a
+/// number from 1, without a leading zero.
+fn is_note(name: &str) -> bool {
+    name.strip_prefix("note").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()) && !n.is_empty() && !n.starts_with('0'))
 }
 
 /// What decoding a cell needs to know about the file.

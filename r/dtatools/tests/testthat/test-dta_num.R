@@ -98,3 +98,9 @@ test_that("print() lists a dta_num's labels after its values", {
   expect_match(labels[3], "\\.r +Refused")
   expect_false(any(grepl("Labels:", capture.output(print(dta_num(1))))))
 })
+
+test_that("labels that are not numbers are refused", {
+  expect_error(dta_num(c(10, 20), labels = stats::setNames(factor(c("10", "20")), c("ten", "twenty"))), "numbers")
+  expect_error(dta_num(1, labels = c(one = "1")), "numbers")
+  expect_identical(attr(dta_num(1, labels = c(one = 1L)), "labels"), c(one = 1))
+})

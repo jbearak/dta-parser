@@ -49,7 +49,7 @@ read_meta <- function(file, encoding = NULL) {
   file <- normalizePath(file, mustWork = TRUE)
   meta <- .Call(C_dta_meta, file, encoding)
   chars <- meta$characteristics
-  note <- chars$variable == "_dta" & grepl("^note[0-9]+$", chars$name)
+  note <- chars$variable == "_dta" & grepl("^note(0|[1-9][0-9]*)$", chars$name)
   list(
     release = as.integer(meta$release),
     nobs = meta$nobs,

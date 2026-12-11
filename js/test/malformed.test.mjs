@@ -136,3 +136,52 @@ test("of two value label sets with one name, the first is used, as in R", () => 
   assert.equal(r.valueLabels("laa").get(1), "first");
   r.close();
 });
+
+test("a code labelled twice in one set takes its first label, as in R", () => {
+  // writeDta refuses a code twice, so change the second code in the file.
+  const bytes = writeDta({
+    variables: [{ name: "x", values: [1], valueLabels: "s" }],
+    valueLabels: { s: new Map([[1, "one"], [7, "two"]]) },
+  });
+  bytes.set([1, 0, 0, 0, 1, 0, 0, 0], find(bytes, Uint8Array.of(1, 0, 0, 0, 7, 0, 0, 0)));
+  const r = openDta(bytes);
+  assert.deepEqual([...r.valueLabels("s")], [[1, "one"]]);
+  r.close();
+});
+
+test("notes are note1, note2, ... of any length; note01 is a characteristic", () => {
+  // writeDta makes notes of its own, so rename characteristics in the file.
+  const bytes = writeDta({
+    variables: [{ name: "x", values: [1] }],
+    notes: ["first"],
+    characteristics: [
+      { variable: "_dta", name: "zote4294967296", value: "long" },
+      { variable: "_dta", name: "zote01", value: "zero-one" },
+    ],
+  });
+  for (const name of ["note4294967296", "note01"]) bytes.set(Buffer.from(name), find(bytes, "z" + name.slice(1)));
+  const r = openDta(bytes);
+  assert.deepEqual(r.notes(), ["first", "long"]);
+  // Written again, note01 stays a characteristic.
+  const again = openDta(writeDta({ variables: [{ name: "x", values: [1] }], notes: r.notes(), characteristics: r.characteristics() }));
+  assert.deepEqual(again.characteristics().filter((c) => c.name === "note01").map((c) => c.value), ["zero-one"]);
+  r.close();
+  again.close();
+});
+
+test("readRows needs a start and a count", () => {
+  const r = openDta(writeDta({ variables: [{ name: "x", values: [1, 2] }] }));
+  for (const call of [() => r.readRows(0), () => r.readRows(0, null), () => r.readRows(undefined, 1)]) {
+    assert.throws(call, (e) => e.code === "DTA_INVALID");
+  }
+  assert.deepEqual(r.readRows(0, 2), [[1], [2]]);
+  r.close();
+});
+
+test("value labels of a closed reader are DTA_CLOSED, read before or not", () => {
+  const r = openDta(writeDta({ variables: [{ name: "x", values: [1], valueLabels: "s" }], valueLabels: { s: new Map([[1, "one"]]) } }));
+  assert.deepEqual(r.valueLabelNames(), ["s"]);
+  r.close();
+  assert.throws(() => r.valueLabelNames(), (e) => e.code === "DTA_CLOSED");
+  assert.throws(() => r.valueLabels("s"), (e) => e.code === "DTA_CLOSED");
+});
