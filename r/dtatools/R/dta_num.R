@@ -394,7 +394,10 @@ vec_ptype2.dta_num.logical <- function(x, y, ...) restore(double(), x)
 vec_ptype2.logical.dta_num <- function(x, y, ...) restore(double(), y)
 vec_cast.dta_num.dta_num <- function(x, to, ...) {
   # A code `x` labels otherwise would show `to`'s text (rows_update()).
-  merged_labels(list(attr(to, "labels", exact = TRUE), attr(x, "labels", exact = TRUE)))
+  from <- attr(x, "labels", exact = TRUE)
+  if (!is.null(from) && !identical(from, attr(to, "labels", exact = TRUE))) {
+    merged_labels(list(attr(to, "labels", exact = TRUE), from))
+  }
   restore(numbers(x), to)
 }
 vec_cast.dta_num.double <- function(x, to, ...) restore(numbers(x), to)
