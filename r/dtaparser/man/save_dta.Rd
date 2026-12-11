@@ -78,7 +78,9 @@ its \code{format} its display format. The data frame's attributes give the
 file's: \code{label}, \code{notes}, \code{characteristics} (a data frame with
 character columns \code{variable}, \code{name}, \code{value}; those of variables not
 in \code{data} are dropped), \code{sort_order} (column names; only its leading
-keys found in \code{data} are written) and \code{timestamp}, written as given.
+keys found in \code{data} and followed by its rows are written, so rows
+reordered after reading are not written as sorted) and \code{timestamp},
+written as given.
 Without a \code{timestamp} attribute the file is stamped with the current
 time.
 }

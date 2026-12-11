@@ -60,7 +60,12 @@ read_dta <- function(file, col_select = NULL, encoding = NULL, skip = 0, n_max =
       value <- tryCatch(rlang::eval_tidy(select), error = function(e) NULL)
       if (is.character(value)) select <- rlang::quo(tidyselect::all_of(!!value))
     }
-    cols <- unname(tidyselect::eval_select(select, stats::setNames(as.list(cols), names)))
+    picked <- tidyselect::eval_select(select, stats::setNames(as.list(cols), names))
+    # The new names were dropped, so c(a = x, b = x) gave two columns x.
+    if (!identical(names(picked), names[picked])) {
+      stop("read_dta: col_select cannot rename columns; rename them after reading", call. = FALSE)
+    }
+    cols <- unname(picked)
   }
   rows <- min(max(meta$nobs - floor(skip), 0), floor(n_max))
   # A tibble holds fewer than 2^31 rows: say so before reading them all.
@@ -84,7 +89,7 @@ kept_characteristics <- function(chars, names) {
   if (!is.data.frame(chars) || !all(c("variable", "name", "value") %in% names(chars))) {
     stop("characteristics must be a data frame with columns variable, name and value")
   }
-  note <- chars$variable == "_dta" & grepl("^note[0-9]+$", chars$name)
+  note <- chars$variable == "_dta" & grepl("^note(0|[1-9][0-9]*)$", chars$name)
   chars <- chars[chars$variable %in% c("_dta", names) & !note, c("variable", "name", "value"), drop = FALSE]
   rownames(chars) <- NULL
   if (nrow(chars)) chars

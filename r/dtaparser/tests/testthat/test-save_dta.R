@@ -440,3 +440,68 @@ test_that("value labels on strings, dates and date-times are refused, not droppe
   expect_error(save_dta(df, path), "value labels")
   expect_false(file.exists(path))
 })
+
+test_that("a sort order the rows no longer follow is written only as far as they do", {
+  path <- tempfile(fileext = ".dta")
+  sorted_by <- function(df) {
+    attr(df, "sort_order") <- c("id", "s")
+    save_dta(df, path)
+    read_meta(path)$sort_order
+  }
+  df <- data.frame(id = c(1, 1, 2, NA), s = c("a", "b", "a", "a"))
+  expect_identical(sorted_by(df), c("id", "s"))
+  expect_identical(sorted_by(df[c(2, 1, 3, 4), ]), "id")
+  expect_identical(sorted_by(df[4:1, ]), character())
+  # .a sorts after .
+  df$id <- c(1, 2, NA, tagged_na("a"))
+  expect_identical(sorted_by(df[c(1, 2, 4, 3), ]), character())
+})
+
+test_that("columns sharing a label set share it again when read and written back", {
+  df <- data.frame(a = c(0, 1), b = c(1, 0), c = c(1, 1))
+  for (n in c("a", "b")) {
+    df[[n]] <- with_labels(df[[n]], c(No = 0, Yes = 1))
+    attr(df[[n]], "label_set") <- "yesno"
+  }
+  df$c <- with_labels(df$c, c(One = 1))
+  first <- tempfile(fileext = ".dta")
+  second <- tempfile(fileext = ".dta")
+  save_dta(df, first)
+  back <- read_dta(first)
+  expect_identical(attr(back$a, "label_set"), "yesno")
+  # A set named after its column needs no attribute.
+  expect_null(attr(back$c, "label_set"))
+  save_dta(back, second)
+  expect_identical(read_meta(second)$variables$label_set, c("yesno", "yesno", "c"))
+})
+
+test_that("labels that are not numbers are refused", {
+  path <- tempfile(fileext = ".dta")
+  df <- data.frame(v = c(1, 2))
+  attr(df$v, "labels") <- stats::setNames(factor(c("10", "20")), c("ten", "twenty"))
+  expect_error(save_dta(df, path), "numbers")
+  attr(df$v, "labels") <- c(ten = "10")
+  expect_error(save_dta(df, path), "numbers")
+  expect_false(file.exists(path))
+})
+
+test_that("notes are note1, note2, ... of any length; note01 stays a characteristic", {
+  path <- tempfile(fileext = ".dta")
+  df <- data.frame(x = 1)
+  attr(df, "notes") <- "first"
+  attr(df, "characteristics") <- data.frame(variable = "_dta", name = c("zote4294967296", "zote01"), value = c("long", "zero-one"))
+  save_dta(df, path)
+  # save_dta makes notes of its own, so rename the characteristics in the file.
+  bytes <- readBin(path, "raw", file.size(path))
+  for (name in c("note4294967296", "note01")) {
+    from <- charToRaw(paste0("z", substring(name, 2)))
+    at <- which(vapply(seq_len(length(bytes) - length(from) + 1), function(i) identical(bytes[i:(i + length(from) - 1)], from), NA))
+    bytes[at:(at + length(from) - 1)] <- charToRaw(name)
+  }
+  writeBin(bytes, path)
+  meta <- read_meta(path)
+  expect_identical(meta$notes, c("first", "long"))
+  expect_identical(meta$characteristics$name, "note01")
+  back <- read_dta(path)
+  expect_identical(attr(back, "notes"), c("first", "long"))
+})

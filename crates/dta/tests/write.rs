@@ -780,3 +780,64 @@ fn texts_built_to_share_a_hash_are_written_in_linear_time() {
     // Linear, this takes milliseconds; quadratic, a minute or more.
     assert!(took.as_secs() < 10, "writing took {took:?}");
 }
+
+/// The sort order written for rows of `id` (numbers, with missing codes)
+/// and `s` (strings), given as sorted by `id` then `s`.
+fn written_sort_order(ids: Vec<(f64, u8)>, strings: Vec<&'static str>) -> Vec<usize> {
+    written_sort_order_as(StorageType::Double, ids, strings)
+}
+
+fn written_sort_order_as(storage: StorageType, ids: Vec<(f64, u8)>, strings: Vec<&'static str>) -> Vec<usize> {
+    let data = Dataset {
+        nobs: ids.len(),
+        label: String::new(),
+        timestamp: String::new(),
+        variables: vec![
+            WriteVariable {
+                name: "id".into(),
+                storage,
+                format: String::new(),
+                label: String::new(),
+                value_labels: String::new(),
+                values: Values::numbers_by_row(move |r| ids[r]),
+            },
+            WriteVariable {
+                name: "s".into(),
+                storage: StorageType::Str(1),
+                format: String::new(),
+                label: String::new(),
+                value_labels: String::new(),
+                values: Values::Strings(Box::new(move |r| strings[r].as_bytes())),
+            },
+        ],
+        value_labels: vec![],
+        characteristics: vec![],
+        sort_order: vec![0, 1],
+    };
+    let mut out = Vec::new();
+    write(&data, &mut out).unwrap();
+    Reader::open(Bytes(out), Options::default()).unwrap().metadata().sort_order.clone()
+}
+
+#[test]
+fn the_sort_order_keeps_only_the_keys_the_rows_follow() {
+    // Numbers, then ., then .a to .z; ties broken by the next key.
+    assert_eq!(written_sort_order(vec![(1.0, 0), (1.0, 0), (f64::NAN, 1), (f64::NAN, 2)], vec!["b", "c", "a", "a"]), vec![0, 1]);
+    assert_eq!(written_sort_order(vec![(-0.0, 0), (0.0, 0)], vec!["b", "a"]), vec![0]);
+    // Rows reordered after the sort.
+    assert_eq!(written_sort_order(vec![(2.0, 0), (1.0, 0)], vec!["a", "b"]), Vec::<usize>::new());
+    assert_eq!(written_sort_order(vec![(f64::NAN, 2), (f64::NAN, 1)], vec!["a", "a"]), Vec::<usize>::new());
+    // A float as stored: 1 + 2^-25 rounds to 1, a tie the next key breaks.
+    let ids = vec![(1.0, 0), (1.0 + 2f64.powi(-25), 0)];
+    assert_eq!(written_sort_order_as(StorageType::Float, ids.clone(), vec!["b", "a"]), vec![0]);
+    assert_eq!(written_sort_order(ids, vec!["b", "a"]), vec![0, 1]);
+    // Strings by their bytes.
+    assert_eq!(written_sort_order(vec![(1.0, 0), (1.0, 0)], vec!["a", "B"]), vec![0]);
+    // Rows that straddle two blocks of rows.
+    let n = 3000;
+    let ids: Vec<(f64, u8)> = (0..n).map(|i| (i as f64, 0)).collect();
+    assert_eq!(written_sort_order(ids.clone(), vec!["x"; n]), vec![0, 1]);
+    let mut late = ids;
+    late.swap(1023, 1024);
+    assert_eq!(written_sort_order(late, vec!["x"; n]), Vec::<usize>::new());
+}

@@ -43,6 +43,8 @@ Exceptions:
 - If you write only some of the columns, characteristics of the others
   are dropped, and the sort order keeps only its leading keys that are
   written (data sorted by a, b, c is still sorted by a, not by a and c).
+- The sort order also ends at the first key the rows no longer follow,
+  as after reordering them, so a file never claims an order it lacks.
 - Short text is written as `strN` even if it was a strL.
 
 ## Moving data between languages

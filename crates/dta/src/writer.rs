@@ -84,7 +84,8 @@ pub struct Dataset<'a> {
     /// Notes are the `_dta` characteristics `note0` (their count) and
     /// `note1`, `note2`, ...
     pub characteristics: Vec<Characteristic>,
-    /// Indices of the variables the data is sorted by.
+    /// Indices of the variables the data is sorted by. Only the leading
+    /// keys the rows follow are written.
     pub sort_order: Vec<usize>,
 }
 
@@ -155,6 +156,57 @@ pub fn write_with(data: &Dataset, out: impl Write, options: &WriteOptions) -> Re
     Ok(())
 }
 
+/// How many of the sort keys, from the first, the rows are sorted by.
+/// A sort order kept from a file whose rows were then reordered would
+/// tell readers the data is sorted when it is not, so it ends at the
+/// first key whose order a pair of rows breaks. Numbers come before `.`,
+/// then `.a` to `.z`, compared as stored (a float rounded); strings sort
+/// by their bytes.
+fn sorted_keys(data: &Dataset) -> usize {
+    let keys = &data.sort_order;
+    let mut limit = keys.len();
+    if data.nobs < 2 {
+        return limit;
+    }
+    let mut values = vec![[0f64; BLOCK]; limit];
+    let mut codes = vec![[0u8; BLOCK]; limit];
+    // Blocks of rows that overlap by one, so each pair of neighbours
+    // falls in one block.
+    let mut first = 0;
+    while limit > 0 && first + 1 < data.nobs {
+        let n = BLOCK.min(data.nobs - first);
+        for j in 0..limit {
+            if let Values::Numbers(fill) = &data.variables[keys[j]].values {
+                fill(first, &mut values[j][..n], &mut codes[j][..n]);
+            }
+        }
+        for i in 1..n {
+            for j in 0..limit {
+                let order = match &data.variables[keys[j]].values {
+                    Values::Numbers(_) => match (codes[j][i - 1], codes[j][i]) {
+                        (0, 0) if data.variables[keys[j]].storage == StorageType::Float => {
+                            (values[j][i - 1] as f32).partial_cmp(&(values[j][i] as f32)).unwrap_or(std::cmp::Ordering::Equal)
+                        }
+                        (0, 0) => values[j][i - 1].partial_cmp(&values[j][i]).unwrap_or(std::cmp::Ordering::Equal),
+                        (a, b) => a.cmp(&b),
+                    },
+                    v => v.string(first + i - 1).0.cmp(v.string(first + i).0),
+                };
+                match order {
+                    std::cmp::Ordering::Less => break,
+                    std::cmp::Ordering::Equal => continue,
+                    std::cmp::Ordering::Greater => {
+                        limit = j;
+                        break;
+                    }
+                }
+            }
+        }
+        first += n - 1;
+    }
+    limit
+}
+
 /// A strL's bytes and whether they are binary.
 type StrlText<'a> = (&'a [u8], bool);
 
@@ -175,6 +227,8 @@ struct Plan<'a> {
     strl_rows: Vec<Vec<usize>>,
     value_labels: Vec<u8>,
     characteristics: Vec<u8>,
+    /// How many of the sort keys the rows follow (see `sorted_keys`).
+    sorted: usize,
 }
 
 impl<'a> Plan<'a> {
@@ -288,6 +342,7 @@ impl<'a> Plan<'a> {
             strl_rows,
             value_labels: value_labels(&data.value_labels)?,
             characteristics: characteristics(&data.characteristics)?,
+            sorted: sorted_keys(data),
         })
     }
 
@@ -345,7 +400,7 @@ impl<'a> Plan<'a> {
         }
         head.extend_from_slice(b"</varnames><sortlist>");
         for i in 0..=k {
-            let entry = data.sort_order.get(i).map_or(0, |&s| s as u16 + 1);
+            let entry = data.sort_order[..self.sorted].get(i).map_or(0, |&s| s as u16 + 1);
             head.extend_from_slice(&entry.to_le_bytes());
         }
         head.extend_from_slice(b"</sortlist><formats>");

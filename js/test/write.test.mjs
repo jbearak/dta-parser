@@ -468,3 +468,34 @@ test("a path with half a surrogate pair is refused, not taken as U+FFFD", () => 
   assert.equal(readFileSync(other, "utf8"), "another file");
   assert.deepEqual(readdirSync(dir), ["a�.dta"]);
 });
+
+test("valueLabels as a Map or an array is refused, not written as no sets or numbered ones", () => {
+  const data = { variables: [{ name: "x", values: [17], valueLabels: "status" }], valueLabels: new Map([["status", new Map([[17, "seventeen"]])]]) };
+  assert.throws(() => writeDta(data), (e) => e.code === "DTA_INVALID");
+  data.valueLabels = [new Map([[17, "seventeen"]])];
+  assert.throws(() => writeDta(data), (e) => e.code === "DTA_INVALID");
+});
+
+test("typed arrays of another realm write as this realm's do", () => {
+  const vm = require("node:vm");
+  const numbers = vm.runInNewContext("Float64Array.of(2, 3)");
+  const bytes = vm.runInNewContext("Uint8Array.of(0, 255)");
+  const r = openDta(writeDta({ variables: [{ name: "x", values: numbers }, { name: "b", values: ["a", bytes] }] }));
+  const [x, b] = r.readColumns([0, 1]);
+  assert.deepEqual(Array.from(x.values), [2, 3]);
+  assert.deepEqual([b.values[0], Array.from(b.values[1])], ["a", [0, 255]]);
+  r.close();
+});
+
+test("a sort order the rows do not follow is written only as far as they do", () => {
+  const sorted = (id, s) => {
+    const r = openDta(writeDta({ variables: [{ name: "id", values: id }, { name: "s", values: s }], sortedBy: ["id", "s"] }));
+    const keys = r.info.sortedBy;
+    r.close();
+    return keys;
+  };
+  assert.deepEqual(sorted([1, 1, 2], ["a", "b", "a"]), ["id", "s"]);
+  assert.deepEqual(sorted([1, 1, 2], ["b", "a", "a"]), ["id"]);
+  assert.deepEqual(sorted([2, 1, 3], ["a", "b", "c"]), []);
+  assert.deepEqual(sorted([1, null, MISSING[".a"]], ["a", "a", "a"]), ["id", "s"]);
+});

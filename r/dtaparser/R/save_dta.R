@@ -60,7 +60,9 @@
 #' file's: `label`, `notes`, `characteristics` (a data frame with
 #' character columns `variable`, `name`, `value`; those of variables not
 #' in `data` are dropped), `sort_order` (column names; only its leading
-#' keys found in `data` are written) and `timestamp`, written as given.
+#' keys found in `data` and followed by its rows are written, so rows
+#' reordered after reading are not written as sorted) and `timestamp`,
+#' written as given.
 #' Without a `timestamp` attribute the file is stamped with the current
 #' time.
 #'
@@ -230,6 +232,10 @@ written_column <- function(x, name) {
     if (anyNA(names(labels))) {
       stop("save_dta: ", name, " has a value label that is NA; give it a text")
     }
+    # A factor's numbers are its levels' positions, not the codes it shows.
+    if (!is.numeric(labels) || is.object(labels)) {
+      stop("save_dta: ", name, "'s labels must be numbers named by their text, not ", class(labels)[[1]])
+    }
   }
   list(x = x, storage = storage, format = format %||% "", labels = labels, label_set = label_set)
 }
@@ -268,7 +274,7 @@ kept_characteristics <- function(chars, names) {
   if (anyNA(chars$variable) || anyNA(chars$name) || anyNA(chars$value)) {
     stop("save_dta: a characteristic's variable, name or value is NA")
   }
-  note <- chars$variable == "_dta" & grepl("^note[0-9]+$", chars$name)
+  note <- chars$variable == "_dta" & grepl("^note(0|[1-9][0-9]*)$", chars$name)
   chars <- chars[chars$variable %in% c("_dta", names) & !note, c("variable", "name", "value"), drop = FALSE]
   rownames(chars) <- NULL
   if (nrow(chars)) chars

@@ -99,8 +99,8 @@ function compile(format: string): (v: number) => string {
     const [, , unit, mask] = time;
     return (v) => formatTime(v, unit, mask);
   }
-  // The older %d formats show as %td does.
-  if (format.startsWith("%d")) return (v) => formatTime(v, "d", "");
+  // The older %d formats show as %td does, left-aligned (%-d) too.
+  if (format.startsWith("%d") || format.startsWith("%-d")) return (v) => formatTime(v, "d", "");
   const num = NUMBER.exec(format);
   if (!num) return (v) => general(v);
   const digits = num[4] === undefined ? undefined : Number(num[4]);

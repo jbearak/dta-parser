@@ -346,13 +346,17 @@ export class DtaReader implements TableReader {
 
   /** The value label set `name`, or undefined if the file has none by that name. */
   valueLabels(name: string): ValueLabels | undefined {
+    // Closed is closed, whether or not the labels were read before.
+    const handle = this.open;
     if (!this.labels) {
       // Kept only once read whole: a failed read fails again next time.
       const labels = new Map<string, ValueLabels>();
-      for (const set of JSON.parse(wasm.valueLabelsJson(this.open))) {
+      for (const set of JSON.parse(wasm.valueLabelsJson(handle))) {
         const map: ValueLabels = new Map();
         for (const [code, text] of set.labels) {
-          map.set(typeof code === "string" ? MISSING[code] : code, text);
+          // The first label of a code, as dtaparser's val_label() takes it.
+          const key = typeof code === "string" ? MISSING[code] : code;
+          if (!map.has(key)) map.set(key, text);
         }
         // The first set of a name, as dtaparser takes it: a file with two
         // would otherwise label values differently in R and here.
@@ -388,7 +392,8 @@ export class DtaReader implements TableReader {
   notes(): string[] {
     return this.characteristics()
       .filter((c) => c.variable === "_dta" && /^note[1-9][0-9]*$/.test(c.name))
-      .sort((a, b) => Number(a.name.slice(4)) - Number(b.name.slice(4)))
+      // Numbers without leading zeros, of any length: by length, then text.
+      .sort((a, b) => a.name.length - b.name.length || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
       .map((c) => c.value);
   }
 
@@ -615,6 +620,11 @@ export class DtaReader implements TableReader {
 
   /** Rows as arrays of cells, one per variable asked for (default: all). */
   readRows(start: number, count: number, columns?: readonly (number | string)[]): Cell[][] {
+    // readColumns takes a missing count as every row, but rows are then
+    // made for `count`: readRows(0) gave none.
+    if (typeof start !== "number" || typeof count !== "number") {
+      throw dtaError("DTA_INVALID", `readRows takes a start row and a count, not ${describeArg(start)} and ${describeArg(count)}`, undefined, TypeError);
+    }
     // Rows of no variables take no bytes, so the file does not bound how
     // many it claims; any other read's rows each take at least one.
     const cols = this.readColumns(columns ?? this.variables.map((_, i) => i), { start, count });
@@ -744,6 +754,7 @@ export interface WriteDataset {
    * Names of the variables the data is sorted by, as `info.sortedBy`.
    * Only the leading names among the variables written are kept: data
    * sorted by a, b and c is still sorted by a without b, but not by a and c.
+   * The list also ends at the first name whose order the rows break.
    */
   sortedBy?: readonly string[];
 }
@@ -755,7 +766,11 @@ const storageCode = (type: string | undefined): number | undefined => {
   return Object.hasOwn(STORAGE, name) ? STORAGE[name as keyof typeof STORAGE] : undefined;
 };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const isText = (x: unknown): x is string | Uint8Array => typeof x === "string" || x instanceof Uint8Array;
+/** Whether `x` is a `type` (such as Float64Array) of any realm, where instanceof sees only this one's. */
+const isA = (x: unknown, type: string): boolean =>
+  (type === "Map" || ArrayBuffer.isView(x)) && Object.prototype.toString.call(x) === `[object ${type}]`;
+const isBytes = (x: unknown): x is Uint8Array => isA(x, "Uint8Array");
+const isText = (x: unknown): x is string | Uint8Array => typeof x === "string" || isBytes(x);
 
 /**
  * Write a .dta file (release 118), handing its bytes to `sink` in order.
@@ -780,7 +795,11 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   for (const key of ["notes", "characteristics", "sortedBy"] as const) {
     if (data[key] != null && !Array.isArray(data[key])) invalid(`${key} must be an array`, data[key]);
   }
-  if (data.valueLabels != null && !isObject(data.valueLabels)) invalid("valueLabels must be an object of Maps", data.valueLabels);
+  // A Map of Maps has no entries as an object, so its sets were dropped;
+  // an array's were named by their positions.
+  if (data.valueLabels != null && (!isObject(data.valueLabels) || isA(data.valueLabels, "Map") || Array.isArray(data.valueLabels))) {
+    invalid("valueLabels must be an object of Maps", data.valueLabels);
+  }
   // Index loops, not forEach, which skips an array's holes.
   for (let i = 0; i < data.variables.length; i++) {
     const v = data.variables[i];
@@ -803,12 +822,13 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
       field(v.label, `the label of ${v.name}`),
       field(v.valueLabels, `the value label set of ${v.name}`),
     ].join("\0");
-    if (v.values instanceof Float64Array) {
+    if (isA(v.values, "Float64Array")) {
+      const values = v.values as Float64Array;
       const storage = storageCode(v.type);
       if (storage === undefined) throw dtaError("DTA_INVALID", `${v.name}: a Float64Array cannot be ${v.type}`, undefined, TypeError);
-      const missing = codesOf(v.values);
-      untaggedNaNs(v.name, v.values, missing);
-      return { kind: "numbers", meta, storage, values: v.values, missing };
+      const missing = codesOf(values);
+      untaggedNaNs(v.name, values, missing);
+      return { kind: "numbers", meta, storage, values, missing };
     }
     // A variable read (`{ ...variable, values: column }`) has its strN type.
     const textType = v.type === "string" || /^str[0-9]+$/.test(v.type ?? "");
@@ -818,8 +838,8 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
         if (!isText(v.values[i])) throw dtaError("DTA_INVALID", `${v.name} mixes strings and numbers`, undefined, TypeError);
       }
       const values = v.values as readonly (string | Uint8Array)[];
-      const strL = v.type === "strL" || values.some((x) => x instanceof Uint8Array);
-      const binary = strL ? Uint8Array.from(values, (x) => (x instanceof Uint8Array ? 1 : 0)) : undefined;
+      const strL = v.type === "strL" || values.some(isBytes);
+      const binary = strL ? Uint8Array.from(values, (x) => (isBytes(x) ? 1 : 0)) : undefined;
       return { kind: "strings", meta, ...packTexts(values), binary };
     }
     const storage = storageCode(v.type);
@@ -849,7 +869,7 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   const names = variables.map((v) => v.name);
   const kept = new Set([...names, "_dta"]);
   const chars = (data.characteristics ?? []).filter(
-    (c) => kept.has(c.variable) && !(c.variable === "_dta" && /^note[0-9]+$/.test(c.name)),
+    (c) => kept.has(c.variable) && !(c.variable === "_dta" && /^note(0|[1-9][0-9]*)$/.test(c.name)),
   );
   if (chars.length) {
     const text = chars
@@ -964,8 +984,8 @@ function asDtaVariable(v: WriteVariable): DtaVariable {
   const reject = (what: string): never => {
     throw dtaError("DTA_INVALID", `${v.name}: a .dta file cannot hold ${what}; convert the column first`, undefined, TypeError);
   };
-  if (x instanceof BigInt64Array || x instanceof BigUint64Array) return reject("64-bit integers");
-  if (x instanceof Float64Array || Array.isArray(x)) {
+  if (isA(x, "BigInt64Array") || isA(x, "BigUint64Array")) return reject("64-bit integers");
+  if (isA(x, "Float64Array") || Array.isArray(x)) {
     if ((x as readonly unknown[]).some?.((e) => typeof e === "bigint")) reject("64-bit integers");
     return v as DtaVariable;
   }

@@ -117,13 +117,13 @@ fn packed_elt(parent: Sexp, i: usize, s: &Strings) -> Res<Sexp> {
     })?;
     unsafe {
         if !s.bytes.is_empty() {
-            std::slice::from_raw_parts_mut(RAW(b), s.bytes.len()).copy_from_slice(&s.bytes);
+            slice_mut(RAW(b), s.bytes.len()).copy_from_slice(&s.bytes);
         }
-        for (d, &end) in std::slice::from_raw_parts_mut(REAL(e), n).iter_mut().zip(&s.ends) {
+        for (d, &end) in slice_mut(REAL(e), n).iter_mut().zip(&s.ends) {
             *d = end as f64;
         }
         if let Some(codes) = codes {
-            std::slice::from_raw_parts_mut(INTEGER(c), codes.len()).copy_from_slice(codes);
+            slice_mut(INTEGER(c), codes.len()).copy_from_slice(codes);
         }
     }
     Ok(x)
@@ -167,7 +167,7 @@ fn strings_elt<S: AsRef<str>>(parent: Sexp, i: usize, v: &[S]) -> Res<()> {
 
 fn doubles_elt(parent: Sexp, i: usize, v: &[f64]) -> Res<()> {
     let x = alloc_elt(parent, i, REALSXP, v.len())?;
-    unsafe { std::slice::from_raw_parts_mut(REAL(x), v.len()) }.copy_from_slice(v);
+    unsafe { slice_mut(REAL(x), v.len()) }.copy_from_slice(v);
     Ok(())
 }
 
@@ -432,7 +432,7 @@ fn fill_ints(x: Ints, first: usize, values: &[f64], missing: &[u8]) {
 
 /// Fill rows `first..` of the double column at `x` of kind `kind`.
 fn fill_doubles(x: Doubles, kind: Kind, first: usize, values: &[f64], missing: &[u8]) {
-    let dst = unsafe { std::slice::from_raw_parts_mut(x.0.add(first), values.len()) };
+    let dst = unsafe { slice_mut(x.0.add(first), values.len()) };
     for ((d, &v), &m) in dst.iter_mut().zip(values).zip(missing) {
         *d = match (kind, m) {
             (_, 1..) => r_double(v, m),
@@ -471,8 +471,8 @@ fn promote(
     // after its worker has finished it. Nothing allocates while they
     // are copied.
     let y = alloc_attr(x, c"dtaparser_promoted", REALSXP, nobs)?;
-    let src = unsafe { std::slice::from_raw_parts(INTEGER(x), first) };
-    let dst = unsafe { std::slice::from_raw_parts_mut(REAL(y), first) };
+    let src = unsafe { slice(INTEGER(x), first) };
+    let dst = unsafe { slice_mut(REAL(y), first) };
     for (d, &v) in dst.iter_mut().zip(src) {
         *d = if v == i32::MIN { f64::from_bits(NA_BITS) } else { v as f64 };
     }
@@ -504,7 +504,8 @@ impl SharedLabels {
 
 /// Plain mode's attributes, in the order `vctrs::new_vctr()` gives them:
 /// `labels` on a labelled column (the codes in code order, `.a` to `.z`
-/// tagged, named by their text; see `code_order`), `label` when there is
+/// tagged, named by their text; see `code_order`), then `label_set` when
+/// the set is not named after the column, `label` when there is
 /// one, `format` when a numeric column's display format says more than
 /// the default (`plain_format`), and the class: `dtaparser_labelled` on
 /// a labelled column, which R would otherwise copy the column to set,
@@ -514,7 +515,7 @@ fn set_plain_attributes(x: Sexp, var: &Variable, kind: Kind, set: Option<&ValueL
         shared.attach(x, set, |codes| {
             let labels = code_order(&set.labels);
             let values: Vec<f64> = labels.iter().map(|l| r_double(l.value, l.missing)).collect();
-            unsafe { std::slice::from_raw_parts_mut(REAL(codes), values.len()) }.copy_from_slice(&values);
+            unsafe { slice_mut(REAL(codes), values.len()) }.copy_from_slice(&values);
             // An empty set's codes have no names, as R's subsetting leaves them.
             if !labels.is_empty() {
                 let texts = alloc_attr(codes, c"names", STRSXP, labels.len())?;
@@ -522,6 +523,11 @@ fn set_plain_attributes(x: Sexp, var: &Variable, kind: Kind, set: Option<&ValueL
             }
             Ok(())
         })?;
+        // save_dta() names a set after its column unless told otherwise,
+        // so columns sharing a set would come back with one set each.
+        if set.name != var.name {
+            string_attr(x, c"label_set", &set.name)?;
+        }
     }
     if !var.label.is_empty() {
         string_attr(x, c"label", &var.label)?;
@@ -598,7 +604,7 @@ fn set_attributes(x: Sexp, var: &Variable, set: Option<&ValueLabelSet>, shared: 
         if let Some(set) = set {
             shared.attach(x, set, |codes| {
                 let values: Vec<f64> = set.labels.iter().map(|l| r_double(l.value, l.missing)).collect();
-                unsafe { std::slice::from_raw_parts_mut(REAL(codes), values.len()) }.copy_from_slice(&values);
+                unsafe { slice_mut(REAL(codes), values.len()) }.copy_from_slice(&values);
                 let texts = alloc_attr(codes, c"names", STRSXP, set.labels.len())?;
                 set_strs(texts, &set.labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>())
             })?;
@@ -631,7 +637,7 @@ pub unsafe extern "C" fn dtaparser_read(
 ) -> c_int {
     let path = c_path(path);
     let encoding = c_str(encoding);
-    let cols = std::slice::from_raw_parts(cols, ncols.max(0) as usize).to_vec();
+    let cols = slice(cols, ncols.max(0) as usize).to_vec();
     guard(err, err_len, || {
         let mode = match mode {
             0 => Mode::Plain,
@@ -880,6 +886,10 @@ struct Dict {
     /// to older entries with the same hash (`NONE` ends a chain).
     table: HashMap<u64, u32, BuildHasherDefault<Mixed>>,
     next: Vec<u32>,
+    /// Random keys for `table`'s hashes. Unkeyed, the quick hash can be
+    /// inverted: a file could hold many values whose hashes differ but
+    /// fall in one bucket, and each would be probed past the others.
+    keys: RandomState,
 }
 
 const NONE: u32 = u32::MAX;
@@ -905,13 +915,13 @@ impl Strings {
         // No more front slots than rows: a file of many string variables
         // and few rows would otherwise take 64 KiB a variable.
         let front = FRONT.min(rows.next_power_of_two().max(1));
-        let dict = Dict { codes: Vec::with_capacity(rows), front: vec![Front { index: NONE, len: 0, word: 0 }; front], table: HashMap::default(), next: Vec::new() };
+        let dict = Dict { codes: Vec::with_capacity(rows), front: vec![Front { index: NONE, len: 0, word: 0 }; front], table: HashMap::default(), next: Vec::new(), keys: RandomState::new() };
         Strings { bytes: Vec::new(), ends: Vec::new(), dict: Some(dict), limits, rows, nas: None, has_na: false, ids: None }
     }
 
     /// A strL column, coded by strL id.
     fn by_id(limits: DictLimits, rows: usize) -> Self {
-        let dict = Dict { codes: Vec::with_capacity(rows), front: Vec::new(), table: HashMap::default(), next: Vec::new() };
+        let dict = Dict { codes: Vec::with_capacity(rows), front: Vec::new(), table: HashMap::default(), next: Vec::new(), keys: RandomState::new() };
         Strings { bytes: Vec::new(), ends: Vec::new(), dict: Some(dict), limits, rows, nas: None, has_na: false, ids: Some((HashMap::default(), RandomState::new())) }
     }
 
@@ -1071,7 +1081,7 @@ impl Strings {
             return true;
         }
         let entry = |index: u32| Front { index, len: v.len() as u32, word };
-        let hash = mix(quick);
+        let hash = self.dict.as_ref().expect("a dictionary").keys.hash_one(quick);
         let found = match self.lookup(v, hash) {
             Some(found) => found,
             None => {
@@ -1140,6 +1150,32 @@ impl Strings {
         self.bytes = plain.bytes;
         self.ends = plain.ends;
         self.nas = plain.nas;
+    }
+}
+
+/// `n` elements at `p`, or none when `n` is 0: R gives an empty vector's
+/// data as the address 1, which is not aligned, and a slice must be even
+/// when it is empty.
+///
+/// # Safety
+/// When `n` is not 0, `p` points to `n` elements that outlive the slice.
+unsafe fn slice<'a, T>(p: *const T, n: usize) -> &'a [T] {
+    if n == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(p, n)
+    }
+}
+
+/// `slice`, mutable.
+///
+/// # Safety
+/// As `slice`, and nothing else refers to the elements meanwhile.
+unsafe fn slice_mut<'a, T>(p: *mut T, n: usize) -> &'a mut [T] {
+    if n == 0 {
+        &mut []
+    } else {
+        std::slice::from_raw_parts_mut(p, n)
     }
 }
 
@@ -1235,7 +1271,7 @@ unsafe fn r_string<'a>(x: Sexp, i: usize) -> &'a [u8] {
         b""
     } else {
         // R keeps each string's length, so no strlen over long texts.
-        std::slice::from_raw_parts(R_CHAR(s) as *const u8, Rf_xlength(s).max(0) as usize)
+        slice(R_CHAR(s) as *const u8, Rf_xlength(s).max(0) as usize)
     }
 }
 
@@ -1251,10 +1287,10 @@ unsafe fn string_values<'a>(x: Sexp, nobs: usize) -> Values<'a> {
     match dtaparser_packed_parts(x, &mut bytes, &mut ends, &mut codes) {
         1 => {
             let n = Rf_xlength(ends).max(0) as usize;
-            let ends = std::slice::from_raw_parts(REAL(ends) as *const f64, n);
+            let ends = slice(REAL(ends) as *const f64, n);
             let len = Rf_xlength(bytes).max(0) as usize;
-            let text = if len == 0 { &[][..] } else { std::slice::from_raw_parts(RAW(bytes) as *const u8, len) };
-            let codes = (TYPEOF(codes) == INTSXP).then(|| std::slice::from_raw_parts(INTEGER(codes) as *const c_int, nobs));
+            let text = if len == 0 { &[][..] } else { slice(RAW(bytes) as *const u8, len) };
+            let codes = (TYPEOF(codes) == INTSXP).then(|| slice(INTEGER(codes) as *const c_int, nobs));
             Values::Strings(Box::new(move |r| {
                 // read_dta wrote the codes and ends, so they are in range;
                 // a missing row is "", as NA is.
@@ -1339,13 +1375,13 @@ pub unsafe extern "C" fn dtaparser_write(
                 let values: Values = match TYPEOF(col) {
                     INTSXP | LGLSXP => {
                         let p = if TYPEOF(col) == INTSXP { INTEGER(col) } else { LOGICAL(col) };
-                        let x = std::slice::from_raw_parts(p, nobs);
+                        let x = slice(p, nobs);
                         Values::numbers_by_row(move |r| {
                             if x[r] == c_int::MIN { (f64::NAN, missing::SYSTEM) } else { (x[r] as f64, 0) }
                         })
                     }
                     REALSXP => {
-                        let x = std::slice::from_raw_parts(REAL(col), nobs);
+                        let x = slice(REAL(col), nobs);
                         Values::numbers_by_row(move |r| (x[r], r_code(x[r])))
                     }
                     _ => return Err(Fail::Message(format!("{name}: cannot write this column type"))),
@@ -1367,7 +1403,7 @@ pub unsafe extern "C" fn dtaparser_write(
             let set = VECTOR_ELT(sets, s);
             let name = r_strings(VECTOR_ELT(set, 0))?.first().copied().unwrap_or("").to_string();
             let codes = VECTOR_ELT(set, 1);
-            let codes = std::slice::from_raw_parts(REAL(codes), Rf_xlength(codes).max(0) as usize);
+            let codes = slice(REAL(codes), Rf_xlength(codes).max(0) as usize);
             let texts = r_strings(VECTOR_ELT(set, 2))?;
             let labels = codes
                 .iter()
@@ -1399,7 +1435,7 @@ pub unsafe extern "C" fn dtaparser_write(
         // 0-based indices; save_dta checked them.
         let sort_order: Vec<usize> = match Rf_xlength(sort_order).max(0) as usize {
             0 => Vec::new(),
-            n => std::slice::from_raw_parts(INTEGER(sort_order), n).iter().map(|&i| i as usize).collect(),
+            n => slice(INTEGER(sort_order), n).iter().map(|&i| i as usize).collect(),
         };
         let data = Dataset {
             nobs,

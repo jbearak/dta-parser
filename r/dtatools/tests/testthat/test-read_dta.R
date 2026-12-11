@@ -85,3 +85,20 @@ test_that("skip and n_max read a window of rows", {
   expect_error(read_dta(fixtures()[[1]], skip = -1), "skip")
   expect_error(read_dta(fixtures()[[1]], n_max = NA), "n_max")
 })
+
+test_that("rows reordered after reading are not written as sorted", {
+  path <- tempfile(fileext = ".dta")
+  d <- dibble(id = c(1, 2), x = c(10, 20))
+  attr(d, "sort_order") <- "id"
+  save_dta(d, path)
+  d <- read_dta(path)
+  expect_identical(attr(d, "sort_order"), "id")
+  save_dta(d[2:1, ], path)
+  expect_identical(dtaparser::read_meta(path)$sort_order, character())
+})
+
+test_that("col_select cannot rename columns", {
+  path <- tempfile(fileext = ".dta")
+  save_dta(dibble(val = c(1, 2)), path)
+  expect_error(read_dta(path, col_select = c(old = val, new = val)), "rename")
+})

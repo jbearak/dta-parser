@@ -618,7 +618,7 @@ the data has been checked. Two variables of one name are an error
 | `notes` | the dataset's notes |
 | `timestamp` | a `Date`, or text written as given (such as `info.timestamp` of a file read); default now |
 | `characteristics` | as `characteristics()` returns them; those of variables not written, and `_dta` notes (`notes` gives those), are left out |
-| `sortedBy` | names of the variables the data is sorted by; only the leading names among the variables written are kept |
+| `sortedBy` | names of the variables the data is sorted by; only the leading names among the variables written, and that the rows follow, are kept |
 
 Each variable:
 

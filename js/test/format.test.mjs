@@ -167,6 +167,7 @@ test("days and times as R shows Dates and POSIXct; other units by their mask", (
   assert.equal(formatValue(22949, "%tdCCYY-NN-DD"), "2022-10-31");
   assert.equal(formatValue(22949, "%tdMonth_dd,_CCYY"), "2022-10-31");
   assert.equal(formatValue(0, "%d"), "1960-01-01");
+  assert.equal(formatValue(0, "%-d"), "1960-01-01");
   assert.equal(formatValue(22949, "%dD_m_Y"), "2022-10-31");
   assert.equal(formatValue(1000 * (3600 + 61) + 250, "%tc"), "1960-01-01 01:01:01");
   assert.equal(formatValue(1000 * (3600 + 61) + 250, "%tcHH:MM:SS.sss"), "1960-01-01 01:01:01");
