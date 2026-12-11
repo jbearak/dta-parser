@@ -77,6 +77,8 @@ group_columns <- function(...) {
   cols <- list(...)
   if (length(cols) == 1 && is.data.frame(cols[[1]])) cols <- as.list(cols[[1]])
   if (!length(cols)) stop("no columns to group by")
+  # Checked here, as order() would only for columns with rows.
+  if (length(unique(lengths(cols))) > 1) stop("columns to group by must be the same length", call. = FALSE)
   cols
 }
 

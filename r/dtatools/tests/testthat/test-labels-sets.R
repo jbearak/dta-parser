@@ -68,3 +68,11 @@ test_that("tab counts each value, named as Stata writes it", {
   expect_identical(tab(x, missing = TRUE), c(`0` = 1L, `1` = 1L, `2` = 1L, .d = 1L, .g = 1L))
   expect_identical(tab(c("b", "a", "b", "")), c(a = 1L, b = 2L))
 })
+
+test_that("dta_group_id and dta_group_tag refuse columns of different lengths, an empty one first too", {
+  for (f in list(dta_group_id, dta_group_tag)) {
+    expect_error(f(integer(), 1:3), "same length")
+    expect_error(f(1:3, integer()), "same length")
+    expect_identical(f(integer(), character()), integer())
+  }
+})
