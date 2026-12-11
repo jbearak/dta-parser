@@ -540,7 +540,7 @@ test("a column whose length changes during the write is an error, not bytes from
   assert.equal(openDta(writeDta({ variables: [{ name: "a", values: new Float64Array(1000) }, shrinking] })).info.nobs, 1000);
   assert.equal(reads, 1);
   // A resizable buffer shrunk by a later variable's getter, or its own
-  // label's, or the dataset's characteristics: copied before either.
+  // label's, or the dataset's characteristics: an error (ADR 0062).
   for (const where of ["later", "own", "dataset"]) {
     const buffer = new ArrayBuffer(8000, { maxByteLength: 8000 });
     const a = new Float64Array(buffer).fill(5);
@@ -548,9 +548,34 @@ test("a column whose length changes during the write is an error, not bytes from
     const first = where === "own" ? { name: "a", values: a, get label() { return shrink(); } } : { name: "a", values: a };
     const variables = [first, where === "later" ? { name: "b", values: new Float64Array(1000), get label() { return shrink(); } } : { name: "b", values: new Float64Array(1000) }];
     const data = where === "dataset" ? { variables, get characteristics() { return shrink(); } } : { variables };
-    const r = openDta(writeDta(data));
-    assert.equal(r.info.nobs, 1000, where);
-    assert.equal(r.readColumns(["a"])[0].values[999], 5, where);
+    assert.throws(() => writeDta(data), { code: "DTA_INVALID" }, where);
+  }
+  // Grown by the dataset's label, a growable shared buffer too: not a
+  // file of the rows first counted. Detached, though it had none.
+  // The dataset's label or its first note, the last field read.
+  // Not spread into the dataset, which would call the getter there.
+  const dataset = (values, where, change) => {
+    if (where === "label") return { variables: [{ name: "a", values }], get label() { return change(); } };
+    const notes = [];
+    Object.defineProperty(notes, 0, { get() { change(); return "a note"; }, enumerable: true });
+    return { variables: [{ name: "a", values }], notes };
+  };
+  for (const where of ["label", "note"]) {
+    for (const shared of [false, true]) {
+      const buffer = shared ? new SharedArrayBuffer(8, { maxByteLength: 16 }) : new ArrayBuffer(8, { maxByteLength: 16 });
+      const grows = new Float64Array(buffer);
+      const grow = () => { if (shared) buffer.grow(16); else buffer.resize(16); return ""; };
+      assert.throws(() => writeDta(dataset(grows, where, grow)), { code: "DTA_INVALID" }, `${where} ${shared ? "shared" : "resizable"}`);
+    }
+    const empty = new Float64Array(new ArrayBuffer(0));
+    assert.throws(() => writeDta(dataset(empty, where, () => { empty.buffer.transfer(); return ""; })), { code: "DTA_INVALID" }, `${where} detached`);
+  }
+  // The only column, shrunk by the dataset's label: not a file of no rows.
+  for (const left of [0, 1]) {
+    const buffer = new ArrayBuffer(8000, { maxByteLength: 8000 });
+    const only = new Float64Array(buffer).fill(5);
+    const data = { variables: [{ name: "a", values: only }], get label() { buffer.resize(left * 8); return ""; } };
+    assert.throws(() => writeDta(data), { code: "DTA_INVALID" }, `${left} left`);
   }
   // A string column whose array is replaced likewise.
   reads = 0;
@@ -577,13 +602,15 @@ test("a Uint8Array subclass with its own Symbol.toStringTag is still bytes", () 
   assert.deepEqual([...r.readColumns([0])[0].values[0]], [0, 1, 2]);
 });
 
-test("a Float64Array changed by a later getter is written as first read, codes included", { skip: !nanPayloads }, () => {
+test("a Float64Array changed by a later getter is written as changed, codes included", { skip: !nanPayloads }, () => {
+  // Not copied first (ADR 0062): the values are those it holds when the
+  // module copies it, and the missing codes are taken from that copy.
   const x = Float64Array.of(taggedNa("a"), 1);
   const bytes = writeDta({ variables: [{ name: "x", values: x }], get label() { x.set([2, 3]); return "data"; } });
-  assert.deepEqual(openDta(bytes).readRows(0, 2), [[{ missing: ".a" }], [1]]);
+  assert.deepEqual(openDta(bytes).readRows(0, 2), [[2], [3]]);
   const y = Float64Array.of(1, 2);
   const back = writeDta({ variables: [{ name: "y", values: y }], get label() { y[0] = taggedNa("b"); return ""; } });
-  assert.deepEqual(openDta(back).readRows(0, 2), [[1], [2]]);
+  assert.deepEqual(openDta(back).readRows(0, 2), [[{ missing: ".b" }], [2]]);
 });
 
 test("a Float64Array subclass's own length and byteLength do not set how much is copied", () => {
@@ -698,4 +725,82 @@ test("a strL's own iterator does not move bytes onto another row's text", () => 
   values[Symbol.iterator] = function* () { yield this[1]; yield this[0]; };
   const got = openDta(writeDta({ variables: [{ name: "x", type: "strL", values }] })).readRows(0, 2);
   assert.deepEqual(got, [["A"], [Uint8Array.of(66)]]);
+});
+
+test("writeDtaFile writes the bytes writeDta makes, over several of the module's pieces", () => {
+  // The file is written from views of module memory, each reused for the
+  // next piece; a piece is about 8 MB, so 3 million doubles take three.
+  const n = 3_000_000;
+  const x = new Float64Array(n);
+  for (let i = 0; i < n; i++) x[i] = i * 1.5;
+  const data = { variables: [{ name: "x", values: x }, { name: "s", values: Array.from({ length: n }, (_, i) => (i % 7 ? "a" : "bb")) }], timestamp: "01 Jan 2026 00:00" };
+  const path = join(mkdtempSync(join(tmpdir(), "dta-views-")), "out.dta");
+  writeDtaFile(path, data);
+  assert.ok(readFileSync(path).equals(Buffer.from(writeDta(data))));
+});
+
+test("a column resized by a patched built-in after the checks is an error, not a shorter copy", () => {
+  // TextEncoder.encode runs between writeDta's checks and the module's
+  // copy of each column; the copy checks the column's bytes itself.
+  const encode = TextEncoder.prototype.encode;
+  for (const change of ["shrink", "detach"]) {
+    const buffer = new ArrayBuffer(8000, { maxByteLength: 8000 });
+    const values = new Float64Array(buffer).fill(5);
+    let armed = false;
+    TextEncoder.prototype.encode = function (s) {
+      if (armed) {
+        armed = false;
+        if (change === "shrink") buffer.resize(8);
+        else buffer.transfer();
+      }
+      return encode.call(this, s);
+    };
+    try {
+      assert.throws(() => writeDta({ variables: [{ name: "a", values }], get notes() { armed = true; return []; } }), { code: "DTA_INVALID" }, change);
+    } finally {
+      TextEncoder.prototype.encode = encode;
+    }
+  }
+});
+
+test("a column grown by one getter and shrunk back by a later one is an error", () => {
+  const buffer = new ArrayBuffer(8, { maxByteLength: 16 });
+  const values = new Float64Array(buffer);
+  const notes = [];
+  Object.defineProperty(notes, 0, { get() { buffer.resize(8); return "n"; }, enumerable: true });
+  assert.throws(() => writeDta({ variables: [{ name: "a", values }], get label() { buffer.resize(16); return ""; }, notes }), { code: "DTA_INVALID" });
+});
+
+test("a column resized by a patched Uint8Array set during the copy is not seen by the copy", () => {
+  // The copy into module memory uses the set taken as the module loaded,
+  // called without looking up its `call` again.
+  const set = Uint8Array.prototype.set;
+  const call = Function.prototype.call;
+  for (const change of ["shrink", "detach", "call"]) {
+    const buffer = new ArrayBuffer(8000, { maxByteLength: 8000 });
+    const values = new Float64Array(buffer).fill(5);
+    const patched = function (...args) {
+      if (args[0]?.buffer === buffer) {
+        if (change === "shrink") buffer.resize(8);
+        else buffer.transfer();
+      }
+      return set.apply(this, args);
+    };
+    if (change === "call") {
+      // On the captured set itself, then on every function.
+      set.call = (into, ...args) => { buffer.transfer(); return set.apply(into, args); };
+      Function.prototype.call = function (into, ...args) { if (this === set) buffer.transfer(); return this.apply(into, args); };
+    } else {
+      Uint8Array.prototype.set = patched;
+    }
+    try {
+      const r = openDta(writeDta({ variables: [{ name: "a", values }] }));
+      assert.equal(r.info.nobs, 1000, change);
+      assert.equal(r.readColumns([0])[0].values[999], 5, change);
+    } finally {
+      Uint8Array.prototype.set = set;
+      delete set.call;
+      Function.prototype.call = call;
+    }
+  }
 });

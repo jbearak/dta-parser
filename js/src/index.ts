@@ -6,7 +6,7 @@ import type { EncodingName, ReadAt } from "./wasm";
 
 export type { DtaError, EncodingName, ErrorCode, ReadAt };
 
-import { MISSING, MISSING_NAMES, isMissing, missingValue, typedArrayKind, typedBytes, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
+import { MISSING, MISSING_NAMES, isMissing, missingValue, typedArrayKind, typedBytes, typedLength, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
 import { packNumbers, packTexts, wellFormed } from "./shared";
 import { NAN_PAYLOADS, applyCodes, codesOf, missingCode } from "./tagged";
 
@@ -797,6 +797,15 @@ const isText = (x: unknown): x is string | Uint8Array => typeof x === "string" |
  * storage type is an error.
  */
 export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void): void {
+  writeViews(data, (bytes) => sink(bytes.slice()));
+}
+
+/**
+ * `writeDtaTo`, but each piece is a view of module memory that the next
+ * one reuses: for a sink that is done with a piece when it returns, as
+ * writeDtaFile's, which a copy of each made a fifth slower.
+ */
+function writeViews(data: WriteDataset, sink: (bytes: Uint8Array) => void): void {
   // Fields cross into the module separated by NULs, so none may hold one.
   const field = (text: string | undefined, what: string): string => {
     if (text != null && typeof text !== "string") throw dtaError("DTA_INVALID", `${what} must be a string, not ${describeArg(text)}`, undefined, TypeError);
@@ -846,8 +855,13 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     return { variable, name, value };
   });
   warnReserved(variables.map((v) => v.name));
-  const nobs = variables[0]?.values.length ?? 0;
+  // A view's rows as it was made: one whose resizable buffer has since
+  // shrunk shows none, and is then refused below, not written empty.
+  const nobs = variables[0] ? (viewRows.get(variables[0].values as Float64Array)?.rows ?? variables[0].values.length) : 0;
   const parts: wasm.WritePart[] = variables.map((v) => {
+    // Here and again after the notes: a change one getter makes and a
+    // later one undoes is still a change.
+    lengthChecked(v);
     if (v.values.length !== nobs) throw dtaError("DTA_INVALID", `${v.name} has ${v.values.length} values, not ${nobs}`, undefined, RangeError);
     // Read once: a getter could give the check and the file different sets.
     const labelSet = field(v.valueLabels, `the value label set of ${v.name}`);
@@ -953,9 +967,14 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
       ? field(t, "the timestamp")
       : `${pad(dateField(t, "getDate"))} ${MONTHS[dateField(t, "getMonth")]} ${dateField(t, "getFullYear")} ${pad(dateField(t, "getHours"))}:${pad(dateField(t, "getMinutes"))}`;
   const notes = Array.from(snapshot(givenNotes ?? []), (n, i) => (typeof n === "string" ? field(n, "a note") : invalid(`note ${i + 1} must be a string`, n)));
-  // Each piece is a view of module memory that the next one reuses.
-  wasm.write(nobs, parts, [field(dataLabel, "the data label"), stamp, ...notes], (bytes) => sink(bytes.slice()));
+  // After the last of the caller's getters (the notes'): an array grown,
+  // shrunk or detached since its view was made is an error, as the
+  // view's fixed length would hide growth.
+  for (const v of variables) lengthChecked(v);
+  wasm.write(nobs, parts, [field(dataLabel, "the data label"), stamp, ...notes], sink);
 }
+// For node.ts, which loads this bundle at run time: kept off the exports.
+Object.defineProperty(writeDtaTo, Symbol.for("@jbearak/dta-parser/writeViews"), { value: writeViews });
 
 /**
  * On an engine that clears NaN payloads, a NaN that is not a missing
@@ -1056,8 +1075,38 @@ function snapshot<T>(x: readonly T[]): T[] {
  * dictionary's strings looked up. Anything else is left for
  * `asDtaVariable` to refuse.
  */
+/** Each Float64Array view copyValues made: the array given, and its rows then. */
+const viewRows = new WeakMap<Float64Array, { given: Float64Array; rows: number }>();
+
+/** An error if `v`'s Float64Array was grown, shrunk or detached since copyValues made its view. */
+function lengthChecked(v: { name: string; values: unknown }): void {
+  const made = viewRows.get(v.values as Float64Array);
+  if (made && (typedLength(made.given) !== made.rows || !attached(v.values as Float64Array))) {
+    throw dtaError("DTA_INVALID", `${v.name} changed length during the write`, undefined, RangeError);
+  }
+}
+
+/** Whether `x`'s buffer is still attached (a detached one has no bytes to view). */
+function attached(x: Float64Array): boolean {
+  try {
+    typedBytes(x);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function copyValues(x: unknown): unknown {
-  if (isA(x, "Float64Array")) return new Float64Array(typedBytes(x as Float64Array).slice().buffer);
+  // A plain view of the same bytes, by the typed arrays' own getters, so
+  // a subclass's length is not taken for the rows. Not copied: values
+  // the caller changes during the write may be written as changed (ADR
+  // 0062); the module checks the length again as it copies them.
+  if (isA(x, "Float64Array")) {
+    const b = typedBytes(x as Float64Array);
+    const view = new Float64Array(b.buffer, b.byteOffset, b.length / 8);
+    viewRows.set(view, { given: x as Float64Array, rows: view.length });
+    return view;
+  }
   if (Array.isArray(x)) return snapshot(x as readonly unknown[]);
   if (!isObject(x) || typedArrayKind(x) !== undefined) return x;
   const c = x as TableColumn;
