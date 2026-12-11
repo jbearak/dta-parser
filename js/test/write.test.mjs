@@ -531,3 +531,17 @@ test("a column whose length changes during the write is an error, not bytes from
   const s = { name: "s", type: "string", get values() { return ++reads < 5 ? Array(1000).fill("x") : ["x"]; } };
   assert.throws(() => writeDta({ variables: [{ name: "a", values: new Float64Array(1000) }, s] }), { code: "DTA_INVALID" });
 });
+
+test("a string column with value labels is an error, as in R", () => {
+  const data = { variables: [{ name: "s", values: ["1"], valueLabels: "L" }], valueLabels: { L: new Map([[1, "one"]]) } };
+  assert.throws(() => writeDta(data), { code: "DTA_INVALID", message: /only on numbers/ });
+});
+
+test("a Uint8Array subclass with its own Symbol.toStringTag is still bytes", () => {
+  class MyBytes extends Uint8Array {
+    get [Symbol.toStringTag]() { return "MyBytes"; }
+  }
+  const out = writeDta({ variables: [{ name: "b", type: "strL", values: [MyBytes.from([0, 1, 2])] }] });
+  const r = openDta(MyBytes.from(out));
+  assert.deepEqual([...r.readColumns([0])[0].values[0]], [0, 1, 2]);
+});

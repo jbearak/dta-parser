@@ -538,3 +538,32 @@ test_that("a value label set with no name labels no column", {
   expect_null(attr(read_dta(p)$x, "labels"))
   expect_length(read_meta(p)$value_labels, 0)
 })
+
+test_that("labels without names are an error, not an empty set", {
+  p <- tempfile(fileext = ".dta")
+  on.exit(unlink(p))
+  expect_error(save_dta(data.frame(x = structure(1:2, labels = 1:2)), p), "named by their text")
+})
+
+test_that("a date with an empty format is still a date", {
+  p <- tempfile(fileext = ".dta")
+  on.exit(unlink(p))
+  d <- as.Date("1970-01-02")
+  t <- as.POSIXct("1970-01-01 00:00:01", tz = "UTC")
+  save_dta(data.frame(d = structure(d, format = ""), t = structure(t, format = "")), p)
+  back <- read_dta(p)
+  expect_identical(as.Date(back$d), d)
+  expect_equal(as.numeric(back$t), as.numeric(t))
+  expect_s3_class(back$t, "POSIXct")
+})
+
+test_that("columns sharing a set given in another order save", {
+  p <- tempfile(fileext = ".dta")
+  on.exit(unlink(p))
+  a <- structure(c(1, 2), labels = c(A = 1, B = 2), label_set = "L")
+  b <- structure(c(2, 1), labels = c(B = 2, A = 1), label_set = "L")
+  save_dta(data.frame(a = a, b = b), p)
+  expect_identical(read_meta(p)$value_labels$L, c(A = 1, B = 2))
+  b <- structure(c(2, 1), labels = c(B = 2, C = 1), label_set = "L")
+  expect_error(save_dta(data.frame(a = a, b = b), p), "different labels")
+})

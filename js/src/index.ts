@@ -683,7 +683,7 @@ export class DtaReader implements TableReader {
 /** Open a .dta file held in memory. */
 export function openDta(bytes: Uint8Array, options: Options = {}): DtaReader {
   // Any realm's Uint8Array, and Node's Buffer, which is one.
-  if (Object.prototype.toString.call(bytes) !== "[object Uint8Array]") {
+  if (typedArrayKind(bytes) !== "Uint8Array") {
     throw dtaError("DTA_INVALID", `openDta takes a Uint8Array, not ${describeArg(bytes)}`, undefined, TypeError);
   }
   return new DtaReader(
@@ -766,9 +766,12 @@ const storageCode = (type: string | undefined): number | undefined => {
   return Object.hasOwn(STORAGE, name) ? STORAGE[name as keyof typeof STORAGE] : undefined;
 };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** Whether `x` is a `type` (such as Float64Array) of any realm, where instanceof sees only this one's. */
-const isA = (x: unknown, type: string): boolean =>
-  (type === "Map" || ArrayBuffer.isView(x)) && Object.prototype.toString.call(x) === `[object ${type}]`;
+/**
+ * Whether `x` is a typed array of `type` (such as Float64Array) of any
+ * realm, where instanceof sees only this one's, whatever its own
+ * Symbol.toStringTag.
+ */
+const isA = (x: unknown, type: string): boolean => typedArrayKind(x) === type;
 /** Whether `x` is a Map or Set of any realm, whatever its Symbol.toStringTag: by the internal slot the methods check. */
 const isMapOrSet = (x: unknown): boolean => {
   for (const has of [Map.prototype.has, Set.prototype.has]) {
@@ -849,6 +852,8 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
       for (let i = 0; i < v.values.length; i++) {
         if (!isText(v.values[i])) throw dtaError("DTA_INVALID", `${v.name} mixes strings and numbers`, undefined, TypeError);
       }
+      // R reads a string's labels as none, and its save drops them.
+      if (v.valueLabels) throw dtaError("DTA_INVALID", `${v.name} has value labels, which a .dta file holds only on numbers`, undefined, TypeError);
       const values = v.values as readonly (string | Uint8Array)[];
       const strL = v.type === "strL" || values.some(isBytes);
       const binary = strL ? Uint8Array.from(values, (x) => (isBytes(x) ? 1 : 0)) : undefined;
