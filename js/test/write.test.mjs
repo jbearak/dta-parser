@@ -539,11 +539,19 @@ test("a column whose length changes during the write is an error, not bytes from
   const shrinking = { name: "b", type: "double", get values() { return ++reads < 2 ? new Float64Array(1000) : new Float64Array(1); } };
   assert.equal(openDta(writeDta({ variables: [{ name: "a", values: new Float64Array(1000) }, shrinking] })).info.nobs, 1000);
   assert.equal(reads, 1);
-  // A resizable buffer shrunk by a later variable's getter.
-  const buffer = new ArrayBuffer(8000, { maxByteLength: 8000 });
-  const a = new Float64Array(buffer);
-  const b = { name: "b", values: new Float64Array(1000), get label() { buffer.resize(8); return "x"; } };
-  assert.throws(() => writeDta({ variables: [{ name: "a", values: a }, b] }), { code: "DTA_INVALID" });
+  // A resizable buffer shrunk by a later variable's getter, or its own
+  // label's, or the dataset's characteristics: copied before either.
+  for (const where of ["later", "own", "dataset"]) {
+    const buffer = new ArrayBuffer(8000, { maxByteLength: 8000 });
+    const a = new Float64Array(buffer).fill(5);
+    const shrink = () => { buffer.resize(8); return undefined; };
+    const first = where === "own" ? { name: "a", values: a, get label() { return shrink(); } } : { name: "a", values: a };
+    const variables = [first, where === "later" ? { name: "b", values: new Float64Array(1000), get label() { return shrink(); } } : { name: "b", values: new Float64Array(1000) }];
+    const data = where === "dataset" ? { variables, get characteristics() { return shrink(); } } : { variables };
+    const r = openDta(writeDta(data));
+    assert.equal(r.info.nobs, 1000, where);
+    assert.equal(r.readColumns(["a"])[0].values[999], 5, where);
+  }
   // A string column whose array is replaced likewise.
   reads = 0;
   const s = { name: "s", type: "string", get values() { return ++reads < 2 ? Array(1000).fill("x") : ["x"]; } };
@@ -569,13 +577,13 @@ test("a Uint8Array subclass with its own Symbol.toStringTag is still bytes", () 
   assert.deepEqual([...r.readColumns([0])[0].values[0]], [0, 1, 2]);
 });
 
-test("a Float64Array changed by a later getter is written as copied, codes included", { skip: !nanPayloads }, () => {
+test("a Float64Array changed by a later getter is written as first read, codes included", { skip: !nanPayloads }, () => {
   const x = Float64Array.of(taggedNa("a"), 1);
   const bytes = writeDta({ variables: [{ name: "x", values: x }], get label() { x.set([2, 3]); return "data"; } });
-  assert.deepEqual(openDta(bytes).readRows(0, 2), [[2], [3]]);
+  assert.deepEqual(openDta(bytes).readRows(0, 2), [[{ missing: ".a" }], [1]]);
   const y = Float64Array.of(1, 2);
   const back = writeDta({ variables: [{ name: "y", values: y }], get label() { y[0] = taggedNa("b"); return ""; } });
-  assert.deepEqual(openDta(back).readRows(0, 2), [[{ missing: ".b" }], [2]]);
+  assert.deepEqual(openDta(back).readRows(0, 2), [[1], [2]]);
 });
 
 test("a Float64Array subclass's own length and byteLength do not set how much is copied", () => {
@@ -592,7 +600,7 @@ test("a Float64Array subclass's own length and byteLength do not set how much is
       return 1;
     }
   }
-  assert.throws(() => writeDta({ variables: [{ name: "x", values: new Few(64) }] }), (e) => e.code === "DTA_INVALID");
+  assert.equal(openDta(writeDta({ variables: [{ name: "x", values: new Few(64) }] })).info.nobs, 64);
 });
 
 test("a binary strL whose own length is short is written whole", () => {
@@ -649,6 +657,9 @@ test("writeDta reads each variable and value once, before running anything else 
   y = [3, 4];
   Object.defineProperty(y, 0, { get() { x.length = 1; return 3; }, configurable: true });
   assert.throws(() => writeDta({ variables: [{ name: "x", values: x }, { name: "y", values: y }, { name: "z", values: x }] }), (e) => e.code === "DTA_INVALID");
+  // A variable's own label getter shortening its values.
+  x = [1, 2];
+  assert.deepEqual(rows(writeDta({ variables: [{ name: "x", values: x, get label() { x.length = 1; return "l"; } }] })), [1, 2]);
   // A later variable's name getter shortening an earlier column.
   x = [1, 2];
   const got = writeDta({ variables: [{ name: "x", values: x }, { get name() { x.length = 1; return "y"; }, values: [3, 4] }] });

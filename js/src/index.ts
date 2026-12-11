@@ -6,7 +6,7 @@ import type { EncodingName, ReadAt } from "./wasm";
 
 export type { DtaError, EncodingName, ErrorCode, ReadAt };
 
-import { MISSING, MISSING_NAMES, isMissing, missingValue, typedArrayKind, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
+import { MISSING, MISSING_NAMES, isMissing, missingValue, typedArrayKind, typedBytes, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
 import { packNumbers, packTexts, wellFormed } from "./shared";
 import { NAN_PAYLOADS, applyCodes, codesOf, missingCode } from "./tagged";
 
@@ -811,11 +811,10 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
     throw dtaError("DTA_INVALID", `${what}, not ${describeArg(x)}`, undefined, TypeError);
   };
   if (!isObject(data)) invalid("the dataset must be an object", data);
-  // Each variable, and each of its fields and plain-array values, is
-  // read once, here, before anything else the caller gave is read: a
-  // getter can then change nothing already read (the row count, a
-  // column checked, or rows not yet copied). Typed arrays are checked
-  // again when copied into the module (a resizable buffer may shrink).
+  // Each variable's values are copied as soon as they are read, then
+  // its other fields read once, before anything else the caller gave is
+  // read: a getter can then change nothing already read (the row count,
+  // a column checked, or rows not yet copied).
   const given = data.variables;
   if (!Array.isArray(given)) invalid("variables must be an array", given);
   const variables: DtaVariable[] = [];
@@ -823,7 +822,8 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   for (let i = 0, n = given.length; i < n; i++) {
     const v = given[i];
     if (!isObject(v)) invalid(`variable ${i + 1} must be an object`, v);
-    const { name, values, type, format, label, valueLabels } = v;
+    const values = copyValues(v.values) as WriteVariable["values"];
+    const { name, type, format, label, valueLabels } = v;
     if (typeof name !== "string") invalid(`variable ${i + 1}'s name must be a string`, name);
     if (!isObject(values)) invalid(`${name}'s values must be an array or a column`, values);
     variables.push(asDtaVariable({ name, values, type, format, label, valueLabels }));
@@ -1041,6 +1041,36 @@ function snapshot<T>(x: readonly T[]): T[] {
 }
 
 /** `v`, whose fields were read once, with plain-array values copied (see writeDtaTo). */
+/**
+ * A copy of a variable's values, made as they are read (see
+ * writeDtaTo): a Float64Array's bytes by the typed arrays' own getters,
+ * a plain array by `snapshot`, and a column's parts likewise, with a
+ * dictionary's strings looked up. Anything else is left for
+ * `asDtaVariable` to refuse.
+ */
+function copyValues(x: unknown): unknown {
+  if (isA(x, "Float64Array")) return new Float64Array(typedBytes(x as Float64Array).slice().buffer);
+  if (Array.isArray(x)) return snapshot(x as readonly unknown[]);
+  if (!isObject(x) || typedArrayKind(x) !== undefined) return x;
+  const c = x as TableColumn;
+  const kind = c.kind;
+  if (kind === "number") return { kind, values: copyValues(c.values) };
+  if (kind !== "string" && kind !== "dictionary") return { kind };
+  // Parquet's null strings, which a .dta file cannot hold.
+  const missing = c.missing;
+  const nulls = missing != null && (isA(missing, "Uint8Array") ? typedBytes(missing).includes(1) : Array.prototype.includes.call(missing, 1));
+  if (kind === "string") {
+    // A preview's values may be cut short (see PreviewColumn).
+    return { kind, values: copyValues(c.values), nulls, preview: "storedBytes" in c };
+  }
+  const values = copyValues(c.values) as unknown[];
+  const codes = isA(c.codes, "Uint32Array") ? new Uint32Array(typedBytes(c.codes).slice().buffer) : (copyValues(c.codes) as number[]);
+  const strings = new Array<unknown>(codes.length);
+  for (let i = 0; i < codes.length; i++) strings[i] = values[codes[i]];
+  return { kind, values: strings, nulls };
+}
+
+/** `v`, whose values `copyValues` copied, in the terms writeDtaTo packs. */
 function asDtaVariable(v: WriteVariable): DtaVariable {
   const x = v.values;
   const reject = (what: string): never => {
@@ -1049,27 +1079,21 @@ function asDtaVariable(v: WriteVariable): DtaVariable {
   if (isA(x, "BigInt64Array") || isA(x, "BigUint64Array")) return reject("64-bit integers");
   if (isA(x, "Float64Array")) return v as DtaVariable;
   if (Array.isArray(x)) {
-    const values = snapshot(x as readonly unknown[]);
-    if (values.some((e) => typeof e === "bigint")) reject("64-bit integers");
-    return { ...v, values } as DtaVariable;
+    if (x.some((e) => typeof e === "bigint")) reject("64-bit integers");
+    return v as DtaVariable;
   }
-  const c = x as TableColumn;
+  const c = x as unknown as { kind: string; values: DtaVariable["values"]; nulls?: boolean; preview?: boolean };
   switch (c.kind) {
-    case "number": {
-      const values = c.values as unknown;
-      return { ...v, values: Array.isArray(values) ? snapshot(values) : values } as DtaVariable;
-    }
+    case "number":
+      return { ...v, values: c.values };
     // A string column stays one with no rows to show it ("string").
     case "string":
-      if (c.missing?.includes(1)) reject("a missing string");
-      // A preview's values may be cut short (see PreviewColumn).
-      if ("storedBytes" in c) reject("a preview's values, which may be cut short; read the column without maxStringBytes");
-      return { ...v, type: v.type ?? "string", values: snapshot(c.values) };
-    case "dictionary": {
-      if (c.missing?.includes(1)) reject("a missing string");
-      const values = c.values;
-      return { ...v, type: v.type === "categorical" || v.type === undefined ? "string" : v.type, values: Array.from(c.codes, (k) => values[k]) };
-    }
+      if (c.nulls) reject("a missing string");
+      if (c.preview) reject("a preview's values, which may be cut short; read the column without maxStringBytes");
+      return { ...v, type: v.type ?? "string", values: c.values };
+    case "dictionary":
+      if (c.nulls) reject("a missing string");
+      return { ...v, type: v.type === "categorical" || v.type === undefined ? "string" : v.type, values: c.values };
     default:
       return reject("64-bit integers");
   }
