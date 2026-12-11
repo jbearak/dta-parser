@@ -46,9 +46,12 @@ arrays' own getters, so a subclass's `length` or `byteLength` still
 does not set the row count (ADR 0059). Values a getter changes before
 the module copies them are written as changed, with missing codes taken
 from the module's copy, so codes and values agree. A column that
-shrinks is an error: the rows are counted as each view is made, and
-the module checks each length again as it copies it, so it never reads
-past what it was given. (A view of a resizable buffer that shrinks
+changes length is an error: the rows are counted as each view is
+made, the array given is checked against them before the columns are
+packed and again after the caller's last getter (the notes'), and the
+module checks each column's bytes as it copies them, with nothing run
+in between, so it never reads past what it was given, even if a
+patched built-in resizes a buffer in the meantime. (A view of a resizable buffer that shrinks
 below it shows no rows; counted then, the only column would have
 written a file of none.) Plain arrays are
 still copied as they are read (references only).

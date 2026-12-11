@@ -859,6 +859,9 @@ function writeViews(data: WriteDataset, sink: (bytes: Uint8Array) => void): void
   // shrunk shows none, and is then refused below, not written empty.
   const nobs = variables[0] ? (viewRows.get(variables[0].values as Float64Array)?.rows ?? variables[0].values.length) : 0;
   const parts: wasm.WritePart[] = variables.map((v) => {
+    // Here and again after the notes: a change one getter makes and a
+    // later one undoes is still a change.
+    lengthChecked(v);
     if (v.values.length !== nobs) throw dtaError("DTA_INVALID", `${v.name} has ${v.values.length} values, not ${nobs}`, undefined, RangeError);
     // Read once: a getter could give the check and the file different sets.
     const labelSet = field(v.valueLabels, `the value label set of ${v.name}`);
@@ -967,12 +970,7 @@ function writeViews(data: WriteDataset, sink: (bytes: Uint8Array) => void): void
   // After the last of the caller's getters (the notes'): an array grown,
   // shrunk or detached since its view was made is an error, as the
   // view's fixed length would hide growth.
-  for (const v of variables) {
-    const made = viewRows.get(v.values as Float64Array);
-    if (made && (typedLength(made.given) !== made.rows || !attached(v.values as Float64Array))) {
-      throw dtaError("DTA_INVALID", `${v.name} changed length during the write`, undefined, RangeError);
-    }
-  }
+  for (const v of variables) lengthChecked(v);
   wasm.write(nobs, parts, [field(dataLabel, "the data label"), stamp, ...notes], sink);
 }
 // For node.ts, which loads this bundle at run time: kept off the exports.
@@ -1079,6 +1077,14 @@ function snapshot<T>(x: readonly T[]): T[] {
  */
 /** Each Float64Array view copyValues made: the array given, and its rows then. */
 const viewRows = new WeakMap<Float64Array, { given: Float64Array; rows: number }>();
+
+/** An error if `v`'s Float64Array was grown, shrunk or detached since copyValues made its view. */
+function lengthChecked(v: { name: string; values: unknown }): void {
+  const made = viewRows.get(v.values as Float64Array);
+  if (made && (typedLength(made.given) !== made.rows || !attached(v.values as Float64Array))) {
+    throw dtaError("DTA_INVALID", `${v.name} changed length during the write`, undefined, RangeError);
+  }
+}
 
 /** Whether `x`'s buffer is still attached (a detached one has no bytes to view). */
 function attached(x: Float64Array): boolean {

@@ -738,3 +738,35 @@ test("writeDtaFile writes the bytes writeDta makes, over several of the module's
   writeDtaFile(path, data);
   assert.ok(readFileSync(path).equals(Buffer.from(writeDta(data))));
 });
+
+test("a column resized by a patched built-in after the checks is an error, not a shorter copy", () => {
+  // TextEncoder.encode runs between writeDta's checks and the module's
+  // copy of each column; the copy checks the column's bytes itself.
+  const encode = TextEncoder.prototype.encode;
+  for (const change of ["shrink", "detach"]) {
+    const buffer = new ArrayBuffer(8000, { maxByteLength: 8000 });
+    const values = new Float64Array(buffer).fill(5);
+    let armed = false;
+    TextEncoder.prototype.encode = function (s) {
+      if (armed) {
+        armed = false;
+        if (change === "shrink") buffer.resize(8);
+        else buffer.transfer();
+      }
+      return encode.call(this, s);
+    };
+    try {
+      assert.throws(() => writeDta({ variables: [{ name: "a", values }], get notes() { armed = true; return []; } }), { code: "DTA_INVALID" }, change);
+    } finally {
+      TextEncoder.prototype.encode = encode;
+    }
+  }
+});
+
+test("a column grown by one getter and shrunk back by a later one is an error", () => {
+  const buffer = new ArrayBuffer(8, { maxByteLength: 16 });
+  const values = new Float64Array(buffer);
+  const notes = [];
+  Object.defineProperty(notes, 0, { get() { buffer.resize(8); return "n"; }, enumerable: true });
+  assert.throws(() => writeDta({ variables: [{ name: "a", values }], get label() { buffer.resize(16); return ""; }, notes }), { code: "DTA_INVALID" });
+});

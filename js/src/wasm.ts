@@ -222,17 +222,25 @@ function writeParts(nobs: number, parts: WritePart[], info: string[], sink: (byt
   core.exports.dta_write_begin(nobs);
   for (const part of parts) {
     const owned: [number, number][] = [];
-    const own = (data: Uint8Array | Float64Array | Uint32Array) => {
+    // The module reads `nobs` of each from its pointer. writeDta checked
+    // the lengths, but a getter or a resizable buffer may have changed them.
+    const changed = () => dtaError("DTA_INVALID", `a column changed length during the write, from ${nobs} rows`, undefined, RangeError);
+    const own = (data: Uint8Array | Float64Array | Uint32Array, rowBytes?: number) => {
       // One fixed view, so the copy and its free agree on the length even
-      // if a growable shared buffer grows in between.
-      const bytes = typedBytes(data);
+      // if a growable shared buffer grows in between. A column's is
+      // checked here, with nothing run between the view and the copy: a
+      // patched built-in called since the check below could resize it.
+      let bytes: Uint8Array;
+      try {
+        bytes = typedBytes(data);
+      } catch {
+        throw changed();
+      }
+      if (rowBytes !== undefined && bytes.length !== rowBytes) throw changed();
       const ptr = put(bytes);
       owned.push([ptr, bytes.length]);
       return ptr;
     };
-    // The module reads `nobs` of each from its pointer. writeDta checked
-    // the lengths, but a getter or a resizable buffer may have changed them.
-    const changed = () => dtaError("DTA_INVALID", `a column changed length during the write, from ${nobs} rows`, undefined, RangeError);
     const rows: (Float64Array | Uint32Array | Uint8Array)[] = part.kind === "numbers" ? [part.values] : part.kind === "strings" ? [part.ends, part.binary ?? part.ends] : [];
     if (part.kind === "numbers" && typeof part.missing !== "function") rows.push(part.missing);
     if (rows.some((a) => typedLength(a) !== nobs)) throw changed();
@@ -240,7 +248,7 @@ function writeParts(nobs: number, parts: WritePart[], info: string[], sink: (byt
     try {
       if (part.kind === "numbers") {
         const meta = utf8Encoder.encode(part.meta);
-        const values = own(part.values);
+        const values = own(part.values, nobs * 8);
         let missing = part.missing;
         if (typeof missing === "function") {
           // The copy may not be aligned for a Float64Array view.
