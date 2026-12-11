@@ -784,6 +784,10 @@ fn texts_built_to_share_a_hash_are_written_in_linear_time() {
 /// The sort order written for rows of `id` (numbers, with missing codes)
 /// and `s` (strings), given as sorted by `id` then `s`.
 fn written_sort_order(ids: Vec<(f64, u8)>, strings: Vec<&'static str>) -> Vec<usize> {
+    written_sort_order_as(StorageType::Double, ids, strings)
+}
+
+fn written_sort_order_as(storage: StorageType, ids: Vec<(f64, u8)>, strings: Vec<&'static str>) -> Vec<usize> {
     let data = Dataset {
         nobs: ids.len(),
         label: String::new(),
@@ -791,7 +795,7 @@ fn written_sort_order(ids: Vec<(f64, u8)>, strings: Vec<&'static str>) -> Vec<us
         variables: vec![
             WriteVariable {
                 name: "id".into(),
-                storage: StorageType::Double,
+                storage,
                 format: String::new(),
                 label: String::new(),
                 value_labels: String::new(),
@@ -823,6 +827,10 @@ fn the_sort_order_keeps_only_the_keys_the_rows_follow() {
     // Rows reordered after the sort.
     assert_eq!(written_sort_order(vec![(2.0, 0), (1.0, 0)], vec!["a", "b"]), Vec::<usize>::new());
     assert_eq!(written_sort_order(vec![(f64::NAN, 2), (f64::NAN, 1)], vec!["a", "a"]), Vec::<usize>::new());
+    // A float as stored: 1 + 2^-25 rounds to 1, a tie the next key breaks.
+    let ids = vec![(1.0, 0), (1.0 + 2f64.powi(-25), 0)];
+    assert_eq!(written_sort_order_as(StorageType::Float, ids.clone(), vec!["b", "a"]), vec![0]);
+    assert_eq!(written_sort_order(ids, vec!["b", "a"]), vec![0, 1]);
     // Strings by their bytes.
     assert_eq!(written_sort_order(vec![(1.0, 0), (1.0, 0)], vec!["a", "B"]), vec![0]);
     // Rows that straddle two blocks of rows.

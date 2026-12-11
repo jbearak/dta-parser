@@ -160,10 +160,14 @@ pub fn write_with(data: &Dataset, out: impl Write, options: &WriteOptions) -> Re
 /// A sort order kept from a file whose rows were then reordered would
 /// tell readers the data is sorted when it is not, so it ends at the
 /// first key whose order a pair of rows breaks. Numbers come before `.`,
-/// then `.a` to `.z`; strings sort by their bytes.
+/// then `.a` to `.z`, compared as stored (a float rounded); strings sort
+/// by their bytes.
 fn sorted_keys(data: &Dataset) -> usize {
     let keys = &data.sort_order;
     let mut limit = keys.len();
+    if data.nobs < 2 {
+        return limit;
+    }
     let mut values = vec![[0f64; BLOCK]; limit];
     let mut codes = vec![[0u8; BLOCK]; limit];
     // Blocks of rows that overlap by one, so each pair of neighbours
@@ -180,6 +184,9 @@ fn sorted_keys(data: &Dataset) -> usize {
             for j in 0..limit {
                 let order = match &data.variables[keys[j]].values {
                     Values::Numbers(_) => match (codes[j][i - 1], codes[j][i]) {
+                        (0, 0) if data.variables[keys[j]].storage == StorageType::Float => {
+                            (values[j][i - 1] as f32).partial_cmp(&(values[j][i] as f32)).unwrap_or(std::cmp::Ordering::Equal)
+                        }
                         (0, 0) => values[j][i - 1].partial_cmp(&values[j][i]).unwrap_or(std::cmp::Ordering::Equal),
                         (a, b) => a.cmp(&b),
                     },

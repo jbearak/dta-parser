@@ -47,7 +47,10 @@ dta_num <- function(x = double(), labels = NULL, label = NULL, storage = NULL, f
   if (!is.null(labels)) {
     if (is.null(names(labels))) stop("dta_num: labels must be named")
     # A factor's numbers are its levels' positions, not the codes it shows.
-    if (is.factor(labels) || !is.numeric(unclass(labels))) stop("dta_num: labels must be numbers named by their text")
+    # Nor are a Date's days the codes it shows; a dta_num, as c(.d, 1) makes, is numbers.
+    if ((is.object(labels) && !inherits(labels, "dta_num")) || !is.numeric(unclass(labels))) {
+      stop("dta_num: labels must be numbers named by their text")
+    }
     attr(out, "labels") <- stats::setNames(as.double(unclass(labels)), names(labels))
   }
   class(out) <- "dta_num"

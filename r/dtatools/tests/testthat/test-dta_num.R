@@ -102,5 +102,7 @@ test_that("print() lists a dta_num's labels after its values", {
 test_that("labels that are not numbers are refused", {
   expect_error(dta_num(c(10, 20), labels = stats::setNames(factor(c("10", "20")), c("ten", "twenty"))), "numbers")
   expect_error(dta_num(1, labels = c(one = "1")), "numbers")
+  expect_error(dta_num(1, labels = c(day = as.Date("1970-01-02"))), "numbers")
+  expect_identical(attr(dta_num(1, labels = c(.d, 1) |> stats::setNames(c("dk", "one"))), "labels")[["one"]], 1)
   expect_identical(attr(dta_num(1, labels = c(one = 1L)), "labels"), c(one = 1))
 })
