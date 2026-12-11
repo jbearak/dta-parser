@@ -6,17 +6,26 @@ import { MISSING_NAMES, type Missing } from "./values";
 
 const encoder = new TextEncoder();
 
+/** False for a string holding half a UTF-16 surrogate pair, which UTF-8 cannot hold. */
+export function wellFormed(s: string): boolean {
+  return (s as string & { isWellFormed(): boolean }).isWellFormed();
+}
+
 /**
  * UTF-8 bytes of `texts` (a Uint8Array as it is), end to end, with each
  * one's end offset. Encoded straight into one buffer, grown as needed: an
  * array per string cost about 100 bytes each, gigabytes for 10M strings.
  */
-export function packTexts(texts: readonly (string | Uint8Array)[]): { bytes: Uint8Array; ends: Uint32Array } {
-  return packTextsBy(texts.length, (i) => texts[i]);
+export function packTexts(texts: readonly (string | Uint8Array)[], what: string): { bytes: Uint8Array; ends: Uint32Array } {
+  return packTextsBy(texts.length, (i) => texts[i], what);
 }
 
-/** `packTexts` of the `n` values `get` gives, so a caller need not copy a column into an array first. */
-export function packTextsBy(n: number, get: (i: number) => string | Uint8Array): { bytes: Uint8Array; ends: Uint32Array } {
+/**
+ * `packTexts` of the `n` values `get` gives, so a caller need not copy a
+ * column into an array first. A string with half a UTF-16 surrogate pair
+ * is an error: the encoder would write it as U+FFFD.
+ */
+export function packTextsBy(n: number, get: (i: number) => string | Uint8Array, what: string): { bytes: Uint8Array; ends: Uint32Array } {
   let size = 64;
   let strings = true;
   for (let i = 0; i < n; i++) {
@@ -50,6 +59,7 @@ export function packTextsBy(n: number, get: (i: number) => string | Uint8Array):
         }
         if (j === len) at += len;
         else {
+          if (!wellFormed(t)) throw dtaError("DTA_INVALID", `${what} holds half a UTF-16 surrogate pair in row ${i + 1}`, undefined, TypeError);
           // A UTF-16 unit is at most 3 bytes of UTF-8.
           room(3 * len);
           at += encoder.encodeInto(t, bytes.subarray(at)).written;

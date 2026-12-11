@@ -515,6 +515,17 @@ test_that("a format that is not one string is refused, not written as none", {
   expect_error(save_dta(d, p), "format must be one string")
 })
 
+test_that("two paths are refused, not one written and both returned", {
+  d <- tempfile()
+  dir.create(d)
+  on.exit(unlink(d, recursive = TRUE))
+  paths <- file.path(d, c("a.dta", "b.dta"))
+  expect_error(save_dta(data.frame(x = 1), paths), "file must be one string")
+  expect_identical(list.files(d), character())
+  save_dta(data.frame(x = 1), paths[[1]])
+  expect_error(read_dta(paths[c(1, 1)]), "file must be one string")
+})
+
 test_that("an empty label set saves", {
   p <- tempfile(fileext = ".dta")
   on.exit(unlink(p))

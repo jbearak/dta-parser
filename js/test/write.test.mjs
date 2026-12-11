@@ -469,6 +469,20 @@ test("a path with half a surrogate pair is refused, not taken as U+FFFD", () => 
   assert.deepEqual(readdirSync(dir), ["a�.dta"]);
 });
 
+test("text with half a surrogate pair is refused, not written as U+FFFD", () => {
+  const x = { name: "x", values: [1] };
+  const bad = (e) => e.code === "DTA_INVALID" && /surrogate/.test(e.message);
+  assert.throws(() => writeDta({ label: "L\uD800", variables: [x] }), bad);
+  assert.throws(() => writeDta({ notes: ["n\uDC00"], variables: [x] }), bad);
+  assert.throws(() => writeDta({ variables: [{ name: "x", label: "v\uD800", values: [1] }] }), bad);
+  assert.throws(() => writeDta({ variables: [{ name: "s", values: ["ok", "\uD800"] }] }), /row 2/);
+  assert.throws(() => writeDta({ variables: [{ name: "s", values: ["é".repeat(40), "\uDC00".repeat(40)] }] }), bad);
+  assert.throws(() => writeDta({ variables: [{ name: "x", values: [1], valueLabels: "s" }], valueLabels: { s: new Map([[1, "x\uD800"]]) } }), bad);
+  // A whole pair is fine.
+  const bytes = writeDta({ variables: [{ name: "s", values: ["\uD83D\uDE00"] }] });
+  assert.deepEqual(openDta(bytes).readRows(0, 1), [["\u{1F600}"]]);
+});
+
 test("valueLabels as a Map or an array is refused, not written as no sets or numbered ones", () => {
   const data = { variables: [{ name: "x", values: [17], valueLabels: "status" }], valueLabels: new Map([["status", new Map([[17, "seventeen"]])]]) };
   assert.throws(() => writeDta(data), (e) => e.code === "DTA_INVALID");
