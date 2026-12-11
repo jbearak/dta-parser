@@ -293,6 +293,8 @@ warn_lost <- function(cols) {
 labelled_factor <- function(x, integer, shared = NULL, set = "") {
   labels <- attr(x, "labels", exact = TRUE)
   labels <- labels[!is.na(labels)]
+  # A code labelled twice takes its first label, as val_label() gives.
+  labels <- labels[!duplicated(unname(labels))]
   seen <- as.double(unique(x[!is.na(x)]))
   # Columns of one set whose values all have labels share one set of
   # levels, made once: made per column, they cost columns times labels.

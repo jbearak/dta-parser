@@ -320,3 +320,82 @@ fn a_sort_key_named_again_ends_the_sort_list() {
     let r = Reader::open(Bytes(b114), Options::default()).unwrap();
     assert_eq!(r.metadata().sort_order, vec![0]);
 }
+
+#[test]
+fn a_value_label_without_its_nul_is_an_error() {
+    // `Yes\0No\0` with the last NUL damaged read as "No!".
+    let mut data = empty_dataset();
+    data.value_labels = vec![ValueLabelSet {
+        name: "yn".into(),
+        labels: vec![
+            ValueLabel { value: 1.0, missing: 0, text: "Yes".into() },
+            ValueLabel { value: 2.0, missing: 0, text: "No".into() },
+        ],
+    }];
+    let bytes = written(&data);
+    let at = find(&bytes, b"Yes\0No\0") + 6;
+    let mut damaged = bytes.clone();
+    damaged[at] = b'!';
+    for (file, ok) in [(bytes, true), (damaged, false)] {
+        let mut r = Reader::open(Bytes(file), Options::default()).unwrap();
+        assert_eq!(r.value_labels().is_ok(), ok);
+    }
+}
+
+#[test]
+fn a_last_characteristic_record_with_a_body_is_an_error() {
+    // Before 117 the record of type 0 ends the characteristics. Its
+    // length was not read, so a body there was read as the first row.
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../compat/fixtures/haven_114.dta");
+    let fixture = std::fs::read(path).unwrap();
+    let nvar = u16::from_le_bytes([fixture[4], fixture[5]]) as usize;
+    assert_eq!((fixture[0], fixture[1]), (114, 2), "a little-endian 114 file");
+    let at = 109 + nvar * (1 + 33 + 49 + 33 + 81) + 2 * (nvar + 1);
+    assert_eq!(&fixture[at..at + 5], &[0, 0, 0, 0, 0], "the last record, with no body");
+    let bytes = [&fixture[..at], &[0, 4, 0, 0, 0, 99, 0, 0, 0], &fixture[at + 5..]].concat();
+    assert!(Reader::open(Bytes(fixture), Options::default()).is_ok());
+    assert!(Reader::open(Bytes(bytes), Options::default()).is_err());
+}
+
+/// haven 2.5.5 wrote `tests/data/haven_119_rows.dta` from data made here:
+/// `txt <- sprintf("r%d", 1:300); txt[1] <- strrep("x", 2046)`, then
+/// `haven::write_dta(data.frame(txt = txt), path, version = 15)`, and
+/// read it back as `txt`. Its strL cells split 2 and 6, as in 118; row
+/// 256's cell, read 3 and 5, is row 1's, so it gave row 1's text.
+#[test]
+fn haven_119_cells_split_as_118_read_every_row() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/haven_119_rows.dta");
+    let bytes = std::fs::read(path).unwrap();
+    let expect = |i: usize| if i == 0 { "x".repeat(2046) } else { format!("r{}", i + 1) };
+    let mut r = Reader::open(Bytes(bytes.clone()), Options::default()).unwrap();
+    let col = &r.read(&[0], 0, 300).unwrap()[0];
+    for i in 0..300 {
+        assert_eq!(col.bytes(i), expect(i).as_bytes(), "row {i}");
+    }
+    // A read that starts past the first 255 rows chooses the same way.
+    let mut r = Reader::open(Bytes(bytes), Options::default()).unwrap();
+    let col = &r.read(&[0], 255, 1).unwrap()[0];
+    assert_eq!(col.bytes(0), b"r256");
+}
+
+#[test]
+fn a_119_cell_read_3_and_5_is_not_retried_2_and_6() {
+    // pandas splits 3 and 5. A damaged cell that names row 1's strL only
+    // when split 2 and 6 gave row 1's text; the split is the file's.
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../compat/fixtures/pandas_119_le.dta");
+    let bytes = std::fs::read(path).unwrap();
+    let r = Reader::open(Bytes(bytes.clone()), Options::default()).unwrap();
+    let meta = r.metadata();
+    assert_eq!(meta.variables[7].storage, StorageType::StrL);
+    let row_len: usize = meta.variables.iter().map(|v| v.storage.width()).sum();
+    let at = find(&bytes, b"<data>") + 6 + 36;
+    let first: [u8; 8] = bytes[at..at + 8].try_into().unwrap();
+    assert!(first[3] != 0 && first[4..] == [0; 4], "row 1's cell names a small observation: {first:?}");
+    let mut damaged = bytes.clone();
+    let cell = &mut damaged[at + row_len..at + row_len + 8];
+    cell.copy_from_slice(&[first[0], first[1], first[3], 0, 0, 0, 0, 0]);
+    let mut r = Reader::open(Bytes(bytes), Options::default()).unwrap();
+    assert!(r.read(&[7], 0, 2).is_ok());
+    let mut r = Reader::open(Bytes(damaged), Options::default()).unwrap();
+    assert!(r.read(&[7], 0, 2).is_err());
+}

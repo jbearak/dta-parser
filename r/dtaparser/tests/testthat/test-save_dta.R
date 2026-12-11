@@ -505,3 +505,19 @@ test_that("notes are note1, note2, ... of any length; note01 stays a characteris
   back <- read_dta(path)
   expect_identical(attr(back, "notes"), c("first", "long"))
 })
+
+test_that("a format that is not one string is refused, not written as none", {
+  p <- tempfile(fileext = ".dta")
+  on.exit(unlink(p))
+  d <- data.frame(x = structure(as.Date("1970-01-01"), format = NA_character_))
+  expect_error(save_dta(d, p), "format must be one string")
+  d <- data.frame(x = structure(1, format = c("%9.0g", "%9.1f")))
+  expect_error(save_dta(d, p), "format must be one string")
+})
+
+test_that("an empty label set saves", {
+  p <- tempfile(fileext = ".dta")
+  on.exit(unlink(p))
+  save_dta(data.frame(x = with_labels(1:2, numeric())), p)
+  expect_identical(as.numeric(read_dta(p)$x), c(1, 2))
+})

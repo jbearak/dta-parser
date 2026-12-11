@@ -1,7 +1,7 @@
 // Display formats: render a cell as its variable's %-format says.
 
 import { missingCode } from "./tagged";
-import { missingValue, type Cell, type Missing, type ValueLabels } from "./values";
+import { missingValue, typedArrayKind, type Cell, type Missing, type ValueLabels } from "./values";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAY_MS = 86_400_000;
@@ -66,7 +66,10 @@ export function formatValue(cell: Cell, format: string, labels?: ValueLabels): s
     }
   }
   if (typeof cell === "string") return cell;
-  if (cell instanceof Uint8Array) return `<${cell.length} bytes>`;
+  // Bytes of any realm, where instanceof sees only this one's.
+  if (typedArrayKind(cell) === "Uint8Array") {
+    return `<${(cell as Uint8Array).length} bytes>`;
+  }
   // null, undefined or another object a caller passed as a cell: shown
   // as missing, since formatValue never throws.
   if (typeof cell !== "number") {

@@ -209,6 +209,13 @@ static const char *string_arg(SEXP x, const char *what) {
   return Rf_translateCharUTF8(STRING_ELT(x, 0));
 }
 
+// An encoding is one name: the rest of a longer vector would be ignored.
+static const char *encoding_arg(SEXP x) {
+  if (Rf_isNull(x)) return NULL;
+  if (!Rf_isString(x) || XLENGTH(x) != 1) Rf_error("encoding must be one string");
+  return string_arg(x, "encoding");
+}
+
 // A path as the file system takes it: native bytes on Unix, where a
 // conversion to UTF-8 would name another file (lib.rs, c_path); UTF-8 on
 // Windows, where Rust converts it to UTF-16.
@@ -243,7 +250,7 @@ static SEXP finish(int status, SEXP holder, const char *err) {
 // dtatools' callables; their errors leave by R's jumps through C frames.
 static SEXP meta(SEXP path, SEXP encoding) {
   const char *p = path_arg(path);
-  const char *enc = Rf_isNull(encoding) ? NULL : string_arg(encoding, "encoding");
+  const char *enc = encoding_arg(encoding);
   SEXP holder = PROTECT(Rf_allocVector(VECSXP, 1));
   char err[1024] = "";
   return finish(dtaparser_meta(p, enc, holder, err, sizeof err), holder, err);
@@ -253,7 +260,7 @@ static SEXP meta(SEXP path, SEXP encoding) {
 // converted (Mode in lib.rs).
 static SEXP read(SEXP path, SEXP cols, SEXP skip, SEXP n_max, SEXP encoding, SEXP mode) {
   const char *p = path_arg(path);
-  const char *enc = Rf_isNull(encoding) ? NULL : string_arg(encoding, "encoding");
+  const char *enc = encoding_arg(encoding);
   if (TYPEOF(cols) != INTSXP) Rf_error("column indices must be integers");
   double s = Rf_asReal(skip), n = Rf_asReal(n_max);
   if (ISNAN(s) || s < 0 || ISNAN(n) || n < 0) Rf_error("skip and n_max must be numbers >= 0");

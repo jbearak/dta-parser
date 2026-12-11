@@ -55,3 +55,14 @@ test("rows that are not a list, and an unknown strings option, are DTA_INVALID",
   assert.throws(() => r.readColumns(null), (e) => e.code === "DTA_INVALID");
   assert.throws(() => r.readRowsAt([0], 5), (e) => e.code === "DTA_INVALID");
 });
+
+test("a DataView of any realm is refused, not read as no rows", () => {
+  const r = openDta(bytes);
+  const other = require("node:vm").runInNewContext("new DataView(new ArrayBuffer(8))");
+  const tagged = new DataView(new ArrayBuffer(8));
+  Object.defineProperty(tagged, Symbol.toStringTag, { value: "Float64Array" });
+  for (const view of [new DataView(new ArrayBuffer(8)), other, tagged]) {
+    assert.throws(() => r.readRowsAt(view), (e) => e.code === "DTA_INVALID");
+  }
+  r.close();
+});

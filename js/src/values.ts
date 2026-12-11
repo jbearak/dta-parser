@@ -77,3 +77,12 @@ export type Cell = number | string | Uint8Array | Missing;
 
 /** Value label set: maps a value, or a missing value, to its text. */
 export type ValueLabels = Map<number | Missing, string>;
+
+const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)!.get!;
+/**
+ * A typed array's kind ("Uint8Array" and so on) in any realm, or
+ * undefined for anything else, a DataView included. Taken from the
+ * typed arrays' own getter, which a subclass's Symbol.toStringTag does
+ * not change.
+ */
+export const typedArrayKind = (x: unknown): string | undefined => typedArrayTag.call(x) as string | undefined;

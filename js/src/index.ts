@@ -6,7 +6,7 @@ import type { EncodingName, ReadAt } from "./wasm";
 
 export type { DtaError, EncodingName, ErrorCode, ReadAt };
 
-import { MISSING, MISSING_NAMES, isMissing, missingValue, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
+import { MISSING, MISSING_NAMES, isMissing, missingValue, typedArrayKind, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
 import { packNumbers, packTexts } from "./shared";
 import { NAN_PAYLOADS, applyCodes, codesOf } from "./tagged";
 
@@ -641,7 +641,7 @@ export class DtaReader implements TableReader {
    */
   readRowsAt(rows: readonly number[], columns?: readonly (number | string)[]): Cell[][] {
     // Float64Array.from(5) is empty, so a number was read as no rows.
-    if (!Array.isArray(rows) && !(ArrayBuffer.isView(rows) && !(rows instanceof DataView))) {
+    if (!Array.isArray(rows) && typedArrayKind(rows) === undefined) {
       throw dtaError("DTA_INVALID", `rows must be an array of row numbers, not ${describeArg(rows)}`, undefined, TypeError);
     }
     const indices = columnIndices(columns ?? this.variables.map((_, i) => i), (c) => this.index(c));
@@ -769,6 +769,18 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 /** Whether `x` is a `type` (such as Float64Array) of any realm, where instanceof sees only this one's. */
 const isA = (x: unknown, type: string): boolean =>
   (type === "Map" || ArrayBuffer.isView(x)) && Object.prototype.toString.call(x) === `[object ${type}]`;
+/** Whether `x` is a Map or Set of any realm, whatever its Symbol.toStringTag: by the internal slot the methods check. */
+const isMapOrSet = (x: unknown): boolean => {
+  for (const has of [Map.prototype.has, Set.prototype.has]) {
+    try {
+      has.call(x, undefined);
+      return true;
+    } catch {
+      // Not this kind.
+    }
+  }
+  return false;
+};
 const isBytes = (x: unknown): x is Uint8Array => isA(x, "Uint8Array");
 const isText = (x: unknown): x is string | Uint8Array => typeof x === "string" || isBytes(x);
 
@@ -795,9 +807,9 @@ export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void
   for (const key of ["notes", "characteristics", "sortedBy"] as const) {
     if (data[key] != null && !Array.isArray(data[key])) invalid(`${key} must be an array`, data[key]);
   }
-  // A Map of Maps has no entries as an object, so its sets were dropped;
-  // an array's were named by their positions.
-  if (data.valueLabels != null && (!isObject(data.valueLabels) || isA(data.valueLabels, "Map") || Array.isArray(data.valueLabels))) {
+  // A Map or Set of Maps has no entries as an object, so its sets were
+  // dropped; an array's were named by their positions.
+  if (data.valueLabels != null && (!isObject(data.valueLabels) || isMapOrSet(data.valueLabels) || Array.isArray(data.valueLabels))) {
     invalid("valueLabels must be an object of Maps", data.valueLabels);
   }
   // Index loops, not forEach, which skips an array's holes.

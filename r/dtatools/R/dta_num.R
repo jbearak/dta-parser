@@ -244,7 +244,7 @@ format.dta_num <- function(x, ...) {
 #' @export
 print.dta_num <- function(x, ...) {
   label <- attr(x, "label", exact = TRUE)
-  if (!is.null(label)) cat("<", label, ">\n", sep = "")
+  if (!is.null(label)) cat("<", printable(label), ">\n", sep = "")
   print(format(x), quote = FALSE)
   labels <- attr(x, "labels", exact = TRUE)
   if (length(labels)) {
@@ -264,7 +264,7 @@ pillar_shaft.dta_num <- function(x, ...) {
   if (!length(labels)) return(NextMethod())
   codes <- trimws(format(x))
   codes <- formatC(codes, width = max(0L, nchar(codes)))
-  text <- val_label(x)
+  text <- printable(val_label(x))
   shown <- ifelse(is.na(text), "", pillar::style_subtle(paste0(" [", text, "]")))
   pillar::new_pillar_shaft_simple(paste0(codes, shown), align = "left",
                                   min_width = max(0L, nchar(codes)) + if (any(!is.na(text))) 4L else 0L)
