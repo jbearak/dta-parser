@@ -190,7 +190,9 @@ const utf8Encoder = new TextEncoder();
 
 /** One column or label set to write, already in the module's terms. */
 export type WritePart =
-  | { kind: "numbers"; meta: string; storage: number; values: Float64Array; missing: Uint8Array }
+  // `missing` as a function is called just before `values` is copied, so
+  // the codes come from the same values as the copy.
+  | { kind: "numbers"; meta: string; storage: number; values: Float64Array; missing: Uint8Array | (() => Uint8Array) }
   // `binary` makes the column strL: 1 where a value is binary bytes.
   | { kind: "strings"; meta: string; bytes: Uint8Array; ends: Uint32Array; binary?: Uint8Array }
   | { kind: "labels"; name: string; values: Float64Array; missing: Uint8Array; texts: Uint8Array; ends: Uint32Array }
@@ -226,13 +228,14 @@ function writeParts(nobs: number, parts: WritePart[], info: string[], sink: (byt
     };
     // The module reads `nobs` of each from its pointer. writeDta checked
     // the lengths, but a getter or a resizable buffer may have changed them.
-    const rows = part.kind === "numbers" ? [part.values, part.missing] : part.kind === "strings" ? [part.ends, part.binary ?? part.ends] : [];
+    const missing = part.kind === "numbers" ? (typeof part.missing === "function" ? part.missing() : part.missing) : undefined;
+    const rows = part.kind === "numbers" ? [part.values, missing!] : part.kind === "strings" ? [part.ends, part.binary ?? part.ends] : [];
     if (rows.some((a) => a.length !== nobs)) throw dtaError("DTA_INVALID", `a column changed length during the write, from ${nobs} rows`, undefined, RangeError);
     let ok: number;
     try {
       if (part.kind === "numbers") {
         const meta = utf8Encoder.encode(part.meta);
-        ok = core.exports.dta_write_numbers(own(meta), meta.length, part.storage, own(part.values), own(part.missing));
+        ok = core.exports.dta_write_numbers(own(meta), meta.length, part.storage, own(part.values), own(missing!));
       } else if (part.kind === "strings") {
         const meta = utf8Encoder.encode(part.meta);
         const binary = part.binary ? own(part.binary) : 0;

@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 
 import { nanPayloads } from "./engine.mjs";
 const require = createRequire(import.meta.url);
-const { openDta, writeDta, writeDtaTo, MISSING, missingCodes } = require("../dist/index.js");
+const { openDta, writeDta, writeDtaTo, MISSING, missingCodes, taggedNa } = require("../dist/index.js");
 const { writeDtaFile, openDtaFile } = require("../dist/node.js");
 
 const compat = new URL("../../compat/", import.meta.url);
@@ -548,4 +548,13 @@ test("a Uint8Array subclass with its own Symbol.toStringTag is still bytes", () 
   const out = writeDta({ variables: [{ name: "b", type: "strL", values: [MyBytes.from([0, 1, 2])] }] });
   const r = openDta(MyBytes.from(out));
   assert.deepEqual([...r.readColumns([0])[0].values[0]], [0, 1, 2]);
+});
+
+test("a Float64Array changed by a later getter is written as copied, codes included", { skip: !nanPayloads }, () => {
+  const x = Float64Array.of(taggedNa("a"), 1);
+  const bytes = writeDta({ variables: [{ name: "x", values: x }], get label() { x.set([2, 3]); return "data"; } });
+  assert.deepEqual(openDta(bytes).readRows(0, 2), [[2], [3]]);
+  const y = Float64Array.of(1, 2);
+  const back = writeDta({ variables: [{ name: "y", values: y }], get label() { y[0] = taggedNa("b"); return ""; } });
+  assert.deepEqual(openDta(back).readRows(0, 2), [[{ missing: ".b" }], [2]]);
 });
