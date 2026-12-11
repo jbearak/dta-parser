@@ -189,7 +189,7 @@ format.dtaparser_labelled <- function(x, ...) {
   codes <- vctrs::vec_data(x)
   tags <- na_tag(as.double(codes))
   shown <- ifelse(is.na(codes), ifelse(is.na(tags), "NA", paste0("NA(", tags, ")")), as.character(codes))
-  text <- val_label(x)
+  text <- printable(val_label(x))
   ifelse(is.na(text), shown, paste0(shown, " [", text, "]"))
 }
 

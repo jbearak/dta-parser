@@ -106,3 +106,12 @@ test_that("labels that are not numbers are refused", {
   expect_identical(attr(dta_num(1, labels = c(.d, 1) |> stats::setNames(c("dk", "one"))), "labels")[["one"]], 1)
   expect_identical(attr(dta_num(1, labels = c(one = 1L)), "labels"), c(one = 1))
 })
+
+test_that("printing shows control characters in labels as escapes", {
+  y <- dta_num(c(1, 2), labels = c(`Yes\033[2J` = 1, `café \\ ok` = 2), label = "Age\033]0;t\007")
+  out <- paste(capture.output(print(y), print(tibble::tibble(y = y))), collapse = " ")
+  expect_false(grepl("[\001-\037]", out, useBytes = TRUE))
+  expect_match(out, "<Age\\u001b]0;t\\u0007>", fixed = TRUE)
+  expect_match(out, "Yes\\u001b[2J", fixed = TRUE)
+  expect_match(out, "café \\ ok", fixed = TRUE)
+})

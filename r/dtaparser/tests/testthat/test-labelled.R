@@ -81,7 +81,7 @@ test_that("format and printing show codes and labels", {
   expect_identical(as_user(format(x), x = x), c("1 [Yes]", "0 [No]", "NA(r) [Refused]", "1 [Yes]", "NA", "2"))
   expect_identical(vctrs::vec_ptype_abbr(x), "dbl+lbl")
   expect_identical(vctrs::vec_ptype_abbr(with_labels(1L, c(A = 1))), "int+lbl")
-  expect_match(paste(utils::capture.output(print(tibble::tibble(x = x))), collapse = "\n"), "NA(r) [Refused]", fixed = TRUE)
+  expect_match(paste(utils::capture.output(print(tibble::tibble(x = x))), collapse = " "), "NA(r) [Refused]", fixed = TRUE)
 })
 
 test_that("svymean averages codes, and factor() gives the shares", {
@@ -320,4 +320,11 @@ test_that("-0 and 0 are one code to label", {
   # the writer refused the pair.
   expect_error(with_labels(c(-0, 0), c(negative = -0, positive = 0)), "more than once")
   expect_identical(val_label(with_labels(-0, c(zero = 0))), "zero")
+})
+
+test_that("format shows control characters in labels as escapes", {
+  x <- with_labels(c(1, 2), c(`Yes\033[2J` = 1, `café \\ ok` = 2))
+  expect_identical(format(x), c("1 [Yes\\u001b[2J]", "2 [café \\ ok]"))
+  out <- paste(capture.output(print(tibble::tibble(x = x))), collapse = " ")
+  expect_false(grepl("[\001-\037]", out, useBytes = TRUE))
 })
