@@ -65,7 +65,9 @@ loses its marker.
 Strings are written as UTF-8: those marked latin1 are converted (see
 \code{\link[=enc2utf8]{enc2utf8()}}).
 
-Other classes, such as \code{POSIXlt}, \code{difftime} or lists, are an error.
+Other classes, such as \code{POSIXlt}, \code{difftime} or lists, are an error,
+except numeric ones such as \code{units} or \code{ts}: their numbers are written
+and the class is dropped.
 
 \strong{Names.} A column named with a word Stata reserves (\verb{_all}, \verb{_b},
 \code{byte}, \verb{_coef}, \verb{_cons}, \code{double}, \code{float}, \code{if}, \verb{in}, \code{int},

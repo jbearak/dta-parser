@@ -343,6 +343,25 @@ fn a_value_label_without_its_nul_is_an_error() {
 }
 
 #[test]
+fn a_value_label_set_with_no_name_labels_no_variable() {
+    // A variable with no value labels names the set "": a set named ""
+    // labelled every such variable.
+    let mut data = empty_dataset();
+    data.value_labels = vec![
+        ValueLabelSet { name: "y".into(), labels: vec![ValueLabel { value: 1.0, missing: 0, text: "One".into() }] },
+        ValueLabelSet { name: "z".into(), labels: vec![ValueLabel { value: 2.0, missing: 0, text: "Two".into() }] },
+    ];
+    let mut bytes = written(&data);
+    // Release 118: <lbl>, then the table's length (4) and its name.
+    let at = find(&bytes, b"<lbl>") + 5 + 4;
+    assert_eq!(&bytes[at..at + 2], b"y\0");
+    bytes[at] = 0;
+    let mut r = Reader::open(Bytes(bytes), Options::default()).unwrap();
+    let names: Vec<String> = r.value_labels().unwrap().into_iter().map(|s| s.name).collect();
+    assert_eq!(names, ["z"]);
+}
+
+#[test]
 fn a_last_characteristic_record_with_a_body_is_an_error() {
     // Before 117 the record of type 0 ends the characteristics. Its
     // length was not read, so a body there was read as the first row.

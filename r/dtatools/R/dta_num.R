@@ -218,10 +218,14 @@ c.dta_num <- function(..., recursive = FALSE, use.names = TRUE) {
 }
 
 #' @export
-duplicated.dta_num <- function(x, incomparables = FALSE, ...) duplicated(dta_keys(x))
+duplicated.dta_num <- function(x, incomparables = FALSE, ...) {
+  # fromLast and incomparables were ignored.
+  if (!isFALSE(incomparables)) incomparables <- dta_keys(incomparables)
+  duplicated(dta_keys(x), incomparables = incomparables, ...)
+}
 
 #' @export
-unique.dta_num <- function(x, incomparables = FALSE, ...) x[!duplicated(dta_keys(x))]
+unique.dta_num <- function(x, incomparables = FALSE, ...) x[!duplicated.dta_num(x, incomparables, ...)]
 
 #' @export
 mtfrm.dta_num <- function(x) dta_keys(x, keep_na = TRUE)

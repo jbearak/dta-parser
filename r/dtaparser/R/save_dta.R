@@ -47,7 +47,9 @@
 #' Strings are written as UTF-8: those marked latin1 are converted (see
 #' [enc2utf8()]).
 #'
-#' Other classes, such as `POSIXlt`, `difftime` or lists, are an error.
+#' Other classes, such as `POSIXlt`, `difftime` or lists, are an error,
+#' except numeric ones such as `units` or `ts`: their numbers are written
+#' and the class is dropped.
 #'
 #' **Names.** A column named with a word Stata reserves (`_all`, `_b`,
 #' `byte`, `_coef`, `_cons`, `double`, `float`, `if`, `in`, `int`,
@@ -109,7 +111,9 @@ save_dta <- function(data, file) {
     c <- cols[[k]]
     key <- label_sets[[k]]
     if (!nzchar(key)) next
-    entry <- list(name = key, codes = as.double(unclass(c$labels)), texts = enc2utf8(as.character(names(c$labels))))
+    # Sets that differ only in order are one set.
+    labels <- in_code_order(c$labels)
+    entry <- list(name = key, codes = as.double(unclass(labels)), texts = enc2utf8(as.character(names(labels))))
     # identical() takes every NA as one, so .a and .b are compared by tag.
     tag <- na_tag(unname(entry$codes))
     if (!is.null(sets[[key]]) && !(identical(sets[[key]], entry) && identical(tags[[key]], tag))) {
@@ -177,6 +181,8 @@ written_column <- function(x, name) {
   if (!is.null(format) && (!is.character(format) || length(format) != 1 || is.na(format))) {
     stop("save_dta: ", name, "'s format must be one string")
   }
+  # "" is no format: the writer gives a number's, so a Date read back as one.
+  if (!is.null(format) && !nzchar(format)) format <- NULL
   if (!is.null(dim(x))) {
     # A matrix or array column would be written as one column of all its
     # cells.
@@ -232,6 +238,10 @@ written_column <- function(x, name) {
     # an NA label as "".
     if (!is.character(label_set) || length(label_set) != 1 || is.na(label_set) || !nzchar(label_set)) {
       stop("save_dta: ", name, " has labels but its label_set is not a set name")
+    }
+    # Codes without names were written as an empty set.
+    if (length(labels) && is.null(names(labels))) {
+      stop("save_dta: ", name, "'s labels must be numbers named by their text")
     }
     if (anyNA(names(labels))) {
       stop("save_dta: ", name, " has a value label that is NA; give it a text")

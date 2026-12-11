@@ -115,3 +115,10 @@ test_that("printing shows control characters in labels as escapes", {
   expect_match(out, "Yes\\u001b[2J", fixed = TRUE)
   expect_match(out, "café \\ ok", fixed = TRUE)
 })
+
+test_that("duplicated() and unique() take fromLast and incomparables", {
+  x <- dta_num(c(1, 2, 1))
+  expect_identical(duplicated(x, fromLast = TRUE), c(TRUE, FALSE, FALSE))
+  expect_identical(as.numeric(unique(x, fromLast = TRUE)), c(2, 1))
+  expect_identical(duplicated(x, incomparables = 1), c(FALSE, FALSE, FALSE))
+})
