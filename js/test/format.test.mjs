@@ -255,3 +255,10 @@ test("%f and %g write numbers from 1e21 in full, as R's sprintf and format do", 
   assert.equal(formatValue(1.2345678901234568e21, "%24.17g"), "1234567890123456774144");
   assert.equal(formatValue(1e21, "%9.0g"), "1e+21");
 });
+
+test("a %f format past 100 places falls back alike for large and small numbers", () => {
+  for (const f of ["%9.101f", "%9.100000000f"]) {
+    assert.equal(formatValue(1e21, f), formatValue(1e21, "%9.0g"), f);
+    assert.equal(formatValue(1, f), "1", f);
+  }
+});

@@ -189,7 +189,9 @@ function general(v: number, digits = DIGITS): string {
 function fixed(v: number, decimals: number): string {
   // toFixed switches to e+21 notation from 1e21; such a double is a
   // whole number, which BigInt writes out in full.
-  if (Math.abs(v) < 1e21 || !Number.isFinite(v)) return v.toFixed(decimals);
+  // Past 100 places toFixed throws, and formatValue falls back as for
+  // smaller numbers.
+  if (Math.abs(v) < 1e21 || !Number.isFinite(v) || decimals > 100) return v.toFixed(decimals);
   const whole = BigInt(v).toString();
   return decimals > 0 ? `${whole}.${"0".repeat(decimals)}` : whole;
 }
