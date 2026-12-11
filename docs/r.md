@@ -255,9 +255,10 @@ and `_dta`'s, and the sort order only its leading keys that were read.
 `rep()` and dplyr verbs. Combining columns, with `c()` or
 `bind_rows()`, takes the first label and format, storage that holds
 every part's values, and the value labels of all the parts; a code
-labelled with two different texts is an error. `c()` refuses factors,
-dates, lists and strings beside a `dta_num`; convert them to numbers
-first. Arithmetic gives a new `dta_num` without labels or format.
+labelled with two different texts is an error. A column whose labels
+grew loses its `label_set`, which other columns may still share.
+`c()` with a `dta_num` first refuses factors, dates, lists and strings;
+convert them to numbers first. Arithmetic gives a new `dta_num` without labels or format.
 
 ## Missing values
 

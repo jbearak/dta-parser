@@ -149,3 +149,30 @@ test_that("c() refuses a factor, a Date, a list or text beside a dta_num", {
   expect_error(c(dta_num(7), "a"), "cannot combine a dta_num with character")
   expect_identical(as.double(unclass(c(dta_num(7), 1L, TRUE, NULL, NA))), c(7, 1, 1, NA))
 })
+
+test_that("plain numbers combined with a dta_num widen its storage so the result saves", {
+  b <- dta_num(1, storage = "byte")
+  expect_identical(attr(c(b, 1e6), "storage"), "long")
+  expect_identical(attr(c(b, 2), "storage"), "byte")
+  expect_identical(attr(c(b, 0.5), "storage"), "double")
+  expect_identical(attr(c(b, NA), "storage"), "byte")
+  expect_identical(attr(vctrs::vec_c(b, 1e6), "storage"), "double")
+  expect_identical(attr(vctrs::vec_c(b, 300L), "storage"), "long")
+  expect_identical(attr(vctrs::vec_c(b, NA), "storage"), "byte")
+  p <- tempfile(fileext = ".dta")
+  expect_no_error(save_dta(dibble(x = c(b, 1e6), y = vctrs::vec_c(b, 1e6)), p))
+})
+
+test_that("a combined column whose labels grew leaves the shared set name behind", {
+  yes <- dta_num(1, labels = c(Yes = 1))
+  attr(yes, "label_set") <- "yn"
+  no <- dta_num(2, labels = c(No = 2))
+  attr(no, "label_set") <- "yn"
+  d1 <- dibble(x = yes, y = yes)
+  d2 <- dibble(x = no, y = yes)
+  both <- dplyr::bind_rows(d1, d2)
+  expect_null(attr(both$x, "label_set"))
+  expect_identical(attr(both$y, "label_set"), "yn")
+  expect_no_error(save_dta(both, tempfile(fileext = ".dta")))
+  expect_identical(attr(c(yes, yes), "label_set"), "yn")
+})

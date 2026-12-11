@@ -232,14 +232,29 @@ c.dta_num <- function(..., recursive = FALSE, use.names = TRUE) {
 # and the union of their value labels, a code with two texts being an
 # error (as dtaparser's labelled columns combine).
 combined_attributes <- function(parts) {
+  plain <- Filter(function(p) !inherits(p, "dta_num") && (is.numeric(p) || is.logical(p)), parts)
   parts <- Filter(function(p) inherits(p, "dta_num"), parts)
   first <- function(a) {
     for (p in parts) if (!is.null(v <- attr(p, a, exact = TRUE))) return(v)
     NULL
   }
   storages <- vapply(parts, function(p) attr(p, "storage", exact = TRUE) %||% "double", "")
-  list(label = first("label"), format = first("format"), storage = common_storage(storages),
-       labels = merged_labels(lapply(parts, attr, "labels", exact = TRUE)), label_set = first("label_set"))
+  # Plain numbers widen the storage as := does.
+  storage <- widened(common_storage(storages), as.double(unlist(plain)))
+  labels <- merged_labels(lapply(parts, attr, "labels", exact = TRUE))
+  # A set name stays only with its own labels: other columns may share
+  # the set, and save_dta() refuses one set with two contents.
+  set <- NULL
+  for (p in parts) {
+    if (is.null(set <- attr(p, "label_set", exact = TRUE))) next
+    if (!same_labels(attr(p, "labels", exact = TRUE), labels)) set <- NULL
+    break
+  }
+  list(label = first("label"), format = first("format"), storage = storage, labels = labels, label_set = set)
+}
+
+same_labels <- function(a, b) {
+  length(a) == length(b) && setequal(paste(dta_keys(a), names(a)), paste(dta_keys(b), names(b)))
 }
 
 # The narrowest storage holding every one of `storages`: the widest, but
@@ -266,6 +281,11 @@ merged_labels <- function(sets) {
     out <- c(out, set[is.na(at)])
   }
   out
+}
+
+widen_to <- function(x, storage) {
+  attr(x, "storage") <- common_storage(c(attr(x, "storage", exact = TRUE) %||% "double", storage))
+  x
 }
 
 with_attributes <- function(x, attrs) {
@@ -344,10 +364,12 @@ vec_proxy_compare.dta_num <- function(x, ...) dta_keys(x)
 vec_proxy_order.dta_num <- function(x, ...) dta_keys(x)
 vec_ptype_abbr.dta_num <- function(x, ...) if (length(attr(x, "labels", exact = TRUE))) "dta+lbl" else "dta"
 vec_ptype2.dta_num.dta_num <- function(x, y, ...) with_attributes(double(), combined_attributes(list(x, y)))
-vec_ptype2.dta_num.double <- function(x, y, ...) restore(double(), x)
-vec_ptype2.double.dta_num <- function(x, y, ...) restore(double(), y)
-vec_ptype2.dta_num.integer <- function(x, y, ...) restore(double(), x)
-vec_ptype2.integer.dta_num <- function(x, y, ...) restore(double(), y)
+# Plain numbers' values are not known here: their storage is taken as
+# double (or long for integers), so the result holds them.
+vec_ptype2.dta_num.double <- function(x, y, ...) widen_to(restore(double(), x), "double")
+vec_ptype2.double.dta_num <- function(x, y, ...) widen_to(restore(double(), y), "double")
+vec_ptype2.dta_num.integer <- function(x, y, ...) widen_to(restore(double(), x), "long")
+vec_ptype2.integer.dta_num <- function(x, y, ...) widen_to(restore(double(), y), "long")
 vec_ptype2.dta_num.logical <- function(x, y, ...) restore(double(), x)
 vec_ptype2.logical.dta_num <- function(x, y, ...) restore(double(), y)
 vec_cast.dta_num.dta_num <- function(x, to, ...) restore(numbers(x), to)

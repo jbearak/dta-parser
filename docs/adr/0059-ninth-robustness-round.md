@@ -42,10 +42,15 @@ tidyselect 1.2.0, so both DESCRIPTIONs ask for it.
   back could miss by a fraction: 1961-06-30 02:35:43.997 came back as
   47183743996.999969 ms, which pandas shows as .996. A time that is not
   a whole millisecond is written as before.
-- npm's `writeDta()` takes a `Float64Array`'s missing codes as it copies
-  the values. It took the codes first, so a getter that ran later and
-  changed the array wrote a row that had never been in it: `.a` from
-  before and `3` from after.
+- npm's `writeDta()` takes a `Float64Array`'s missing codes from the
+  values as copied into the module. It took the codes first, so a
+  getter that ran later and changed the array wrote a row that had
+  never been in it: `.a` from before and `3` from after.
+- npm's `writeDta()` copies typed arrays by the typed arrays' own
+  `length`, `byteLength`, `byteOffset` and `buffer` getters. A
+  `Float64Array` subclass whose `byteLength` said 8 had one value
+  copied while the module read all 64 rows, and wrote other bytes of
+  module memory as the other 63.
 
 ## dtatools
 
@@ -55,6 +60,11 @@ tidyselect 1.2.0, so both DESCRIPTIONs ask for it.
   to a `double` holding 16777217 saved as 16777216, and the second
   file's labels were lost. A code with two different texts is an
   error, as in dtaparser ([ADR 0028](0028-dtaparser-labelled-class.md)).
+  Plain numbers widen the storage too: in `c()` by their values, as
+  `:=` widens, and in vctrs, which does not see the values, to `double`
+  (`long` for integers). A column whose labels grew drops its
+  `label_set`, since other columns may still share the set with the
+  old labels.
 - `c()` refuses a factor, a `Date`, a list or text beside a `dta_num`.
   A factor gave its level positions and a `Date` its days from 1970.
 - `dta_group_id()` and `dta_group_tag()` refuse columns of different
@@ -64,6 +74,8 @@ tidyselect 1.2.0, so both DESCRIPTIONs ask for it.
 
 - `formatValue()` writes numbers from 1e21 up in full for `%f`, and
   for `%g` where R's `format()` would. `toFixed()` switches to `1e+21`
-  there.
+  there. A format with more than 100 places falls back as it does for
+  smaller numbers, so a file's `%9.100000000f` does not build a string
+  of 100 million zeros.
 - `isMissing()` is true only of objects whose `missing` is one of the
   27 names. A column, with its `missing` array, counted as missing.
