@@ -103,6 +103,65 @@ test_that("read_meta matches readstata13 on every fixture", {
   }
 })
 
+test_that("read_meta's tibbles are what tibble::tibble() makes", {
+  # read_meta() builds them with new_tibble(), which checks nothing:
+  # tibble() stops on columns of unequal length, and gives the attributes
+  # and their order to compare with.
+  expect_made <- function(path) {
+    meta <- read_meta(path)
+    for (part in c("variables", "characteristics")) {
+      made <- do.call(tibble::tibble, as.list(meta[[part]]))
+      expect_true(identical(meta[[part]], made, attrib.as.set = FALSE), label = paste(basename(path), part))
+    }
+    invisible(meta)
+  }
+  saved <- function(df) {
+    path <- tempfile(fileext = ".dta")
+    save_dta(df, path)
+    path
+  }
+  with_chars <- function(df, variable, name, value) {
+    attr(df, "characteristics") <- data.frame(variable = variable, name = name, value = value)
+    df
+  }
+  noted <- data.frame(x = 1)
+  attr(noted, "notes") <- c("first", "second")
+  labels <- stats::setNames(tagged_na(letters), paste("Reason", letters))
+  paths <- c(
+    none = saved(data.frame()),
+    one = saved(data.frame(x = 1)),
+    no_rows = saved(data.frame(x = numeric(), y = character())),
+    notes_only = saved(noted),
+    one_char = saved(with_chars(noted, "x", "unit", "cm")),
+    chars = saved(with_chars(noted, c("_dta", "x", "x"), c("source", "unit", "note1"), c("made up", "", "kept"))),
+    letters = write_fixture(x = col(tagged_na(letters), "double", labels = labels)),
+    utf8 = saved(stats::setNames(data.frame(1, 2), c("\u00e9t\u00e9", "\u540d\u524d")))
+  )
+  on.exit(unlink(paths))
+  metas <- lapply(paths, expect_made)
+  shape <- function(part) vapply(metas, function(m) nrow(m[[part]]), 0L)
+  expect_identical(shape("variables"), c(none = 0L, one = 1L, no_rows = 2L, notes_only = 1L, one_char = 1L,
+                                         chars = 1L, letters = 1L, utf8 = 2L))
+  expect_identical(shape("characteristics"), c(none = 0L, one = 0L, no_rows = 0L, notes_only = 0L, one_char = 1L,
+                                               chars = 3L, letters = 0L, utf8 = 0L))
+  expect_identical(na_tag(metas$letters$value_labels$x), stats::setNames(letters, names(labels)))
+  expect_identical(metas$utf8$variables$name, c("\u00e9t\u00e9", "\u540d\u524d"))
+  for (path in fixtures()) expect_made(path)
+})
+
+test_that("read_meta does not call tibble()", {
+  # Two calls took 0.47 of the 0.50 ms a small file took.
+  path <- write_fixture(x = col(c(0, 1), "byte"))
+  on.exit(unlink(path))
+  calls <- 0
+  suppressMessages(trace("tibble", function() calls <<- calls + 1, where = asNamespace("tibble"), print = FALSE))
+  on.exit(suppressMessages(untrace("tibble", where = asNamespace("tibble"))), add = TRUE)
+  tibble::tibble(x = 1)
+  expect_identical(calls, 1)
+  read_meta(path)
+  expect_identical(calls, 1)
+})
+
 test_that("read_meta reads no rows and checks its file", {
   path <- write_fixture(x = col(seq_len(1e5), "long"))
   on.exit(unlink(path))
