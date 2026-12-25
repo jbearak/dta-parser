@@ -247,15 +247,11 @@ assign_columns <- function(x, rows, steps, by, env) {
     }
     value <- if (!length(rows) && !isTRUE(step$evaluated)) {
       # Best effort: a value that fails on zero rows (`x[[1]]`) gives `.`.
-      tryCatch(suppressWarnings(group_value(step, columns, rows, env)), error = function(e) logical())
+      tryCatch(suppressWarnings(group_value(step_value(step, columns, rows, env), step, 0L)), error = function(e) logical())
     } else if (is.null(groups)) {
-      group_value(step, columns, rows, env)
+      group_value(step_value(step, columns, rows, env), step, length(rows))
     } else {
-      parts <- lapply(groups, function(loc) group_value(step, columns, rows[loc], env))
-      if (any(vapply(parts, is.null, NA))) {
-        stop("dibble: ", name, " is NULL in a group; NULL drops the whole column, without i or by", call. = FALSE)
-      }
-      combined(parts, groups, length(rows))
+      grouped(step, columns, if (picked) rows, groups, length(rows), env)
     }
     if (is.null(value)) {
       if (picked || length(by)) stop("dibble: NULL drops the whole column; write d[, ", name, "] := NULL, with no i or by", call. = FALSE)
@@ -283,29 +279,42 @@ assign_lines <- function(target, rows, expr, by) {
   vapply(pairs, function(p) paste0(target, "[", rows, ", ", p[[1]], by, "] := ", p[[2]]), "")
 }
 
-# The groups' values as one column over the selected rows, with the
+# One step's values for the `groups` of `rows` (NULL for all; `m` of them),
+# as one dibble column over those rows. Each group's value is evaluated on
+# its own rows.
+grouped <- function(step, columns, rows, groups, m, env) {
+  values <- function(groups) {
+    lapply(groups, function(loc) {
+      value <- eval_columns(step$value, columns, if (is.null(rows)) loc else rows[loc], env)
+      if (is.null(value) || .Call(C_dta_plain, value, length(loc))) value else group_value(value, step, length(loc))
+    })
+  }
+  combined(values(groups), groups, m, step)
+}
+
+# The groups' values as one column over the `m` selected rows, with the
 # attributes of the first group that has a type (a group of logical NAs
 # takes the others' type) and storage that holds every group's: the
 # widest, but double for long with float, which rounds past 2^24.
-# (vctrs::list_unchop() would restore the class once per group; it is
-# left the mixed types, to report.)
-combined <- function(parts, groups, m) {
-  typed <- !vapply(parts, is.logical, NA)
-  if (!any(typed)) return(rep(NA, m))  # assigned() gives it the column's type
-  first <- parts[[which(typed)[[1]]]]
-  parts[!typed] <- lapply(parts[!typed], missing_like, first)
-  same <- if (is.character(first)) vapply(parts, is.character, NA) else vapply(parts, inherits, NA, "dta_num")
-  if (!all(same)) return(vctrs::list_unchop(parts, indices = groups))
-  if (is.character(first)) {
-    out <- character(m)
-    for (k in seq_along(parts)) out[groups[[k]]] <- parts[[k]]
-    return(text_attributes(out, first))
+combined <- function(parts, groups, m, step) {
+  made <- .Call(C_dta_combine, parts, groups, m)
+  if (is.null(made)) {
+    if (any(vapply(parts, is.null, NA))) {
+      stop("dibble: ", step$name, " is NULL in a group; NULL drops the whole column, without i or by", call. = FALSE)
+    }
+    # Strings in one group and numbers in another, for vctrs to report.
+    parts <- lapply(seq_along(parts), function(k) group_value(parts[[k]], step, length(groups[[k]])))
+    typed <- !vapply(parts, is.logical, NA)
+    parts[!typed] <- lapply(parts[!typed], missing_like, parts[[which(typed)[[1]]]])
+    return(vctrs::list_unchop(parts, indices = groups))
   }
-  out <- double(m)
-  for (k in seq_along(parts)) out[groups[[k]]] <- numbers(parts[[k]])
+  out <- made[[1]]
+  if (is.logical(out)) return(out)  # assigned() gives it the column's type
+  at <- made[[2]]
+  first <- group_value(parts[[at]], step, length(groups[[at]]))
+  if (is.character(out)) return(text_attributes(out, first))
   out <- restore(out, first)
-  storages <- vapply(parts, function(p) attr(p, "storage", exact = TRUE) %||% "double", "")
-  attr(out, "storage") <- common_storage(storages)
+  attr(out, "storage") <- common_storage(STORAGE_ORDER[made[[3]]])
   out
 }
 
@@ -361,7 +370,7 @@ column_env <- function(x) {
     if (is.null(state$rows)) return(col)
     sliced <- state$sliced[[name]]
     if (is.null(sliced)) {
-      sliced <- vctrs::vec_slice(col, state$rows)
+      sliced <- at_rows(col, state$rows)
       assign(name, sliced, envir = state$sliced)
     }
     sliced
@@ -370,6 +379,10 @@ column_env <- function(x) {
   .Call(C_dta_bind_columns, cols, unclass(x), binding)
   list(cols = cols, state = state, pronoun = rlang::as_data_pronoun(cols), n = nrow(x))
 }
+
+# vctrs::vec_slice(), whose S3 methods for a dta_num cost more than most
+# groups' values.
+at_rows <- function(x, rows) .Call(C_dta_slice, x, rows) %||% vctrs::vec_slice(x, rows)
 
 # `expr` evaluated among the columns at `rows` (all rows if NULL), with
 # `.N` the number of rows and `.data` the columns.
@@ -382,13 +395,16 @@ eval_columns <- function(expr, columns, rows, env) {
   rlang::eval_tidy(expr, mask, env)
 }
 
-# One step's value on `rows`, as a dibble column of length(rows) (NULL
-# if the value is NULL).
-group_value <- function(step, columns, rows, env) {
-  value <- if (isTRUE(step$evaluated)) step$value else eval_columns(step$value, columns, rows, env)
+# One step's value on `rows`, as R gives it.
+step_value <- function(step, columns, rows, env) {
+  if (isTRUE(step$evaluated)) step$value else eval_columns(step$value, columns, rows, env)
+}
+
+# A step's value as a dibble column of length `n` (NULL if it is NULL).
+group_value <- function(value, step, n) {
   if (is.null(value)) return(NULL)
   # Logical NAs stay logical until the column they go into gives a type.
-  if (is.logical(value) && all(is.na(value))) return(vctrs::vec_recycle(value, length(rows), x_arg = step$name))
+  if (is.logical(value) && all(is.na(value))) return(vctrs::vec_recycle(value, n, x_arg = step$name))
   value <- dta_column(value, step$name)
   if (is.character(value)) {
     value[is.na(value)] <- ""
@@ -400,7 +416,7 @@ group_value <- function(step, columns, rows, env) {
       value <- restore(v, value)
     }
   }
-  vctrs::vec_recycle(value, length(rows), x_arg = step$name)
+  vctrs::vec_recycle(value, n, x_arg = step$name)
 }
 
 # The column `old` (NULL if new) after `value` goes into `rows`.
