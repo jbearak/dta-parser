@@ -428,3 +428,162 @@ test_that(":= evaluates i before the column name", {
   expect_identical(as.character(d$b), c("9", "2"))
   expect_identical(as.character(d$a), c("1", "2"))
 })
+
+# A frame of `n` one-digit columns v1, v2, ..., column k holding k and k + 1.
+wide_dibble <- function(n) {
+  cols <- lapply(seq_len(n), function(k) dta_num(c(k, k + 1)))
+  names(cols) <- paste0("v", seq_len(n))
+  as_dibble(tibble::new_tibble(cols, nrow = 2))
+}
+
+test_that("a line fetches a fixed number of columns, however many there are", {
+  # tibble looks a name up among them all, so a fetch per column made a
+  # line on thousands of columns take a tenth of a second.
+  fetched <- 0
+  registerS3method("[[", "counted_dibble", function(x, ...) {
+    fetched <<- fetched + 1
+    NextMethod()
+  }, envir = asNamespace("base"))
+  count <- function(n, line) {
+    d <- wide_dibble(n)
+    class(d) <- c("counted_dibble", class(d))
+    fetched <<- 0
+    eval(line)
+    fetched
+  }
+  for (line in expression(d[v1 > 1, y] := v2 + 1, d[, v2] := v1, d[v1 > 1, y] <- 1, d[, v2] <- 1, d[, y, by = v1] := .N)) {
+    expect_identical(count(10, line), count(200, line))
+  }
+})
+
+test_that(":= finds every column of a wide dibble, by any lookup", {
+  d <- wide_dibble(1500)
+  for (k in c(1, 2, 749, 1499, 1500)) {
+    name <- paste0("v", k)
+    d[v1 == 2, y] := get(name) + .data[[name]]
+    expect_identical(as.character(d$y), c(".", as.character(2 * (k + 1))))
+  }
+  d[, all] := Reduce(`+`, mget(paste0("v", 1:1500), inherits = TRUE))
+  expect_identical(as.character(d$all), as.character(sum(1:1500) + c(0, 1500)))
+  expect_error(d[, y] := v1501, "object 'v1501' not found")
+  expect_error(d[, y] := .data$v1501, "v1501")
+})
+
+test_that("of two columns of one name, := reads the first", {
+  d <- as_dibble(tibble::tibble(x = c(1, 2), x = c(3, 4), .name_repair = "minimal"))
+  d[x > 1, y] := x + .data$x
+  expect_identical(as.character(d$y), c(".", "4"))
+})
+
+test_that("a column with no name is an error, and one in another encoding is found", {
+  d <- dibble(a = c(1, 2), b = c(3, 4))
+  bad <- d
+  attr(bad, "names") <- c("a", NA)
+  expect_error(bad[, y] := a, "column 2 has no name")
+  attr(bad, "names") <- c("a", "")
+  expect_error(bad[, y] := a, "zero-length variable name")
+  latin1 <- "caf\xe9"
+  Encoding(latin1) <- "latin1"
+  names(d) <- c("a", latin1)
+  skip_if_not(l10n_info()[["UTF-8"]])
+  d[, y] := .data[["caf\u00e9"]] + get("caf\u00e9")
+  expect_identical(as.character(d$y), c("6", "8"))
+})
+
+test_that("a function or formula kept from := still sees its own line's columns", {
+  d <- dibble(x = c(1, 2, 3), g = c(1, 1, 2))
+  kept <- list()
+  keep <- function(f) {
+    kept[[length(kept) + 1]] <<- f
+    0
+  }
+  d[x > 1, y] := keep(function() x)
+  d[, y] := keep(~ x + 1)
+  d[, y, by = g] := keep(function() x)
+  d[, x] := x * 100
+  d[, x] := NULL
+  d[, z] := g
+  expect_identical(as.character(kept[[1]]()), c("2", "3"))
+  expect_identical(as.character(rlang::eval_tidy(kept[[2]][[2]], env = environment(kept[[2]]))), c("2", "3", "4"))
+  # Groups share one set of columns, at the last group's rows.
+  expect_identical(as.character(kept[[3]]()), "3")
+  expect_identical(as.character(kept[[4]]()), "3")
+})
+
+test_that(":= inside a function that := calls keeps the two apart", {
+  d <- dibble(x = c(1, 2, 3, 4), g = c(1, 1, 2, 2))
+  inner <- function(v) {
+    e <- dibble(x = v * 10, h = c(1, 2))
+    e[x > 10, y, by = h] := x + 1
+    e[is_missing(y), y] := 0
+    e$y
+  }
+  d[, y, by = g] := inner(x) + x
+  expect_identical(as.character(d$y), c("1", "23", "34", "45"))
+  again <- function() {
+    d[x > 2, x] := -1  # its own copy of d, whose columns are the same
+    sum(d$x)
+  }
+  d[x > 1, z] := again() + x
+  expect_identical(as.character(d$z), c(".", "3", "4", "5"))
+  expect_identical(as.character(d$x), c("1", "2", "3", "4"))
+})
+
+test_that("a line that fails leaves the dibble, and the next line, as they were", {
+  d <- dibble(x = c(1, 2, 3), g = c(1, 1, 2))
+  before <- d
+  expect_error(d[stop("in i"), x] := 1, "in i")
+  expect_error(d[, x] := stop("in the value"), "in the value")
+  expect_error(d[, y, by = g] := if (g[1] == 2) stop("halfway") else x, "halfway")
+  expect_error(d[x > 1, y] := {x <<- 5; 1}, "cannot assign to column x")
+  expect_identical(d, before)
+  d[x > 1, y] := x * 2
+  expect_identical(as.character(d$y), c(".", "4", "6"))
+})
+
+test_that("each line sees the columns as the last one left them", {
+  d <- wide_dibble(50)
+  d[, v1] := NULL
+  expect_error(d[, y] := v1, "object 'v1' not found")
+  d$new <- dta_num(c(7, 8))
+  d[, y] := new + v50
+  expect_identical(as.character(d$y), c("57", "59"))
+  names(d)[names(d) == "v2"] <- "v1"
+  d[, y] := v1
+  expect_identical(as.character(d$y), c("2", "3"))
+  d <- d[c("y", "v1")]
+  d[v1 > 2, y] := v1 * 10
+  expect_identical(as.character(d$y), c("2", "30"))
+})
+
+test_that("no column is kept in memory once the line is done", {
+  gone <- 0
+  local({
+    d <- dibble(x = c(1, 2), y = c(3, 4), g = c(1, 2))
+    for (name in names(d)) {
+      watch <- new.env()
+      reg.finalizer(watch, function(e) gone <<- gone + 1)
+      attr(d[[name]], "watch") <- watch
+    }
+    d[x > 1, z] := y
+    d[, z, by = g] := x
+    d[x > 1, z] <- 1
+    try(d[, z] := stop("no"), silent = TRUE)
+  })
+  for (k in 1:3) gc()
+  expect_identical(gone, 3)
+})
+
+test_that("the C code that binds the columns is safe under garbage collection", {
+  d <- dibble(x = c(1, 2, .a), s = c("a", "b", "c"), g = c(1, 1, 2))
+  want <- recoded(d[x > 1, y, by = g] := x + 1)
+  gctorture(TRUE)
+  on.exit(gctorture(FALSE))
+  columns <- column_env(d)
+  got <- lapply(names(d), get, envir = columns$cols)
+  gctorture(FALSE)
+  expect_identical(got, unname(as.list(d)))
+  expect_identical(recoded(d[x > 1, y, by = g] := x + 1), want)
+  expect_error(.Call(C_dta_bind_columns, 1, list(), identity), "expected an environment")
+  expect_error(.Call(C_dta_bind_columns, new.env(), list(1), identity), "no names")
+})
