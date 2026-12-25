@@ -53,12 +53,14 @@ SEXP dtatools_codes(SEXP x);
 SEXP dtatools_keys(SEXP x, SEXP keep_na);
 SEXP dtatools_missing(SEXP codes);
 SEXP dtatools_ops(SEXP x, SEXP y, SEXP generic);
+SEXP dtatools_is_missing(SEXP x);
 
 static const R_CallMethodDef routines[] = {
   {"dta_codes", (DL_FUNC) &dtatools_codes, 1},
   {"dta_keys", (DL_FUNC) &dtatools_keys, 2},
   {"dta_missing", (DL_FUNC) &dtatools_missing, 1},
   {"dta_ops", (DL_FUNC) &dtatools_ops, 3},
+  {"dta_is_missing", (DL_FUNC) &dtatools_is_missing, 1},
   {"dta_link", (DL_FUNC) &link, 0},
   {"dta_dictionary", (DL_FUNC) &dictionary, 1},
   {"dta_meta", (DL_FUNC) &meta, 2},

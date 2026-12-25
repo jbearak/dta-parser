@@ -148,3 +148,14 @@ SEXP dtatools_ops(SEXP x, SEXP y, SEXP generic) {
   UNPROTECT(1);
   return out;
 }
+
+// Whether each double is a missing code.
+SEXP dtatools_is_missing(SEXP x) {
+  if (TYPEOF(x) != REALSXP) return R_NilValue;
+  R_xlen_t n = XLENGTH(x);
+  const double *v = REAL_RO(x);
+  SEXP out = Rf_allocVector(LGLSXP, n);
+  int *o = LOGICAL(out);
+  for (R_xlen_t i = 0; i < n; i++) o[i] = ISNAN(v[i]);
+  return out;
+}

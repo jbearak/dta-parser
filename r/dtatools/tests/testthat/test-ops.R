@@ -84,7 +84,7 @@ test_that("an operator makes one vector, the result", {
     sum(grepl("^[0-9]", readLines(log)))  # not R's "new page" lines
   }
   for (f in list(function() a + 1, function() a * b, function() -a, function() a > 2, function() b == a,
-                 function() a == .d, function() a & b, function() !a)) {
+                 function() a == .d, function() a & b, function() !a, function() is_missing(a))) {
     expect_identical(made(f), 1L, info = deparse(body(f)))
   }
 })
@@ -113,6 +113,7 @@ test_that("recycling, zero lengths, matrices and bad operands stay with R's rule
   expect_error(a + "a", "non-numeric argument to binary operator")
   expect_error(a & "a", "needs numbers or logicals, not character")
   expect_error(a > list(1, 2, 3), "expected a numeric vector, not list")
+  expect_error(is_missing(list(1)), "expected a numeric vector, not list")
 })
 
 test_that("the C code holds what it makes when R collects garbage", {
@@ -121,7 +122,9 @@ test_that("the C code holds what it makes when R collects garbage", {
   on.exit(gctorture(FALSE))
   sum <- a + 1L
   above <- a > c(TRUE, NA, FALSE)
+  missing <- is_missing(a)
   gctorture(FALSE)
   expect_identical(sum, dta_num(c(2, NA, NA)))
   expect_identical(above, c(FALSE, FALSE, TRUE))
+  expect_identical(missing, c(FALSE, TRUE, TRUE))
 })
