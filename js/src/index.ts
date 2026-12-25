@@ -793,8 +793,10 @@ const isText = (x: unknown): x is string | Uint8Array => typeof x === "string" |
 
 /**
  * Write a .dta file (release 118), handing its bytes to `sink` in order.
- * Each piece is the sink's to keep. A value that does not fit its
- * storage type is an error.
+ * Each piece is the sink's to keep, and it must take the whole of it:
+ * what it returns is ignored, so one that calls `fs.writeSync`, which may
+ * write only part, must call it until the piece is done. A value that
+ * does not fit its storage type is an error.
  */
 export function writeDtaTo(data: WriteDataset, sink: (bytes: Uint8Array) => void): void {
   writeViews(data, (bytes) => sink(bytes.slice()));
