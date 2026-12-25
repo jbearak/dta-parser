@@ -90,8 +90,22 @@ code_text <- function(x) {
   out
 }
 
+# C (src/ops.c) does every operator but `^`, `%%` and `%/%` on plain
+# operands: dta_nums, numbers and logicals without names or dims, of one
+# length or one value. It gives NULL for the rest, which the R code below
+# handles or refuses; the two must give the same values.
 #' @export
 Ops.dta_num <- function(e1, e2) {
+  out <- if (!missing(e2)) {
+    .Call(C_dta_ops, e1, e2, .Generic)
+  } else {
+    switch(.Generic,
+      `-` = .Call(C_dta_ops, e1, -1, "*"),
+      `+` = .Call(C_dta_ops, e1, 1, "*"),
+      `!` = .Call(C_dta_ops, e1, 0, "==")
+    )
+  }
+  if (!is.null(out)) return(out)
   if (.Generic %in% c("==", "!=", "<", "<=", ">", ">=")) {
     if (is.character(e1) || is.character(e2)) {
       # NA is `.`, as `x == NA` has it.
