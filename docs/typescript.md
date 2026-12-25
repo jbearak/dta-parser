@@ -599,6 +599,29 @@ console.log(back.valueLabels("yesno"));                  // Map(3) { 0 => 'No', 
 back.close();
 ```
 
+### Write to your own sink
+
+`writeDtaTo(dataset, sink)` calls `sink` with each piece of the file, in
+order. The sink must take the whole piece: what it returns is ignored,
+since a sink such as `(bytes) => chunks.push(bytes)` returns a number
+that is no byte count. `fs.writeSync` may write only part of a piece
+(on a disk about to fill, or to a pipe) and return how much, so call it
+until the piece is done, or the file loses the rest with no error:
+
+```ts
+import { closeSync, openSync, writeSync } from "node:fs";
+import { writeDtaTo } from "@jbearak/dta-parser";
+
+const fd = openSync("ids.dta", "w");
+writeDtaTo({ variables: [{ name: "id", values: [1, 2, 3] }] }, (bytes) => {
+  let done = 0;
+  while (done < bytes.length) done += writeSync(fd, bytes, done);
+});
+closeSync(fd);
+```
+
+`writeDtaFile` does this for you.
+
 ### The dataset and its variables
 
 `writeDtaFile(path, dataset)` streams a release 118 file to disk;
@@ -853,6 +876,8 @@ From `@jbearak/dta-parser`:
   `characteristics()`, `strlIndex()`, `close()`, and
   `[Symbol.dispose]()` (so `using` closes it).
 - `writeDta(dataset)`, `writeDtaTo(dataset, sink)`: write release 118.
+  The sink must take each piece whole
+  ([Write to your own sink](#write-to-your-own-sink)).
 - `MISSING`, `missingValue(code)`, `isMissing(cell)`: missing values.
   `MISSING`'s objects are shared by every copy of the package in a
   JavaScript realm (dta-parser 1.2 or later; a worker or a `vm` context
