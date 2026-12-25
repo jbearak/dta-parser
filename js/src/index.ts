@@ -376,7 +376,8 @@ export class DtaReader implements TableReader {
   /**
    * The file's strL index, as bytes another reader of the same file can
    * take as `strlIndex` (in `Options`) instead of scanning the strLs
-   * itself: for readers in several threads. Builds it if no read has.
+   * itself: for readers in several threads. Always the whole index: it
+   * scans whatever reads have not needed yet.
    * The layout is versioned; see docs/typescript.md.
    */
   strlIndex(): Uint8Array {
