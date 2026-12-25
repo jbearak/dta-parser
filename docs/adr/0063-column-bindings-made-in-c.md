@@ -5,8 +5,9 @@ active binding that slices its column when it is first read (plan 0010).
 R code made the bindings, one call per column, and fetched each column
 with `x[[name]]`, for which tibble looks the name up among them all. A
 line makes the bindings twice, once for `i` and once for the value, so
-on 5,000 columns, as DHS files have, a line took about 150 ms and a
-100-line recode script 16 seconds.
+on 5,000 columns, as DHS files have, a line took about 170 ms of CPU time
+and a 100-line recode script 15 seconds. They now take under 2 ms and
+0.17 seconds.
 
 The bindings are now made by one C loop over the unclassed list, by
 position. They are the same functions, sharing one compiled body, so
@@ -29,7 +30,7 @@ reading a column costs what it did.
 ## Consequences
 
 - A line's time still grows with the number of columns, but in
-  proportion to it, and stays near a millisecond at 5,000.
+  proportion to it: 1 to 2 ms at 5,000 and 2.5 to 5.5 ms at 10,000.
 - Nothing is kept once the line is done, except by a function or
   formula the expression itself keeps, as before.
 - R 4.5 replaced the C functions that take a closure apart and make
