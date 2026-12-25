@@ -49,9 +49,27 @@ SEXP dtatools_codes(SEXP x) {
   R_xlen_t n = Rf_xlength(x); // 0 for NULL, where XLENGTH is an error
   SEXP out = PROTECT(Rf_allocVector(INTSXP, n));
   int *o = INTEGER(out);
-  for (R_xlen_t i = 0; i < n; i++) o[i] = code_at(x, i);
+  const double *v = TYPEOF(x) == REALSXP ? REAL_RO(x) : NULL;
+  for (R_xlen_t i = 0; i < n; i++) o[i] = v ? code_of(v[i]) : code_at(x, i);
   UNPROTECT(1);
   return out;
+}
+
+static double key_of_code(int code) {
+  uint64_t bits = 0x7fe0000000000000ULL + ((uint64_t) (code - 1) << 40);
+  double key;
+  memcpy(&key, &bits, sizeof key);
+  return key;
+}
+
+// The keys of n doubles, as dtatools_keys() gives them. `out` may be `v`.
+void dtatools_fill_keys(const double *v, double *out, R_xlen_t n, int keep_na) {
+  const double dot = keep_na ? NA_REAL : key_of_code(1);
+  for (R_xlen_t i = 0; i < n; i++) {
+    int code = code_of(v[i]);
+    double key = code == 1 ? dot : key_of_code(code);
+    out[i] = ISNAN(v[i]) ? key : v[i];
+  }
 }
 
 // Keys that sort and compare as Stata does: numbers as themselves, and
@@ -64,17 +82,8 @@ SEXP dtatools_keys(SEXP x, SEXP keep_na) {
   R_xlen_t n = Rf_xlength(x);
   SEXP out = PROTECT(Rf_allocVector(REALSXP, n));
   double *o = REAL(out);
-  for (R_xlen_t i = 0; i < n; i++) {
-    int code = code_at(x, i);
-    if (code == 0) {
-      o[i] = value_at(x, i);
-    } else if (code == 1 && na) {
-      o[i] = NA_REAL;
-    } else {
-      uint64_t bits = 0x7fe0000000000000ULL + ((uint64_t) (code - 1) << 40);
-      memcpy(&o[i], &bits, sizeof bits);
-    }
-  }
+  if (TYPEOF(x) == REALSXP) dtatools_fill_keys(REAL_RO(x), o, n, na);
+  else for (R_xlen_t i = 0; i < n; i++) o[i] = code_at(x, i) == 0 ? value_at(x, i) : na ? NA_REAL : key_of_code(1);
   UNPROTECT(1);
   return out;
 }
