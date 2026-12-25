@@ -31,9 +31,10 @@ vectors; string columns are character vectors.
 
 String columns come back packed: they hold the text as read and
 make each R string when it is first used. Reading is fast and
-looking at, slicing or filtering a few rows stays cheap; the first
+looking at, filtering or sorting rows stays cheap; the first
 operation over every value of a column with many distinct values
-(\code{==}, \code{unique()}, sorting, grouping) pays the cost of making them.
+(\code{==}, \code{unique()}, sorting or grouping by it) pays the cost of making
+them, and the column and its copies keep them.
 A column with few distinct values is kept as those values and a
 code per row, so R makes one string per distinct value, and \code{\link[=tab]{tab()}},
 \code{\link[=dta_group_id]{dta_group_id()}} and \code{\link[=is_missing]{is_missing()}} work on the codes.

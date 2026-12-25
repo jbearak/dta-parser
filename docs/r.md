@@ -159,9 +159,10 @@ Every numeric type becomes double because R integers have a single
 
 String columns are read *packed*: dtatools keeps the bytes from the file
 and makes each R string when it is first used. Reading is fast, and
-printing or slicing a few rows stays cheap; the first operation over
-every value of a long column (`==`, `unique()`, sorting) pays for
-making the strings. This is invisible to your code.
+printing, filtering and sorting rows stay cheap; the first operation
+over every value of a long column (`==`, `unique()`, sorting by it) pays
+for making the strings, which the column and its copies then keep. This
+is invisible to your code.
 
 ## Select columns
 
