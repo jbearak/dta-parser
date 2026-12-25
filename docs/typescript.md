@@ -291,11 +291,12 @@ as above, don't count; previews do.
 
 ## Sharing the strL index between readers
 
-The first read of a strL variable scans the file's strLs to find each
-one. Readers of the same file in several worker threads can share that
-work: one reader's `strlIndex()` returns the index as bytes (copy them
-into a `SharedArrayBuffer` to share them), and the others take it as
-`strlIndex` when opening:
+A read of a strL variable scans the file's strLs, as far as the rows it
+asks for, to find each one; the next read goes on from there. Readers of
+the same file in several worker threads can share that work: one
+reader's `strlIndex()` scans whatever is left and returns the index of
+the whole file as bytes (copy them into a `SharedArrayBuffer` to share
+them), and the others take it as `strlIndex` when opening:
 
 ```ts
 import { openDtaFile } from "@jbearak/dta-parser/node";

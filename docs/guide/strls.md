@@ -22,9 +22,18 @@ handling in your code unless a column holds binary values:
 | R | character | an error naming the column ("holds binary strLs, which dtatools does not read"); skip the column with `col_select` |
 | TypeScript | `string` | `Uint8Array` elements |
 
-Reading a strL column costs a pass over the strL section to build an
-index of where each value starts, before the first row is read. If you
-select no strL column, the section is not read at all.
+To find each value, a read of a strL column scans the strL section. A
+read of some rows scans only as far as those rows' values: the first
+rows of a large file need only the start of the section, and rows near
+its end need nearly all of it. In TypeScript a reader keeps what it has
+found, so its later reads go on from there. A read that includes the
+last row scans the whole section, as does a file whose values are not
+stored in order of rows (dta-parser, haven, pandas and readstata13 all
+store them so). If you select no strL column, the section is not read
+at all.
+
+A damaged value in a part of the section that a read did not need gives
+no error until a read needs it.
 
 ## Writing
 
