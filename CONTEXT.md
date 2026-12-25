@@ -45,7 +45,10 @@ _Avoid_: GSO (the on-disk record's name)
 **Packed column**:
 A string column dtaparser has read but whose values are still the bytes
 from the file; R strings are made from them when the values are used.
-Once all are made, the column is *made*.
+Its copies, and subsets that keep a good part of its rows, share the
+bytes and the strings made. A column assigned into, or read whole
+through a C pointer, has all its strings made and gives up the bytes: it
+is then *made*.
 _Avoid_: lazy column, deferred strings (R's name for its own)
 
 **Dictionary column**:

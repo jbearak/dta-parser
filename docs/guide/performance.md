@@ -38,10 +38,16 @@ global, cached string object per value. dtatools reads string columns
 *packed*: it keeps the bytes from the file and makes R strings only
 when a value is used. Printing or slicing a few rows stays cheap; the
 first operation over every value of a column (`==`, `unique()`,
-sorting) pays for making them. A column with few distinct values is
+sorting) pays for making them. The strings made stay with the column
+and are shared by its copies, so later operations find them made.
+`filter()`, `arrange()` and `x[i]` on a column not used yet make none
+when they keep a good part of the rows, and `save_dta()` writes the
+result from the packed bytes; when they keep few rows they make those
+rows' strings only. A column with few distinct values is
 kept as those values plus a code per row, so R makes one string per
-distinct value. [ADR 0010](../adr/0010-packed-strings-in-r.md) and
-[ADR 0011](../adr/0011-dictionary-strings-in-r.md) explain why.
+distinct value. [ADR 0010](../adr/0010-packed-strings-in-r.md),
+[ADR 0011](../adr/0011-dictionary-strings-in-r.md) and
+[ADR 0065](../adr/0065-packed-strings-shared.md) explain why.
 
 **TypeScript.** The core runs as WebAssembly inside the package. Each
 call into it decodes at most 64 MiB, so a large read is a loop of

@@ -237,8 +237,17 @@ static const char *path_arg(SEXP x) {
 #endif
 }
 
+static SEXP do_nothing(void *unused) {
+  (void) unused;
+  return R_NilValue;
+}
+
 static SEXP finish(int status, SEXP holder, const char *err) {
   if (status == 2) R_ContinueUnwind(token);
+  // R keeps the last result of R_UnwindProtect in the token: here the last
+  // column allocated, which would live on, with every string made from it,
+  // until the next read. Leave it R_NilValue instead.
+  try_r(do_nothing, NULL, NULL);
   if (status == 1) Rf_error("%s", err);
   SEXP out = VECTOR_ELT(holder, 0);
   UNPROTECT(1);
