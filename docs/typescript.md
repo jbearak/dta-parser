@@ -771,7 +771,7 @@ went wrong without matching its message:
 |---|---|---|
 | `DTA_CORRUPT` | the file is damaged, or is not a .dta file | `Error` |
 | `DTA_TOO_LARGE` | the file is fine, but a value or read does not fit in memory | `Error` |
-| `DTA_IO` | reading the file, or writing the output, failed; `cause` holds what your `ReadAt` or sink threw | `Error` |
+| `DTA_IO` | reading the file, or writing the output, failed; `cause` holds what your `ReadAt` or sink threw, or says what count your `ReadAt` returned | `Error` |
 | `DTA_INVALID` | an argument is wrong: an unknown encoding, or data that cannot be written | `TypeError` or `RangeError` |
 | `DTA_OUT_OF_RANGE` | a variable or rows the file does not have | `RangeError` |
 | `DTA_CLOSED` | the reader was closed | `Error` |
@@ -843,8 +843,10 @@ From `@jbearak/dta-parser`:
 
 - `openDta(bytes, options?)`: open a file held in a `Uint8Array`.
 - `class DtaReader`: an open file. `new DtaReader(read, length, options?)`
-  opens any source given a `ReadAt` function `(into, offset) => void`
-  that fills `into` from byte `offset`. Members: `info`, `variables`,
+  opens any source given a `ReadAt` function `(into, offset) => number | void`
+  that fills `into` from byte `offset`. If it returns a number, as
+  `fs.readSync` does, that is how many bytes it read, and it is called
+  again for the rest; 0 before the end is a `DTA_IO` error. Members: `info`, `variables`,
   `readColumns(columns, range?)` (`range` is a `ReadRange`: `start`,
   `count`, `strings: "dictionary"` for `DictionaryColumn`s, and
   `maxStringBytes` for `PreviewColumn`s), `readRows(start, count, columns?)`,
