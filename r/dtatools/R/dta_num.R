@@ -341,11 +341,36 @@ format.dta_num <- function(x, ...) {
   out
 }
 
+# unname(format(x)[1:n]), making no text for the other values. format()
+# gives all values the width and decimals the whole column needs, and
+# format.info() finds those without making text.
+format_first <- function(x, n) {
+  layout <- format.info(x)
+  # formatC() warns from 50 decimals, which only a high `scipen` gives.
+  if (layout[2] >= 50) return(unname(format(x)[seq_len(n)]))
+  first <- numbers(x[seq_len(n)])
+  out <- formatC(first + 0, width = layout[1], digits = layout[2], format = if (layout[3] > 0) "e" else "f")
+  codes <- dta_codes(first)
+  out[codes > 0] <- format(MISSING_NAMES[codes[codes > 0]], width = layout[1])
+  out
+}
+
 #' @export
 print.dta_num <- function(x, ...) {
   label <- attr(x, "label", exact = TRUE)
   if (!is.null(label)) cat("<", printable(label), ">\n", sep = "")
-  print(format(x), quote = FALSE)
+  # R shows the first max.print values, and one more rather than omit one.
+  most <- getOption("max.print") + 1
+  # A subclass may have its own format().
+  if (length(x) <= most || !identical(class(x), "dta_num")) {
+    text <- format(x)
+  } else {
+    # The rest stay "", for R to count in its line on what it omitted.
+    text <- character(length(x))
+    text[seq_len(most)] <- format_first(x, most)
+    names(text) <- names(x)
+  }
+  print(text, quote = FALSE)
   labels <- attr(x, "labels", exact = TRUE)
   if (length(labels)) {
     labels <- labels[order(dta_keys(labels))]
