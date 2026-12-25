@@ -7,7 +7,7 @@ import type { EncodingName, ReadAt } from "./wasm";
 export type { DtaError, EncodingName, ErrorCode, ReadAt };
 
 import { MISSING, MISSING_NAMES, isMissing, missingValue, typedArrayKind, typedBytes, typedLength, type Cell, type Missing, type MissingName, type ValueLabels } from "./values";
-import { packNumbers, packTexts, wellFormed } from "./shared";
+import { codeTexts, packNumbers, packTexts, wellFormed } from "./shared";
 import { NAN_PAYLOADS, applyCodes, codesOf, missingCode } from "./tagged";
 
 export type { Cell, Missing, MissingName, ValueLabels };
@@ -763,6 +763,8 @@ export interface WriteDataset {
   sortedBy?: readonly string[];
 }
 
+/** The longest strN, in bytes; a longer text makes its variable strL. */
+const STRN_MAX = 2045;
 const STORAGE = { byte: 0, int: 1, long: 2, float: 3, double: 4 } as const;
 /** A numeric storage type's code, or undefined: only STORAGE's own keys, not "constructor" and the like. */
 const storageCode = (type: string | undefined): number | undefined => {
@@ -889,15 +891,24 @@ function writeViews(data: WriteDataset, sink: (bytes: Uint8Array) => void): void
     const textType = v.type === "string" || /^str[0-9]+$/.test(v.type ?? "");
     if (v.type === "strL" || textType || (v.type === undefined && v.values.some(isText))) {
       // A loop, not `every`, which skips an array's holes.
+      let strL = v.type === "strL";
+      let long = false;
       for (let i = 0; i < v.values.length; i++) {
-        if (!isText(v.values[i])) throw dtaError("DTA_INVALID", `${v.name} mixes strings and numbers`, undefined, TypeError);
+        const x = v.values[i];
+        if (!isText(x)) throw dtaError("DTA_INVALID", `${v.name} mixes strings and numbers`, undefined, TypeError);
+        if (typeof x !== "string") strL = true;
+        else if (x.length > STRN_MAX) long = true;
       }
       // R reads a string's labels as none, and its save drops them.
       if (labelSet) throw dtaError("DTA_INVALID", `${v.name} has value labels, which a .dta file holds only on numbers`, undefined, TypeError);
       const values = v.values as readonly (string | Uint8Array)[];
-      const strL = v.type === "strL" || values.some(isBytes);
-      const binary = strL ? Uint8Array.from(values, (x) => (isBytes(x) ? 1 : 0)) : undefined;
-      return { kind: "strings", meta, ...packTexts(values, v.name), binary };
+      // Repeated strLs go in once each, with a code per row: also where
+      // no type says strL but a text too long for strN will make it one.
+      const coded = strL || long ? codeTexts(values) : undefined;
+      const texts = coded?.texts ?? values;
+      const binary = strL ? Uint8Array.from(texts, (x) => (isBytes(x) ? 1 : 0)) : undefined;
+      const packed = packTexts(texts, v.name, coded && ((code) => coded.codes.indexOf(code)));
+      return { kind: "strings", meta, ...packed, binary, codes: coded?.codes };
     }
     const storage = storageCode(v.type);
     if (storage === undefined) throw dtaError("DTA_INVALID", `${v.name}: unknown type ${v.type}`, undefined, TypeError);

@@ -8,7 +8,7 @@
 //! of the data.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{hash_map::Entry, BinaryHeap, HashMap, HashSet};
 use std::io::Write;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -150,7 +150,7 @@ pub fn write_with(data: &Dataset, out: impl Write, options: &WriteOptions) -> Re
         .sum::<usize>()
         .saturating_mul(data.nobs);
     let threads = if numeric_bytes >= options.parallel_bytes { crate::threads::resolve(options.threads) } else { 1 };
-    let plan = Plan::new(data, threads)?;
+    let mut plan = Plan::new(data, threads)?;
     plan.write(data, &mut out, options, threads)?;
     out.flush()?;
     Ok(())
@@ -225,6 +225,8 @@ struct Plan<'a> {
     /// For each strL variable, the rows whose text is written to the
     /// strL section (the first of each distinct text), in order.
     strl_rows: Vec<Vec<usize>>,
+    /// For each strL variable (None for others), the texts seen last.
+    recent: Vec<Option<RecentTexts>>,
     value_labels: Vec<u8>,
     characteristics: Vec<u8>,
     /// How many of the sort keys the rows follow (see `sorted_keys`).
@@ -293,9 +295,10 @@ impl<'a> Plan<'a> {
                 .filter(|_| numeric.len() > 1)
                 .filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, check_next).ok())
                 .collect();
+            let mut spare = RecentTexts::SPARE;
             for (i, v) in data.variables.iter().enumerate() {
                 if errors[i].is_none() && !matches!(v.values, Values::Numbers(_)) {
-                    match plan_strings(i, v, data.nobs) {
+                    match plan_strings(i, v, data.nobs, &mut spare) {
                         Ok(plan) => strings[i] = Some(plan),
                         Err(e) => errors[i] = Some(e),
                     }
@@ -318,6 +321,7 @@ impl<'a> Plan<'a> {
         let mut strl_bytes = 0u64;
         let mut strl_first = Vec::with_capacity(k);
         let mut strl_rows = Vec::with_capacity(k);
+        let mut recent = Vec::with_capacity(k);
         for (v, plan) in data.variables.iter().zip(strings) {
             match plan {
                 Some(p) => {
@@ -325,11 +329,13 @@ impl<'a> Plan<'a> {
                     strl_bytes += p.strl_bytes;
                     strl_first.push(p.strl_first);
                     strl_rows.push(p.strl_rows);
+                    recent.push(p.recent);
                 }
                 None => {
                     types.push(v.storage);
                     strl_first.push(HashMap::default());
                     strl_rows.push(Vec::new());
+                    recent.push(None);
                 }
             }
         }
@@ -340,13 +346,14 @@ impl<'a> Plan<'a> {
             strl_bytes,
             strl_first,
             strl_rows,
+            recent,
             value_labels: value_labels(&data.value_labels)?,
             characteristics: characteristics(&data.characteristics)?,
             sorted: sorted_keys(data),
         })
     }
 
-    fn write(&self, data: &Dataset, out: &mut impl Write, options: &WriteOptions, threads: usize) -> Result<()> {
+    fn write(&mut self, data: &Dataset, out: &mut impl Write, options: &WriteOptions, threads: usize) -> Result<()> {
         let k = data.variables.len();
         let nobs = data.nobs as u64;
 
@@ -422,7 +429,9 @@ impl<'a> Plan<'a> {
         debug_assert_eq!(head.len() as u64, data_at + 6);
         out.write_all(&head)?;
 
-        self.write_rows(data, out, options, threads)?;
+        // Taken, so the tables are freed before the strLs are written.
+        let recent = std::mem::take(&mut self.recent);
+        self.write_rows(data, out, options, threads, recent)?;
 
         out.write_all(b"</data><strls>")?;
         self.write_strls(data, out)?;
@@ -432,15 +441,19 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
-    fn write_rows(&self, data: &Dataset, out: &mut impl Write, options: &WriteOptions, threads: usize) -> Result<()> {
+    fn write_rows(
+        &self,
+        data: &Dataset,
+        out: &mut impl Write,
+        options: &WriteOptions,
+        threads: usize,
+        mut recent: Vec<Option<RecentTexts>>,
+    ) -> Result<()> {
         if self.row_len == 0 || data.nobs == 0 {
             return Ok(());
         }
         let block_rows = (options.block_bytes / self.row_len).max(1);
         let slab_rows = (options.slab_bytes / self.row_len).max(1);
-        // Address caches for strL variables only.
-        let mut recent: Vec<Option<RecentTexts>> =
-            self.types.iter().map(|&t| (t == StorageType::StrL).then(RecentTexts::new)).collect();
         // A row longer than a block makes blocks of one row, past the
         // memory bound two blocks in flight would keep: write serially.
         if threads > 1 && self.row_len <= options.block_bytes && data.nobs > block_rows {
@@ -549,9 +562,9 @@ impl<'a> Plan<'a> {
                     let cache = recent[j].as_mut().expect("strL variables have a cache");
                     for (r, row) in slab.chunks_exact_mut(row_len).enumerate() {
                         let s = values.string(first + r);
-                        let first_row = cache.get(s).unwrap_or_else(|| {
+                        let first_row = cache.get(s).unwrap_or_else(|slot| {
                             let f = self.strl_first[j][&s];
-                            cache.put(s, f);
+                            cache.put(slot, s, f);
                             f
                         });
                         let cell = &mut row[offset..offset + 8];
@@ -614,6 +627,8 @@ struct StringPlan<'a> {
     strl_bytes: u64,
     strl_first: HashMap<StrlText<'a>, usize>,
     strl_rows: Vec<usize>,
+    /// The strL texts seen last (None for a strN variable).
+    recent: Option<RecentTexts>,
 }
 
 /// The checks of variable `v` that need none of its values.
@@ -633,7 +648,8 @@ fn check_metadata(v: &WriteVariable) -> Result<()> {
 }
 
 /// Check the string variable `v`, the `i`th, and choose its storage type.
-fn plan_strings<'a>(i: usize, v: &WriteVariable<'a>, nobs: usize) -> Result<StringPlan<'a>> {
+/// `spare` is what the variables' `RecentTexts` may still grow by.
+fn plan_strings<'a>(i: usize, v: &WriteVariable<'a>, nobs: usize, spare: &mut usize) -> Result<StringPlan<'a>> {
     let values = &v.values;
     // Text must be UTF-8 without NULs: readers stop a string at a NUL.
     let check = |(s, binary): (&[u8], bool), row: usize| {
@@ -645,7 +661,7 @@ fn plan_strings<'a>(i: usize, v: &WriteVariable<'a>, nobs: usize) -> Result<Stri
     };
     let longest = (0..nobs).map(|row| values.string(row).0.len()).max().unwrap_or(0);
     let strl = matches!(values, Values::StrLs(_)) || v.storage == StorageType::StrL;
-    let mut plan = StringPlan { storage: StorageType::StrL, strl_bytes: 0, strl_first: HashMap::default(), strl_rows: Vec::new() };
+    let mut plan = StringPlan { storage: StorageType::StrL, strl_bytes: 0, strl_first: HashMap::default(), strl_rows: Vec::new(), recent: None };
     if longest > STRN_MAX || strl {
         if nobs as u64 >= 1 << 48 || i + 1 >= 1 << 16 {
             return Err(Error::invalid("too many rows or variables for strLs in release 118"));
@@ -654,24 +670,28 @@ fn plan_strings<'a>(i: usize, v: &WriteVariable<'a>, nobs: usize) -> Result<Stri
         let mut recent = RecentTexts::new();
         for row in 0..nobs {
             let s = values.string(row);
-            if recent.get(s).is_some() {
-                continue;
-            }
-            let f = *plan.strl_first.entry(s).or_insert_with(|| {
-                plan.strl_rows.push(row);
-                row
-            });
-            if f == row {
-                check(s, row)?;
-                // A strL's length (with a text strL's closing NUL) is 32-bit.
-                if !fits_u32(s.0.len() + !s.1 as usize) {
-                    return Err(Error::invalid(format!("{} row {} is longer than a strL can hold (4 GiB)", v.name, row + 1)));
+            let Err(slot) = recent.get(s) else { continue };
+            let entry = match plan.strl_first.entry(s) {
+                Entry::Occupied(e) => {
+                    recent.put(slot, s, *e.get());
+                    if e.key().0.as_ptr() == s.0.as_ptr() {
+                        recent.missed(spare);
+                    }
+                    continue;
                 }
-
-                plan.strl_bytes += gso_len(s) as u64;
+                Entry::Vacant(e) => e,
+            };
+            check(s, row)?;
+            // A strL's length (with a text strL's closing NUL) is 32-bit.
+            if !fits_u32(s.0.len() + !s.1 as usize) {
+                return Err(Error::invalid(format!("{} row {} is longer than a strL can hold (4 GiB)", v.name, row + 1)));
             }
-            recent.put(s, f);
+            plan.strl_bytes += gso_len(s) as u64;
+            plan.strl_rows.push(row);
+            entry.insert(row);
+            recent.put(slot, s, row);
         }
+        plan.recent = Some(recent);
     } else {
         for row in 0..nobs {
             check(values.string(row), row)?;
@@ -1122,27 +1142,64 @@ fn characteristics(chars: &[Characteristic]) -> Result<Vec<u8>> {
 /// one text many times at the same address, so a row whose text is here
 /// skips hashing it. Texts stay put while the writer runs, so the same
 /// address and length means the same text.
-struct RecentTexts(Vec<(usize, usize, bool, usize)>);
+struct RecentTexts {
+    /// Address, length, whether binary, and the first row holding it
+    /// (`usize::MAX` for an empty slot). A power of two of them.
+    slots: Vec<(usize, usize, bool, usize)>,
+    /// Rows hashed since the table last grew though their text, at the
+    /// same address, had been here: another text had taken its slot.
+    misses: usize,
+}
 
 impl RecentTexts {
     const SLOTS: usize = 1024;
+    /// Slots that all the variables' tables may grow by, together: 8 MiB.
+    const SPARE: usize = 1 << 18;
 
     fn new() -> Self {
-        RecentTexts(vec![(0, 0, false, usize::MAX); Self::SLOTS])
+        RecentTexts { slots: vec![(0, 0, false, usize::MAX); Self::SLOTS], misses: 0 }
     }
 
-    fn slot(s: &[u8]) -> usize {
-        ((s.as_ptr() as usize >> 3) ^ s.len()) % Self::SLOTS
+    /// Long texts, each on pages of its own, have the same low address
+    /// bits, so every bit is mixed into the high ones the slot is taken from.
+    fn slot(&self, addr: usize, len: usize) -> usize {
+        let mixed = (addr as u64 ^ (len as u64).rotate_right(16)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed >> (64 - self.slots.len().trailing_zeros())) as usize
     }
 
-    /// The first row holding `s`, if `s` was seen here.
-    fn get(&self, (s, binary): (&[u8], bool)) -> Option<usize> {
-        let (addr, len, b, first) = self.0[Self::slot(s)];
-        (addr == s.as_ptr() as usize && len == s.len() && b == binary && first != usize::MAX).then_some(first)
+    /// The first row holding `s`, if `s` was seen here, else its slot.
+    fn get(&self, (s, binary): (&[u8], bool)) -> std::result::Result<usize, usize> {
+        let slot = self.slot(s.as_ptr() as usize, s.len());
+        let (addr, len, b, first) = self.slots[slot];
+        if addr == s.as_ptr() as usize && len == s.len() && b == binary && first != usize::MAX {
+            Ok(first)
+        } else {
+            Err(slot)
+        }
     }
 
-    fn put(&mut self, (s, binary): (&[u8], bool), first: usize) {
-        self.0[Self::slot(s)] = (s.as_ptr() as usize, s.len(), binary, first);
+    /// Keep the first row of `s` in the slot `get` gave.
+    fn put(&mut self, slot: usize, (s, binary): (&[u8], bool), first: usize) {
+        self.slots[slot] = (s.as_ptr() as usize, s.len(), binary, first);
+    }
+
+    /// Count a row whose text a larger table would have held, and grow
+    /// once there are many: texts that are all distinct never grow it.
+    fn missed(&mut self, spare: &mut usize) {
+        self.misses += 1;
+        let more = 3 * self.slots.len();
+        if self.misses * 4 < self.slots.len() || more > *spare {
+            return;
+        }
+        *spare -= more;
+        self.misses = 0;
+        let slots = vec![(0, 0, false, usize::MAX); self.slots.len() + more];
+        for old in std::mem::replace(&mut self.slots, slots) {
+            let k = self.slot(old.0, old.1);
+            if old.3 != usize::MAX {
+                self.slots[k] = old;
+            }
+        }
     }
 }
 
@@ -1158,5 +1215,63 @@ mod length_tests {
         assert!(fits_u32(u32::MAX as usize));
         #[cfg(target_pointer_width = "64")]
         assert!(!fits_u32(u32::MAX as usize + 1));
+    }
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use super::*;
+
+    /// The plan of a strL variable of `nobs` rows, and how many of the
+    /// `texts` its table holds at the end.
+    fn planned(texts: &[&[u8]], nobs: usize, at: impl Fn(usize) -> usize, spare: &mut usize) -> (RecentTexts, usize) {
+        let v = WriteVariable {
+            name: "s".into(),
+            storage: StorageType::StrL,
+            format: String::new(),
+            label: String::new(),
+            value_labels: String::new(),
+            values: Values::StrLs(Box::new(|row| (texts[at(row)], false))),
+        };
+        let recent = plan_strings(0, &v, nobs, spare).unwrap().recent.unwrap();
+        let held = texts.iter().filter(|t| recent.get((t, false)).is_ok()).count();
+        (recent, held)
+    }
+
+    #[test]
+    fn texts_a_page_apart_are_not_hashed_row_after_row() {
+        // Long R strings each start at the same place in a page of their
+        // own, and all took the same few slots of the table.
+        const PAGE: usize = 8192;
+        let mut bytes = vec![b'y'; 1000 * PAGE];
+        for (i, page) in bytes.chunks_mut(PAGE).enumerate() {
+            page[..4].copy_from_slice(format!("{i:4}").as_bytes());
+        }
+        let texts: Vec<&[u8]> = bytes.chunks(PAGE).map(|page| &page[..100]).collect();
+        let (recent, held) = planned(&texts, 50_000, |row| row % 1000, &mut RecentTexts::SPARE.clone());
+        assert!(recent.slots.len() > RecentTexts::SLOTS);
+        assert!(held > 900, "{held} of 1000 texts held");
+        // With nothing spare the table stays as it was made.
+        let (recent, _) = planned(&texts, 50_000, |row| row % 1000, &mut 0);
+        assert_eq!(recent.slots.len(), RecentTexts::SLOTS);
+    }
+
+    #[test]
+    fn only_texts_that_repeat_grow_the_table_and_no_further_than_what_is_spare() {
+        let own: Vec<String> = (0..100_000).map(|i| format!("text {i}")).collect();
+        let texts: Vec<&[u8]> = own.iter().map(|t| t.as_bytes()).collect();
+        let mut spare = RecentTexts::SPARE;
+        let (recent, _) = planned(&texts, 100_000, |row| row, &mut spare);
+        assert_eq!((recent.slots.len(), spare), (RecentTexts::SLOTS, RecentTexts::SPARE));
+        // One text at two addresses is hashed whatever the table's size.
+        let copies: Vec<&[u8]> = (0..100_000).map(|i| &texts[i][..4]).collect();
+        let (recent, _) = planned(&copies, 100_000, |row| row, &mut spare);
+        assert_eq!((recent.slots.len(), spare), (RecentTexts::SLOTS, RecentTexts::SPARE));
+        for _ in 0..3 {
+            let before = spare;
+            let (recent, _) = planned(&texts, 1_000_000, |row| row % 100_000, &mut spare);
+            assert_eq!(before - spare, recent.slots.len() - RecentTexts::SLOTS);
+        }
+        assert!(spare < RecentTexts::SPARE);
     }
 }
