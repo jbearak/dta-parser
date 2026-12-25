@@ -282,6 +282,7 @@ assign_lines <- function(target, rows, expr, by) {
 # One step's values for the `groups` of `rows` (NULL for all; `m` of them),
 # as one dibble column over those rows. Each group's value is evaluated on
 # its own rows, but for the FOLDS, which C gives for nearly all of them.
+# With fewer than FOLD_GROUPS, R is done before a fold is recognised.
 grouped <- function(step, columns, rows, groups, m, env) {
   values <- function(groups) {
     lapply(groups, function(loc) {
@@ -289,7 +290,7 @@ grouped <- function(step, columns, rows, groups, m, env) {
       if (is.null(value) || .Call(C_dta_plain, value, length(loc))) value else group_value(value, step, length(loc))
     })
   }
-  fold <- known_fold(step$value, columns$cols, env)
+  fold <- if (length(groups) >= FOLD_GROUPS) known_fold(step$value, columns$cols, env)
   if (is.null(fold)) return(combined(values(groups), groups, m, step))
   folded <- .Call(C_dta_fold, fold$kind, fold$skip, fold$x, fold$op, fold$of, groups, rows, m)
   # C leaves the first group, whose value has the column's attributes, and
@@ -302,6 +303,8 @@ grouped <- function(step, columns, rows, groups, m, env) {
   out[at] <- numbers(rest)[at]
   restore(out, rest)
 }
+
+FOLD_GROUPS <- 10
 
 # The values C computes for all the groups at once, as docs/r.md writes
 # them for a numeric column `x`; `.rm` marks those with na.rm = TRUE.

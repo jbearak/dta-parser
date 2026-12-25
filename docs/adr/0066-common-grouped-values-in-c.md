@@ -8,9 +8,9 @@ together cost 18 to 37 microseconds per group, so
 `mean(w, na.rm = TRUE)` took 7.5 seconds of CPU time for 200,000 groups.
 
 Two things changed. C now slices the columns and puts the values
-together, which leaves 3 to 5 microseconds per group before the value's
+together, which leaves 4 to 6 microseconds per group before the value's
 own work. And a short list of values, `FOLDS` in `R/assign.R`, is
-computed in C for all the groups in one pass, in about 0.05 seconds for
+computed in C for all the groups in one pass, in 0.05 to 0.1 seconds for
 200,000 groups:
 
 - `.N`, `seq_len(.N)`, `x[1]` and `sum(!is_missing(x))`;
@@ -30,7 +30,9 @@ warnings, errors and choice between `.` and a letter stay R's.
 The value must be written exactly as in the list, and every function in
 it must be base R's or dtatools' own as seen from the caller. If the
 caller has a `mean` of their own, or an S3 method for `dta_num` that R
-would have called, each group is evaluated as before.
+would have called, each group is evaluated as before. So is a line with
+fewer than 10 groups: finding a value in the list takes about 50
+microseconds, as long as evaluating it for that many groups.
 
 ## Considered options
 

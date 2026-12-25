@@ -51,6 +51,8 @@ test_that("a value C computes for all the groups is the one R gives group by gro
 })
 
 test_that("grouped values are right, letters and labels included", {
+  # Two groups are enough for C to compute a value for all of them.
+  local_mocked_bindings(FOLD_GROUPS = 2)
   d <- dibble(g = c(1, 2, 1, 2, 3), x = dta_num(c(1, .d, 3, 5, NA), storage = "int", label = "X", labels = c(DK = .d)), w = c(2, 4, 6, 8, 10))
   text <- function(line) as.character(eval(line)$y)
   expect_identical(text(quote(recoded(d[, y, by = g] := mean(x, na.rm = TRUE)))), c("2", "5", "2", "5", "."))
@@ -95,6 +97,7 @@ test_that("a line evaluates a common value once, and others without dta_num's me
 })
 
 test_that("the caller's own functions and methods are called, for every group", {
+  local_mocked_bindings(FOLD_GROUPS = 2)
   d <- dibble(g = c(1, 1, 2, 3), w = c(1, 3, 5, 7))
   calls <- 0
   mine <- function(...) {
@@ -133,6 +136,7 @@ test_that("the caller's own functions and methods are called, for every group", 
 })
 
 test_that("columns named as functions or pronouns do not mislead a grouped value", {
+  local_mocked_bindings(FOLD_GROUPS = 2)
   d <- dibble(g = c(1, 1, 2), mean = c(1, 3, 5), .N = c(7, 8, 9), .data = c(4, 4, 4))
   expect_identical(as.character(recoded(d[, y, by = g] := mean(mean))$y), c("2", "2", "5"))
   expect_identical(as.character(recoded(d[, y, by = g] := mean - mean(mean))$y), c("-1", "1", "0"))
