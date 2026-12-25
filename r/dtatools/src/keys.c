@@ -10,7 +10,7 @@
 #include <Rinternals.h>
 
 // 0 for a number, 1 for `.` (NA, or any other NaN), 2 to 27 for `.a` to `.z`.
-static int code_of(double x) {
+int dtatools_code_of(double x) {
   if (!ISNAN(x)) return 0;
   uint64_t bits;
   memcpy(&bits, &x, sizeof bits);
@@ -22,7 +22,7 @@ static int code_of(double x) {
 // The code of element i of a numeric, integer or logical vector.
 static int code_at(SEXP x, R_xlen_t i) {
   switch (TYPEOF(x)) {
-  case REALSXP: return code_of(REAL(x)[i]);
+  case REALSXP: return dtatools_code_of(REAL(x)[i]);
   case INTSXP: return INTEGER(x)[i] == NA_INTEGER;
   case LGLSXP: return LOGICAL(x)[i] == NA_LOGICAL;
   default: return 0;

@@ -58,7 +58,11 @@ dta_num <- function(x = double(), labels = NULL, label = NULL, storage = NULL, f
 }
 
 # Copy the dta_num attributes of `from` onto the plain vector `x`.
+# R gives a vector of 64 or more values new attributes on a wrapper that
+# shares its data, which C code cannot ask for, so only shorter ones (a
+# prototype, a group's values) go to C.
 restore <- function(x, from) {
+  if (length(x) < 64L) return(.Call(C_dta_restore, x, from))
   for (a in DTA_ATTRIBUTES) attr(x, a) <- attr(from, a, exact = TRUE)
   class(x) <- "dta_num"
   x
@@ -383,7 +387,13 @@ vec_proxy_equal.dta_num <- function(x, ...) dta_keys(x, keep_na = TRUE)
 vec_proxy_compare.dta_num <- function(x, ...) dta_keys(x)
 vec_proxy_order.dta_num <- function(x, ...) dta_keys(x)
 vec_ptype_abbr.dta_num <- function(x, ...) if (length(attr(x, "labels", exact = TRUE))) "dta+lbl" else "dta"
-vec_ptype2.dta_num.dta_num <- function(x, y, ...) with_attributes(double(), combined_attributes(list(x, y)))
+# vctrs asks for the prototype four times for each pair of columns it
+# combines; without a method it slices the column each time. The C
+# functions here give NULL for what they leave to the R code.
+vec_ptype.dta_num <- function(x, ...) .Call(C_dta_ptype, x) %||% vctrs::vec_slice(x, 0L)
+vec_ptype2.dta_num.dta_num <- function(x, y, ...) {
+  .Call(C_dta_ptype2, x, y) %||% with_attributes(double(), combined_attributes(list(x, y)))
+}
 # Plain numbers' values are not known here, so the result is double,
 # which holds them all (R's integers pass long's limit).
 vec_ptype2.dta_num.double <- function(x, y, ...) widen_to(restore(double(), x), "double")
@@ -393,6 +403,9 @@ vec_ptype2.integer.dta_num <- function(x, y, ...) widen_to(restore(double(), y),
 vec_ptype2.dta_num.logical <- function(x, y, ...) restore(double(), x)
 vec_ptype2.logical.dta_num <- function(x, y, ...) restore(double(), y)
 vec_cast.dta_num.dta_num <- function(x, to, ...) {
+  out <- .Call(C_dta_cast, x, to)
+  # An empty one for a longer `x` says that `to` holds it as it is.
+  if (!is.null(out)) return(if (length(out) == length(x)) out else restore(numbers(x), to))
   # A code `x` labels otherwise would show `to`'s text (rows_update()).
   from <- attr(x, "labels", exact = TRUE)
   into <- attr(to, "labels", exact = TRUE)

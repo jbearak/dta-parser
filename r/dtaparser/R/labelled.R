@@ -205,8 +205,15 @@ as.character.dtaparser_labelled <- function(x, ...) {
 #' @export
 mtfrm.dtaparser_labelled <- function(x) vctrs::vec_data(x)
 
+# vctrs asks for the prototype four times for each pair of columns it
+# combines; without a method it slices the column each time. The C
+# functions here give NULL for what they leave to the R code.
+#' @export
+vec_ptype.dtaparser_labelled <- function(x, ...) .Call(C_dta_labelled_ptype, x) %||% vctrs::vec_slice(x, 0L)
+
 #' @export
 vec_ptype2.dtaparser_labelled.dtaparser_labelled <- function(x, y, ...) {
+  if (!is.null(type <- .Call(C_dta_labelled_ptype2, x, y))) return(type)
   both_integer <- is.integer(vctrs::vec_data(x)) && is.integer(vctrs::vec_data(y))
   new_labelled(if (both_integer) integer() else double(), union_labels(x, y), first_label(x, y), first_format(x, y))
 }
@@ -227,6 +234,16 @@ vec_ptype2.integer.dtaparser_labelled <- function(x, y, ...) {
 
 #' @export
 vec_cast.dtaparser_labelled.dtaparser_labelled <- function(x, to, ..., x_arg = "", to_arg = "", call = rlang::caller_env()) {
+  out <- .Call(C_dta_labelled_cast, x, to)
+  if (!is.null(out)) {
+    # An empty one for a longer `x`: its attributes are all `x` needs, set
+    # here as R shares a long vector's data with the copy it sets them on.
+    if (length(out) != length(x)) {
+      attributes(x) <- attributes(out)
+      return(x)
+    }
+    return(out)
+  }
   merged <- union_labels(to, x)
   if (length(merged) != length(labels_of(to))) {
     extra <- setdiff(label_keys(labels_of(x)), label_keys(labels_of(to)))

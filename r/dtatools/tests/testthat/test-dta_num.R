@@ -235,3 +235,104 @@ test_that("rows_update() refuses a value its column cannot hold or label", {
   b <- dibble(id = 1L, x = dta_num(1, labels = c(Yes = 1, No = 2)))
   expect_identical(val_label(dplyr::rows_update(a, b, by = "id")$x), "Yes")
 })
+
+# Combining columns: the C shortcuts in front of the vctrs methods, and
+# what they leave to the R code.
+
+test_that("combining columns of one type makes no copy of them", {
+  x <- dta_num(rep(c(1, 0), 500), labels = c(No = 0, Yes = 1, dk = .d), label = "Wants", storage = "byte")
+  y <- dta_num(rep(c(0, 1), 500), labels = c(No = 0, Yes = 1, dk = .d), label = "Wants", storage = "byte")
+  type <- vctrs::vec_ptype2(x, y)
+  expect_identical(attributes(type), attributes(x))
+  expect_true(rlang::is_reference(vctrs::vec_cast(y, type), y))
+  expect_true(rlang::is_reference(attr(type, "labels"), attr(x, "labels")))
+})
+
+test_that("a cast that changes only attributes shares the data of a long column", {
+  skip_if_not(capabilities("profmem"))
+  x <- dta_num(rep(c(1, 0), 50000), labels = c(No = 0, Yes = 1), storage = "byte")
+  to <- vctrs::vec_ptype2(x, dta_num(2, labels = c(Maybe = 2), storage = "int"))
+  log <- tempfile()
+  Rprofmem(log, threshold = 1e5)
+  y <- vctrs::vec_cast(x, to)
+  z <- vctrs::vec_restore(vctrs::vec_proxy(x), to)
+  Rprofmem(NULL)
+  expect_length(grep("^[0-9]+ ?:", readLines(log)), 0)
+  expect_identical(attributes(y), attributes(to))
+  expect_identical(attributes(z), attributes(to))
+  y[1] <- 5
+  z[1] <- 6
+  expect_identical(numbers(x)[1:2], c(1, 0))
+})
+
+test_that("labels merge with the first column's first, letters apart", {
+  x <- dta_num(c(3, .d), labels = c(Three = 3, "Don't know" = .d, One = 1), label = "First")
+  y <- dta_num(c(2, .a), labels = c("Don't know" = .a, Two = 2, Three = 3), label = "Second", format = "%8.0g")
+  both <- vctrs::vec_c(x, y)
+  expect_identical(names(val_labels(both)), c("Three", "Don't know", "One", "Don't know", "Two"))
+  expect_identical(code_text(attr(both, "labels")), c("3", ".d", "1", ".a", "2"))
+  expect_identical(attr(both, "label"), "First")
+  expect_identical(attr(both, "format"), "%8.0g")
+  expect_identical(attributes(c(x, y)), attributes(both))
+  expect_error(vctrs::vec_c(x, dta_num(1, labels = c(Refused = .d))), "cannot combine labels: .d is \"Don't know\" in one and \"Refused\"")
+})
+
+test_that("vctrs combines every pair of storages and label sets as c() does", {
+  storages <- c("byte", "int", "long", "float", "double")
+  sets <- list(NULL, c(a = 1, b = 2), c(b = 2, a = 1), c(a = 1, a = 1), c(a = 1, c = 3), c(a = 1, d = .d), structure(c(a = 1, b = 2), note = "by hand"))
+  column <- function(storage, labels, name) structure(dta_num(1, storage = storage), labels = labels, label_set = name)
+  for (s in storages) for (t in storages) {
+    expect_identical(attributes(vctrs::vec_c(column(s, NULL, NULL), column(t, NULL, NULL))), attributes(c(column(s, NULL, NULL), column(t, NULL, NULL))))
+  }
+  for (a in sets) for (b in sets) for (m in list(NULL, "m")) for (n in list(NULL, "n")) {
+    x <- column("byte", a, m)
+    y <- column("int", b, n)
+    expect_identical(attributes(vctrs::vec_ptype2(x, y)), attributes(c(x, y)))
+  }
+  twice <- column("byte", c(a = 1, z = 1), NULL)
+  expect_error(vctrs::vec_c(twice, twice), "cannot combine labels: 1 is \"a\" in one and \"z\"")
+})
+
+test_that("a float column still refuses a number it would round, at any length", {
+  to <- dta_num(double(), storage = "float")
+  for (n in c(1, 63, 64, 1000)) {
+    fits <- dta_num(rep_len(c(0.5, NA, .a, -3), n), storage = "float", label = "L")
+    expect_true(identical(numbers(vctrs::vec_cast(fits, to)), numbers(fits), single.NA = FALSE))
+    for (bad in c(0.1, 16777217, 2^127, -Inf)) {
+      x <- fits
+      x[n] <- bad
+      expect_error(vctrs::vec_cast(x, to), "a float column cannot hold")
+    }
+  }
+})
+
+test_that("setting the attributes of a dta_num changes no other column", {
+  x <- dta_num(c(1, 2), labels = c(a = 1), label = "x", storage = "byte")
+  plain <- c(5, 6)
+  held <- list(plain)
+  y <- restore(plain, x)
+  z <- restore(held[[1]], x)
+  expect_identical(plain, c(5, 6))
+  expect_identical(held, list(c(5, 6)))
+  expect_identical(attributes(y), attributes(x))
+  expect_identical(attributes(restore(y, dta_num(1))), attributes(dta_num(1)))
+  expect_identical(attr(y, "label"), "x")
+  expect_identical(attributes(z), attributes(x))
+  expect_identical(names(restore(c(p = 1, q = 2), x)), c("p", "q"))
+})
+
+test_that("combining survives a collection at every allocation", {
+  x <- dta_num(c(1, NA), labels = c(One = 1, Three = 3), label = "L", storage = "byte")
+  y <- dta_num(c(2, .d), labels = c(Two = 2, D = .d, Three = 3), storage = "int")
+  run <- function() {
+    type <- vec_ptype2.dta_num.dta_num(vec_ptype.dta_num(x), vec_ptype.dta_num(y))
+    list(type, vec_cast.dta_num.dta_num(x, type), vec_cast.dta_num.dta_num(y, type))
+  }
+  expected <- run()
+  gctorture(TRUE)
+  on.exit(gctorture(FALSE))
+  got <- run()
+  gctorture(FALSE)
+  expect_true(identical(got, expected, single.NA = FALSE))  # .a apart from .b
+  expect_identical(names(val_labels(got[[1]])), c("One", "Three", "Two", "D"))
+})
