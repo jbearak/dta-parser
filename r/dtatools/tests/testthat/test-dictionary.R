@@ -143,6 +143,33 @@ test_that("tab, dta_group_id and is_missing agree on dictionary and plain column
   expect_identical(values(dict$s), s)
 })
 
+test_that("tab, dta_group_id and is_missing agree on subsets of dictionary and plain columns", {
+  s <- rep(c("b", "", "a", "café", "b", "", "Z", "a", "b"), 3)
+  path <- tempfile(fileext = ".dta")
+  save_dta(dibble(s = s), path)
+  dict <- read_dta(path)$s
+  plain <- read_plain(path)$s
+  # The last has no "Z", which stays in its dictionary; the others have NA.
+  for (i in list(27:1, which(s != "Z"), c(1:20, NA), c(1:20, 99))) {
+    x <- dict[i]
+    y <- plain[i]
+    expect_true(has_dictionary(x))
+    expect_false(has_dictionary(y))
+    expect_identical(state(x), state(dict))
+    # A plain column's subset has codes, but not of distinct values.
+    expect_null(dtatools:::dictionary(y))
+    expect_identical(is.null(dtatools:::dictionary(x)), anyNA(s[i]))
+    for (missing in c(FALSE, TRUE)) {
+      expect_identical(tab(x, missing = missing), tab(s[i], missing = missing))
+      expect_identical(tab(y, missing = missing), tab(s[i], missing = missing))
+      expect_identical(dta_group_id(x, missing = missing), dta_group_id(s[i], missing = missing))
+      expect_identical(dta_group_id(y, missing = missing), dta_group_id(s[i], missing = missing))
+    }
+    expect_identical(is_missing(x), is_missing(s[i]))
+    expect_identical(is_missing(y), is_missing(s[i]))
+  }
+})
+
 test_that("changing what dictionary() returns leaves the column alone", {
   x <- read_dta(dict_file())$s
   y <- x

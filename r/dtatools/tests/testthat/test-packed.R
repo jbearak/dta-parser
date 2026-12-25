@@ -121,6 +121,112 @@ test_that("an assignment into one copy never shows in another", {
   }
 })
 
+# Values that are all distinct, with the lengths and characters a file has.
+long_expected <- c("", "café", sprintf("id%03d", 1:198))
+
+# Every kind of index, for a column of n rows.
+indices <- function(n) {
+  list(
+    none = integer(), zero = 0, all = seq_len(n), reversed = n:1, double = as.double(n:3),
+    negative = -(1:7), logical = rep(c(TRUE, FALSE, TRUE), length.out = n), "logical NA" = rep(c(TRUE, NA), length.out = n),
+    repeated = rep(c(5L, 2L, 5L), n), "NA and past the end" = c(NA, seq_len(n), n + 1, 2^31 + 5, NA),
+    "all NA" = rep(NA_integer_, n), few = c(3L, 1L), "few, some missing" = c(2, NA, n + 1), fractions = c(1.9, seq_len(n) + 0.5)
+  )
+}
+
+test_that("subsets hold what a plain vector's do, whatever the index", {
+  for (s in list(long_expected, rep(expected, 20))) {
+    path <- packed_file(s)
+    for (read in list(read_plain, read_dta)) for (use in c("none", "one", "all")) {
+      x <- read(path)$s
+      if (use == "one") x[[3]]
+      if (use == "all") nchar(x)
+      for (name in names(indices(length(s)))) {
+        i <- indices(length(s))[[name]]
+        y <- x[i]
+        expect_identical(anyNA(y), anyNA(s[i]), label = name)
+        expect_identical(values(y), s[i], label = name)
+        # A subset of a subset, before and after its strings are made.
+        for (j in indices(length(s[i]))[c("reversed", "logical", "NA and past the end", "few")]) {
+          expect_identical(values(x[i][j]), s[i][j], label = name)
+          expect_identical(values(y[j]), s[i][j], label = name)
+        }
+      }
+      expect_identical(values(vctrs::vec_slice(x, c(NA, 9:1, 5L))), s[c(NA, 9:1, 5L)])
+      expect_identical(values(x), s)
+    }
+  }
+})
+
+test_that("a subset that keeps a good part shares the text and makes no string", {
+  path <- packed_file(long_expected)
+  x <- read_plain(path)$s
+  y <- x[x_rows <- c(150:51, NA)]
+  expect_identical(c(state(x), state(y)), c(0, 0))
+  expect_false(has_dictionary(y))
+  # A string made through one is made for the other; NA is not made.
+  expect_identical(y[[1]], long_expected[150])
+  expect_identical(y[[101]], NA_character_)
+  expect_identical(c(state(x), state(y)), c(1, 1))
+  # Making the whole subset makes only the strings it has.
+  expect_identical(sort(y), sort(long_expected[x_rows]))
+  expect_identical(state(x), 100)
+  z <- y[2:101]
+  expect_identical(state(z), 100)
+  expect_identical(values(z), long_expected[x_rows][2:101])
+  skip_if_not_installed("dplyr")
+  d <- read_plain(path)
+  expect_identical(state(dplyr::filter(d, n > 100)$s), 0)
+  expect_identical(state(dplyr::arrange(d, -n)$s), 0)
+  expect_identical(state(d$s), 0)
+  expect_identical(values(dplyr::arrange(d, -n)$s), rev(long_expected))
+})
+
+test_that("a subset does not keep much more text than its strings are worth", {
+  # Few rows: a plain vector.
+  x <- read_plain(packed_file(long_expected))$s
+  expect_identical(state(x[1:10]), -2)
+  expect_identical(state(x[seq(1, 200, 9)]), -2)
+  # Most rows, but not the one with nearly all the text.
+  s <- c(strrep("long ", 40000), long_expected)
+  x <- read_plain(packed_file(s))$s
+  expect_identical(state(x[-1]), -2)
+  expect_identical(values(x[-1]), s[-1])
+  # Many rows of few values.
+  expect_identical(state(x[rep(2:9, 100)]), -2)
+  # The long value repeated counts once: it is one string.
+  expect_identical(state(x[c(1, 1, 2)]), -2)
+  expect_identical(state(read_plain(packed_file(s))$s[1:100]), 0)
+  # Most strings made: pointers to them are as cheap as codes.
+  x <- read_plain(packed_file(long_expected))$s
+  nchar(x)
+  expect_identical(state(x[1:150]), -2)
+})
+
+test_that("an assignment into a subset or its source never shows in the other", {
+  for (s in list(long_expected, rep(expected, 20))) {
+    path <- packed_file(s)
+    n <- length(s)
+    for (read in list(read_plain, read_dta)) for (use in c("none", "all")) {
+      x <- read(path)$s
+      y <- x[n:1]
+      z <- y[n:1]
+      w <- z
+      if (use == "all") nchar(z)
+      y[1:2] <- c("y", NA)
+      expect_identical(values(y), c("y", NA, rev(s)[-(1:2)]))
+      expect_identical(values(z), s)
+      x[3] <- "x"
+      expect_identical(values(x), c(s[1:2], "x", s[-(1:3)]))
+      expect_identical(values(z), s)
+      z[1] <- "z"
+      expect_identical(values(z), c("z", s[-1]))
+      expect_identical(values(w), s)
+      expect_identical(values(y), c("y", NA, rev(s)[-(1:2)]))
+    }
+  }
+})
+
 test_that("saveRDS writes a plain character vector", {
   x <- read_plain(packed_file())$s
   path <- tempfile(fileext = ".rds")
@@ -128,6 +234,13 @@ test_that("saveRDS writes a plain character vector", {
   y <- readRDS(path)
   expect_identical(state(y), -2)
   expect_identical(y, x)
+  # A subset too, NA and all, without the rest of the text.
+  x <- read_plain(packed_file(long_expected))$s[c(100:1, NA)]
+  expect_identical(state(x), 0)
+  saveRDS(x, path)
+  y <- readRDS(path)
+  expect_identical(state(y), -2)
+  expect_identical(y, long_expected[c(100:1, NA)])
 })
 
 test_that("dplyr gives the same results on packed and plain columns", {
@@ -179,5 +292,26 @@ test_that("copies made and changed under garbage collection", {
     gctorture(FALSE)
     expect_identical(values(y), c("new", s[-1]))
     expect_identical(values(z), c(s[1], "newer", s[-(1:2)]))
+  }
+})
+
+test_that("subsets under garbage collection", {
+  path <- packed_file(rep(expected, 5))
+  s <- rep(expected, 5)
+  for (read in list(read_plain, read_dta)) {
+    x <- read(path)$s
+    gctorture(TRUE)
+    y <- x[c(30:1, NA)]
+    few <- x[c(2L, NA)]
+    rm(x)
+    z <- y[-1]
+    invisible(z[[2]])
+    w <- sort(z)
+    z[1] <- "new"
+    gctorture(FALSE)
+    expect_identical(values(few), c("", NA))
+    expect_identical(values(y), c(rev(s), NA))
+    expect_identical(values(z), c("new", rev(s)[-(1:2)], NA))
+    expect_identical(values(w), sort(rev(s)[-1]))
   }
 })

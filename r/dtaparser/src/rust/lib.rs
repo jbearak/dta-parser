@@ -1298,8 +1298,9 @@ unsafe fn string_values<'a>(x: Sexp, nobs: usize) -> Values<'a> {
             let text = if len == 0 { &[][..] } else { slice(RAW(bytes) as *const u8, len) };
             let codes = (TYPEOF(codes) == INTSXP).then(|| slice(INTEGER(codes) as *const c_int, nobs));
             Values::Strings(Box::new(move |r| {
-                // read_dta wrote the codes and ends, so they are in range;
-                // a missing row is "", as NA is.
+                // read_dta wrote the codes and ends, and strings.c the codes
+                // of a subset, so they are in range; a missing row is "",
+                // as NA is.
                 let j = match codes {
                     Some(c) if c[r] == NA_INTEGER => return &[][..],
                     Some(c) => c[r] as usize,

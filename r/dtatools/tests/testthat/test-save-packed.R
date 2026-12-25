@@ -33,6 +33,9 @@ test_that("packed plain, packed dictionary, partly made and made columns write a
   cases <- list(
     "packed plain" = function() read_plain(path),
     "packed dictionary" = function() read_dta(path),
+    "a subset, packed plain" = function() read_plain(path)[c(40:7, 3, 3), ],
+    "a subset, packed dictionary" = function() read_dta(path)[c(40:7, 3, 3), ],
+    "a subset with an NA" = function() data.frame(lapply(read_plain(path), function(x) x[c(NA, 40:2)])),
     "partly made" = function() {
       d <- read_plain(path)
       for (n in names(d)) invisible(d[[n]][[3]])
@@ -48,6 +51,7 @@ test_that("packed plain, packed dictionary, partly made and made columns write a
     d <- cases[[what]]()
     before <- vapply(d, state, 0)
     if (what == "packed dictionary") expect_true(has_dictionary(d$dict), label = what)
+    if (startsWith(what, "a subset")) expect_true(all(before == 0), label = what)
     if (what == "made, with an NA") expect_true(all(before == -1), label = what)
     if (what == "partly made") expect_true(all(before > 0), label = what)
     ours <- bytes_of(d)
