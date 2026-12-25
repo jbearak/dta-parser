@@ -44,9 +44,10 @@ pub(crate) struct StrlIndex {
     /// Where each entry was before `finish` sorted them, if lookups had
     /// begun by then: `position` keeps the answers it gave.
     places: Vec<u32>,
-    /// The entry after the last one found: rows are read in order, so it
-    /// is usually the next one asked for.
-    cursor: AtomicUsize,
+    /// The entry found last for each variable (by its number modulo 8):
+    /// rows are read in order, so the next one asked for is usually the
+    /// one after it, or the same again.
+    found: [AtomicUsize; 8],
 }
 
 fn too_large() -> Error {
@@ -267,28 +268,32 @@ impl StrlIndex {
         Ok(index)
     }
 
-    /// Which entry `key` is, if it is there; `hint` is a likely one.
-    #[inline]
-    fn find(&self, key: u64, hint: usize) -> Option<usize> {
-        if self.keys.get(hint) == Some(&key) {
-            return Some(hint);
-        }
-        if !self.part {
-            return self.keys.binary_search(&key).ok();
-        }
-        // In the file's order, the row's strLs of other variables may lie
-        // between the hint and `key`: look a few entries on first.
-        match self.keys.iter().skip(hint).take(8).position(|&k| k == key) {
-            Some(i) => Some(hint + i),
-            None => self.keys.binary_search_by_key(&by_row(key), |&k| by_row(k)).ok(),
-        }
+    /// Which entry `key` is, if it is there.
+    fn find(&self, key: u64) -> Option<usize> {
+        let found = &self.found[(key >> O_BITS) as usize % 8];
+        let last = found.load(Ordering::Relaxed);
+        let is = |i: usize| self.keys.get(i) == Some(&key);
+        let i = if is(last) {
+            return Some(last);
+        } else if is(last + 1) {
+            last + 1
+        } else if !self.part {
+            self.keys.binary_search(&key).ok()?
+        } else {
+            // In the file's order, a variable's strLs have those of the
+            // others between them.
+            match (last + 2..last + 8).find(|&i| is(i)) {
+                Some(i) => i,
+                None => self.keys.binary_search_by_key(&by_row(key), |&k| by_row(k)).ok()?,
+            }
+        };
+        found.store(i, Ordering::Relaxed);
+        Some(i)
     }
 
     /// The entry for `key`, if the index has one.
     pub fn get(&self, key: u64) -> Option<StrlEntry> {
-        let i = self.find(key, self.cursor.load(Ordering::Relaxed))?;
-        self.cursor.store(i + 1, Ordering::Relaxed);
-        Some(self.entry(i))
+        self.find(key).map(|i| self.entry(i))
     }
 
     /// The (variable, observation) of the strL with the smallest key.
@@ -301,12 +306,10 @@ impl StrlIndex {
         self.keys.len()
     }
 
-    /// Where `key` is among the entries, if it is there: usually the
-    /// entry `get` found last. The answer stays the same as the index
-    /// grows and when it is finished.
+    /// Where `key` is among the entries, if it is there. The answer stays
+    /// the same as the index grows and when it is finished.
     pub fn position(&self, key: u64) -> Option<usize> {
-        let last = self.cursor.load(Ordering::Relaxed).wrapping_sub(1);
-        let i = self.find(key, last)?;
+        let i = self.find(key)?;
         Some(self.places.get(i).map_or(i, |&p| p as usize))
     }
 }
