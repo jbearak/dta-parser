@@ -242,6 +242,25 @@ const unclosed = new FinalizationRegistry((held: { handle: number; generation: n
 });
 
 /**
+ * Each reader's variables by name, made by its first read that names
+ * one: a search per name grew with names times variables. By the
+ * `variables` array, not in a field, so a frozen reader still reads.
+ */
+const places = new WeakMap<readonly Variable[], Map<string, number>>();
+
+/** Where the first variable called `name` is, or -1. */
+function placeOf(variables: readonly Variable[], name: string): number {
+  let byName = places.get(variables);
+  if (!byName) {
+    byName = new Map();
+    // Last to first, so the first variable of a name is the one kept.
+    for (let i = variables.length - 1; i >= 0; i--) byName.set(variables[i].name, i);
+    places.set(variables, byName);
+  }
+  return byName.get(name) ?? -1;
+}
+
+/**
  * What `DtaReader` does, and a reader of another format may do too, so
  * one viewer can read either: `info`, `variables`, `readColumns`, `readRows`, `readRowsAt`,
  * `valueLabels` and `close`, and `using`. Every call is synchronous.
@@ -398,7 +417,7 @@ export class DtaReader implements TableReader {
   }
 
   private index(column: number | string): number {
-    const i = typeof column === "number" ? column : this.variables.findIndex((v) => v.name === column);
+    const i = typeof column === "number" ? column : placeOf(this.variables, column);
     if (!Number.isInteger(i) || i < 0 || i >= this.variables.length) {
       throw dtaError("DTA_OUT_OF_RANGE", `no variable ${JSON.stringify(column)}`, undefined, RangeError);
     }
