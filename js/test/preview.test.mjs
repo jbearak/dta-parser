@@ -7,7 +7,14 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
+// Reads are counted here, so this file loads the package anew: where every
+// file's tests share a process (Bun), another file may have loaded it with
+// DTA_TEST_BLOCK_ROWS set, which splits one read into many.
+const { DTA_TEST_BLOCK_ROWS: blockRows } = process.env;
+delete process.env.DTA_TEST_BLOCK_ROWS;
+delete require.cache[require.resolve("../dist/index.js")];
 const { DtaReader, openDta, writeDta } = require("../dist/index.js");
+if (blockRows !== undefined) process.env.DTA_TEST_BLOCK_ROWS = blockRows;
 
 const texts = ["", "abc", "€uro€", "😀x", "aaaaaaaaaa", "é", "﻿bom"];
 const enc = new TextEncoder();
