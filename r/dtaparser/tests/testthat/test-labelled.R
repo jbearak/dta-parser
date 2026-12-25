@@ -344,3 +344,113 @@ test_that("errors quoting labels show control characters as escapes", {
   s <- with_labels(1:2, c(`d\033` = 1L, `d\033` = 2L))
   no_controls(s == "d\033")
 })
+
+# Combining columns: the C shortcuts in front of the vctrs methods, and
+# what they leave to the R code.
+
+test_that("combining columns of one type makes no copy of them", {
+  labels <- c(No = 0, Yes = 1, tagged_na(c(Refused = "r")))
+  first <- with_labels(rep(c(1, 0), 500), labels, label = "Wants")
+  second <- with_labels(rep(c(0, 1), 500), rev(rev(labels)), label = "Wants")
+  type <- vctrs::vec_ptype2(first, second)
+  expect_true(rlang::is_reference(vctrs::vec_cast(second, type), second))
+  expect_true(rlang::is_reference(attr(type, "labels"), attr(first, "labels")))
+  expect_true(rlang::is_reference(vctrs::vec_ptype(type), type))
+})
+
+test_that("a cast that changes only attributes shares the data of a long column", {
+  skip_if_not(capabilities("profmem"))
+  x <- with_labels(rep(c(1, 0), 50000), c(No = 0, Yes = 1))
+  to <- vctrs::vec_ptype2(x, with_labels(2, c(Maybe = 2), label = "Wants"))
+  log <- tempfile()
+  Rprofmem(log, threshold = 1e5)
+  y <- vctrs::vec_cast(x, to)
+  Rprofmem(NULL)
+  expect_length(grep("^[0-9]+ ?:", readLines(log)), 0)
+  expect_identical(attributes(y), attributes(to))
+  expect_identical(vctrs::vec_data(y), vctrs::vec_data(x))
+  # Changing the copy leaves the column alone.
+  y[1] <- 2
+  expect_identical(vctrs::vec_data(x)[1:2], c(1, 0))
+})
+
+test_that("labels merge in code order, letters apart and last", {
+  x <- with_labels(c(3, tagged_na("d")), c(One = 1, Three = 3, tagged_na(c("Don't know" = "d"))), label = "First")
+  y <- with_labels(c(2, tagged_na("a")), c(Two = 2, Three = 3, Nine = 9, tagged_na(c("Don't know" = "a"))))
+  for (both in list(vctrs::vec_c(x, y), vctrs::vec_c(y, x))) {
+    labels <- val_labels(both)
+    expect_identical(names(labels), c("One", "Two", "Three", "Nine", "Don't know", "Don't know"))
+    expect_identical(unname(labels)[1:4], c(1, 2, 3, 9))
+    expect_identical(na_tag(unname(labels))[5:6], c("a", "d"))
+    expect_identical(var_label(both), "First")
+    expect_identical(names(attributes(both)), c("labels", "label", "class"))
+  }
+  expect_error(vctrs::vec_c(x, with_labels(1, tagged_na(c(Refused = "d")))), "code .d is \"Don't know\" in one and \"Refused\"")
+  # -0 and 0 are one code.
+  expect_identical(val_labels(vctrs::vec_c(with_labels(1, c(No = 0)), with_labels(1, c(No = -0)))), c(No = 0))
+})
+
+test_that("combining tidies labels and attributes set by hand, as before", {
+  x <- with_labels(c(1, 2), c(One = 1, Two = 2), label = "L")
+  same <- function(v) expect_identical(vctrs::vec_c(v, v), vctrs::vec_c(x, x))
+  reversed <- twice <- noted <- extra <- reordered <- x
+  attr(reversed, "labels") <- c(Two = 2, One = 1)
+  attr(twice, "labels") <- c(One = 1, One = 1, Two = 2)
+  attr(noted, "labels") <- structure(c(One = 1, Two = 2), note = "by hand")
+  attr(extra, "extra") <- "by hand"
+  for (v in list(reversed, twice, noted, extra)) same(v)
+  expect_null(attr(vctrs::vec_cast(extra, x), "extra"))
+  attr(reordered, "label") <- NULL
+  attr(reordered, "label") <- "L"
+  expect_identical(names(attributes(vctrs::vec_cast(reordered, x))), c("labels", "label", "class"))
+  expect_identical(names(attributes(vctrs::vec_c(reordered, reordered))), c("labels", "label", "class"))
+  attr(twice, "labels") <- c(One = 1, Uno = 1)
+  expect_error(vctrs::vec_c(twice, twice), "code 1 is \"One\" in one and \"Uno\"")
+  named <- x
+  names(named) <- c("a", "b")
+  expect_null(names(vctrs::vec_cast(named, x)))
+  expect_identical(names(vctrs::vec_c(named, x)), c("a", "b", "", ""))
+  expect_identical(names(vctrs::vec_ptype(named)), character())
+  integers <- x
+  attr(integers, "labels") <- c(One = 1L, Two = 2L)
+  expect_identical(attr(vctrs::vec_c(integers, integers), "labels"), c(One = 1L, Two = 2L))
+})
+
+test_that("integer codes combine to integer, and with double codes to double, at any length", {
+  labels <- c(One = 1, Two = 2)
+  for (n in c(0, 1, 63, 64, 65, 1000)) {
+    codes <- rep_len(c(1L, NA, 2L), n)
+    x <- with_labels(codes, labels, label = "L")
+    d <- with_labels(tagged_na("a"), c(labels, tagged_na(c(A = "a"))))
+    expect_identical(vctrs::vec_data(vctrs::vec_c(x, x)), c(codes, codes))
+    both <- vctrs::vec_c(x, d)
+    expect_identical(vctrs::vec_data(both), c(as.double(codes), tagged_na("a")))
+    expect_identical(na_tag(both), c(rep(NA, n), "a"))
+    expect_identical(vctrs::vec_cast(x, d), with_labels(as.double(codes), val_labels(d)))
+  }
+  expect_error(vctrs::vec_cast(with_labels(1.5, labels), with_labels(1L, labels)), class = "vctrs_error_cast_lossy")
+})
+
+test_that("a clash in one column stops the whole, and the next bind is right", {
+  skip_if_not_installed("dplyr")
+  a <- tibble::tibble(x = with_labels(1, c(Yes = 1)), y = with_labels(1, c(Yes = 1)))
+  b <- tibble::tibble(x = with_labels(1, c(Yes = 1)), y = with_labels(1, c(No = 1)))
+  expect_error(dplyr::bind_rows(a, a, b), "code 1 is \"Yes\" in one and \"No\" in the other")
+  expect_identical(dplyr::bind_rows(a, a, a), a[c(1, 1, 1), ])
+})
+
+test_that("combining survives a collection at every allocation", {
+  x <- with_labels(c(1L, NA), c(One = 1, Three = 3), label = "L")
+  y <- with_labels(c(2, tagged_na("d")), c(Two = 2, tagged_na(c(D = "d"))))
+  run <- function() {
+    type <- vec_ptype2.dtaparser_labelled.dtaparser_labelled(vec_ptype.dtaparser_labelled(x), vec_ptype.dtaparser_labelled(y))
+    list(type, vec_cast.dtaparser_labelled.dtaparser_labelled(x, type), vec_cast.dtaparser_labelled.dtaparser_labelled(y, type))
+  }
+  expected <- run()
+  gctorture(TRUE)
+  on.exit(gctorture(FALSE))
+  got <- run()
+  gctorture(FALSE)
+  expect_true(identical(got, expected, single.NA = FALSE))  # .a apart from .b
+  expect_identical(names(val_labels(got[[1]])), c("One", "Two", "Three", "D"))
+})
