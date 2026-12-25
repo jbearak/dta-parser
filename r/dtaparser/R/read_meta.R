@@ -70,7 +70,9 @@ read_meta <- function(file, encoding = NULL) {
       nrow = length(meta$names)
     ),
     sort_order = meta$names[meta$sort_order],
-    value_labels = lapply(meta$value_labels, function(set) stats::setNames(set$codes, set$texts)),
+    # `names<-` itself: a file may hold thousands of sets, and through
+    # stats::setNames() this loop took twice as long.
+    value_labels = lapply(meta$value_labels, function(set) `names<-`(set$codes, set$texts)),
     notes = meta$notes,
     characteristics = tibble::new_tibble(
       list(variable = chars$variable[keep], name = chars$name[keep], value = chars$value[keep]),

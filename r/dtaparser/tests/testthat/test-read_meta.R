@@ -149,17 +149,24 @@ test_that("read_meta's tibbles are what tibble::tibble() makes", {
   for (path in fixtures()) expect_made(path)
 })
 
-test_that("read_meta does not call tibble()", {
-  # Two calls took 0.47 of the 0.50 ms a small file took.
-  path <- write_fixture(x = col(c(0, 1), "byte"))
+test_that("read_meta calls neither tibble() nor setNames()", {
+  # They took 0.47 of the 0.50 ms a small file took, and a third of the
+  # time on a file of 5,000 label sets.
+  path <- write_fixture(x = col(c(0, 1), "byte", labels = c(No = 0, Yes = 1)))
   on.exit(unlink(path))
   calls <- 0
-  suppressMessages(trace("tibble", function() calls <<- calls + 1, where = asNamespace("tibble"), print = FALSE))
-  on.exit(suppressMessages(untrace("tibble", where = asNamespace("tibble"))), add = TRUE)
-  tibble::tibble(x = 1)
-  expect_identical(calls, 1)
+  count <- function(name, package) {
+    suppressMessages(trace(name, function() calls <<- calls + 1, where = asNamespace(package), print = FALSE))
+  }
+  stop_counting <- function(name, package) suppressMessages(untrace(name, where = asNamespace(package)))
+  count("tibble", "tibble")
+  on.exit(stop_counting("tibble", "tibble"), add = TRUE)
+  count("setNames", "stats")
+  on.exit(stop_counting("setNames", "stats"), add = TRUE)
+  tibble::tibble(x = stats::setNames(1, "a"))
+  expect_identical(calls, 2)
   read_meta(path)
-  expect_identical(calls, 1)
+  expect_identical(calls, 2)
 })
 
 test_that("read_meta reads no rows and checks its file", {
