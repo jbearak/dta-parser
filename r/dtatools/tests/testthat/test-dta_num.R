@@ -65,6 +65,67 @@ test_that("printing shows the codes", {
   expect_identical(as.character(dta_num(c(100000, 1.5, -2))), c("100000", "1.5", "-2"))
 })
 
+test_that("a print cut off at max.print shows what printing format(x) shows", {
+  # The last value alone decides the width, the decimals, or 1e+05 against 100000.
+  columns <- list(
+    codes = c(rep(c(0, 1, .a, NA), 5), 98),
+    decimals = c(rep(c(1, 2, .r), 7), 1 / 3),
+    negative = c(1:20, -1000),
+    fixed = c(rep(c(1e5, 2e5, .z), 7), 123456),
+    scientific = c(rep(1e10, 20), 1e-10),
+    zeros = c(rep(c(0, -0), 10), 0.5),
+    missing = c(rep(c(NA, .b), 10), .c)
+  )
+  for (v in columns) for (named in c(FALSE, TRUE)) for (digits in c(7, 3)) for (scipen in c(0, -9, 999)) {
+    x <- dta_num(v)
+    if (named) names(x) <- rep(c("a", "a longer name", NA), length.out = length(x))
+    for (most in c(1, 2, 7, length(x) + (-2:1))) {
+      old <- options(max.print = most, digits = digits, scipen = scipen)
+      expect_identical(capture.output(print(x)), capture.output(print(format(x), quote = FALSE)))
+      options(old)
+    }
+  }
+})
+
+test_that("a print cut off at max.print keeps the decimal mark, and R's line on what it omitted", {
+  old <- options(max.print = 3, OutDec = ",", width = 80)
+  on.exit(options(old))
+  x <- dta_num(c(1, .d, 3, 4, 2.25), labels = c(One = 1), label = "Score")
+  out <- capture.output(print(x))
+  expect_identical(out[1:2], c("<Score>", "[1] 1,00 .d   3,00"))
+  expect_identical(out[3], utils::tail(capture.output(print(1:5)), 1))
+  expect_identical(out[4:5], c("", "Labels:"))
+})
+
+test_that("a print cut off at max.print uses a subclass's own format()", {
+  old <- options(max.print = 2)
+  on.exit(options(old))
+  registerS3method("format", "dta_starred", function(x, ...) paste0("*", as.character(x)))
+  x <- structure(dta_num(c(1, 2, .a, 4)), class = c("dta_starred", "dta_num"))
+  expect_identical(capture.output(print(x))[1], "[1] *1 *2")
+})
+
+test_that("more decimals than formatC() takes print without a warning", {
+  old <- options(max.print = 3, scipen = 999)
+  on.exit(options(old))
+  x <- dta_num(c(1, .d, 3, 4, 1e-60))
+  expect_no_warning(out <- capture.output(print(x)))
+  expect_identical(out, capture.output(print(format(x), quote = FALSE)))
+})
+
+test_that("print() makes text only for the values it shows", {
+  old <- options(max.print = 10)
+  on.exit(options(old))
+  sizes <- integer()
+  codes <- dta_codes
+  local_mocked_bindings(dta_codes = function(x) {
+    sizes <<- c(sizes, length(x))
+    codes(x)
+  })
+  capture.output(print(dta_num(rep(c(1, 2.5, .a), 1000), labels = c(One = 1))))
+  expect_lte(max(sizes), 11)
+})
+
 test_that("is_missing treats an empty string as missing, as Stata does", {
   expect_identical(is_missing(c("a", "", NA)), c(FALSE, TRUE, FALSE))
   expect_identical(is_missing(c(1L, NA)), c(FALSE, TRUE))

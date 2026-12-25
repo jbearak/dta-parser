@@ -84,6 +84,36 @@ test_that("format and printing show codes and labels", {
   expect_match(paste(utils::capture.output(print(tibble::tibble(x = x))), collapse = " "), "NA(r) [Refused]", fixed = TRUE)
 })
 
+test_that("a print cut off at max.print shows what printing format(x) shows", {
+  codes <- list(double = c(rep(c(1, 0, tagged_na("r"), NA, 2.5), 4), 123456), integer = c(rep(c(1L, 0L, NA), 7), 12L))
+  for (v in codes) for (named in c(FALSE, TRUE)) {
+    x <- with_labels(v, c(No = 0, Yes = 1, "The longest label" = 12, tagged_na(c(Refused = "r"))))
+    if (named) names(x) <- rep(c("a", "a longer name", NA), length.out = length(x))
+    for (most in c(1, 2, 7, length(x) + (-2:1))) {
+      old <- options(max.print = most)
+      out <- utils::capture.output(shown <- withVisible(print(x)))
+      expect_identical(out[-1], utils::capture.output(print(stats::setNames(format(x), names(x)), quote = FALSE)))
+      options(old)
+      expect_identical(out[1], sprintf("<dtaparser_labelled<%s>[%d]>", typeof(v), length(v)))
+      expect_identical(shown, list(value = x, visible = FALSE))
+    }
+  }
+  expect_identical(utils::capture.output(print(x[0])), "<dtaparser_labelled<integer>[0]>")
+})
+
+test_that("print() makes text only for the values it shows", {
+  old <- options(max.print = 10)
+  on.exit(options(old))
+  sizes <- integer()
+  label <- val_label
+  local_mocked_bindings(val_label = function(x, ...) {
+    sizes <<- c(sizes, length(x))
+    label(x, ...)
+  })
+  utils::capture.output(print(with_labels(rep(c(1, 0, tagged_na("r")), 1000), c(No = 0, Yes = 1))))
+  expect_identical(sizes, 11L)
+})
+
 test_that("svymean averages codes, and factor() gives the shares", {
   skip_if_not_installed("survey")
   d <- data.frame(w = 1, x = yes_no())
