@@ -864,3 +864,25 @@ test("strLs repeated too few times to be coded, or too long to look up, still re
     r.close();
   }
 });
+
+test("long texts are joined a bounded block at a time, so no block outgrows a string", () => {
+  // 65,536 rows were joined whatever their lengths: at 8,200 characters
+  // each that is past the longest string V8 makes, an uncoded RangeError.
+  const values = [...Array.from("abcdefg", (c) => c.repeat(10_000_000)), "é", "h"];
+  const join = Array.prototype.join;
+  let longest = 0;
+  let bytes;
+  Array.prototype.join = function (...args) {
+    const joined = join.apply(this, args);
+    longest = Math.max(longest, joined.length);
+    return joined;
+  };
+  try {
+    bytes = writeDta({ variables: [{ name: "s", values }] });
+  } finally {
+    Array.prototype.join = join;
+  }
+  assert.ok(longest >= 10_000_000 && longest <= 1 << 26, `${longest} characters joined`);
+  const [s] = openDta(bytes).readColumns(["s"], { strings: "plain" });
+  assert.ok(s.values.length === values.length && s.values.every((v, i) => v === values[i]));
+});

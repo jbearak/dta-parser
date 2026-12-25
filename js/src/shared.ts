@@ -165,8 +165,14 @@ export function packTextsBy(
   // is faster than a unit at a time. When the block's text is ASCII its
   // byte offsets are its strings' lengths; otherwise it is done again a
   // string at a time.
-  for (let from = 0; from < n; from += JOIN_ROWS) {
-    const to = Math.min(n, from + JOIN_ROWS);
+  let rows = JOIN_ROWS;
+  if (size > JOIN_UNITS) {
+    let longest = 1;
+    for (let i = 0; i < n; i++) longest = Math.max(longest, (get(i) as string).length);
+    rows = Math.min(rows, Math.max(1, Math.floor(JOIN_UNITS / longest)));
+  }
+  for (let from = 0; from < n; from += rows) {
+    const to = Math.min(n, from + rows);
     const part = new Array<string>(to - from);
     for (let i = from; i < to; i++) part[i - from] = get(i) as string;
     const block = part.join("");
@@ -189,6 +195,8 @@ export function packTextsBy(
 /** Strings this long on average, or longer, are encoded a block at a time. */
 const JOIN_LENGTH = 12;
 const JOIN_ROWS = 1 << 16;
+/** UTF-16 units a block of several strings holds at most, an eighth of the longest string V8 makes. */
+const JOIN_UNITS = 1 << 26;
 
 /**
  * Numbers and their missing codes, as the module takes them. Anything
