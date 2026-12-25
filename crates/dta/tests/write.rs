@@ -397,6 +397,11 @@ fn an_adopted_strl_index_reads_the_same_and_mismatches_are_errors() {
     other.adopt_strl_index(&index).unwrap();
     let err = other.read(&[0], 0, 3).unwrap_err();
     assert_eq!(err.kind, dta::ErrorKind::Corrupt, "{err}");
+    for cap in [0, 1, 3, 100] {
+        other.set_preview(Some(cap));
+        let got = other.read_into(&[0], 0, 3, None, &mut no_strings()).unwrap_err();
+        assert_eq!((got.kind, got.to_string()), (err.kind, err.to_string()), "cap {cap}");
+    }
 
     let longer = strls(vec!["aa".into(), "bbbbb".into(), "€".into()]);
     let mut wrong_shape = Reader::open(Bytes(longer), Options::default()).unwrap();
@@ -570,12 +575,10 @@ fn strls_are_read_once_and_in_batches() {
             reads.set(0);
             let mut cols = vec![Column::Strings { bytes: vec![], ends: vec![], binary: vec![], ids: vec![] }];
             reader.read_into(&[0], 0, n as u64, None, &mut cols).unwrap();
-            // Read in full: a read per large value, a few for the rest
-            // (3,000 without). A preview reads values it cuts one by one,
-            // no more of each than it shows.
-            if cap.is_none_or(|c| c >= 100_000) {
-                assert!(reads.get() <= 101 + 10, "{} reads (adopted {adopted}, cap {cap:?})", reads.get());
-            }
+            // A read per large value, a few for the rest (3,000 without).
+            // The start of a large value a preview cuts shares a read with
+            // the end of the one before.
+            assert!(reads.get() <= 101 + 10, "{} reads (adopted {adopted}, cap {cap:?})", reads.get());
             let stored = reader.stored_lengths(0);
             for (i, text) in texts.iter().enumerate() {
                 let want = match cap {
@@ -594,6 +597,115 @@ fn strls_are_read_once_and_in_batches() {
                 if cap.is_some() {
                     assert_eq!(stored[i] as usize, text.len(), "row {i}");
                 }
+            }
+        }
+    }
+}
+
+/// A source that keeps where each read starts and its length.
+struct Logged(Bytes<Vec<u8>>, std::rc::Rc<std::cell::RefCell<Vec<(usize, usize)>>>);
+
+impl dta::Source for Logged {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> dta::Result<()> {
+        self.1.borrow_mut().push((offset as usize, buf.len()));
+        self.0.read_at(offset, buf)
+    }
+}
+
+fn no_strings() -> Vec<Column> {
+    vec![Column::Strings { bytes: vec![], ends: vec![], binary: vec![], ids: vec![] }]
+}
+
+/// The previews of a page share reads across less than 16 KiB they do
+/// not need, and skip a longer stretch.
+#[test]
+fn a_preview_reads_across_less_than_16_kib_and_skips_more() {
+    let gap = 16 << 10;
+    for cap in [0, 10] {
+        let texts = vec!["a".repeat(cap + gap - 1), "b".repeat(cap + gap), "c".repeat(3 << 20), "d".into()];
+        let file = strls(texts.clone());
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut reader = Reader::open(Logged(Bytes(file.clone()), log.clone()), Options::default()).unwrap();
+        reader.strl_index_bytes().unwrap(); // finds the strLs
+        reader.set_preview(Some(cap));
+        log.borrow_mut().clear();
+        let mut cols = no_strings();
+        reader.read_into(&[0], 0, 4, None, &mut cols).unwrap();
+        for (i, text) in texts.iter().enumerate() {
+            assert_eq!(cols[0].bytes(i), &text.as_bytes()[..cap.min(text.len())]);
+            assert_eq!(reader.stored_lengths(0)[i] as usize, text.len());
+        }
+        // Where value i's bytes start, and its last one, a NUL.
+        let start = |i: usize| file.windows(3).enumerate().filter(|(_, w)| *w == b"GSO").nth(i).unwrap().0 + 20;
+        let last = |i: usize| start(i) + texts[i].len();
+        // `cap` bytes of a, b and c; with none, their last bytes alone.
+        let from = |i: usize| if cap == 0 { last(i) } else { start(i) };
+        let want = [
+            (from(0), if cap == 0 { 1 } else { start(1) + cap - start(0) }),
+            (last(1), if cap == 0 { 1 } else { start(2) + cap - last(1) }),
+            (last(2), last(3) + usize::from(cap == 0 || cap > 1) - last(2)),
+        ];
+        // The rows, then the strLs.
+        assert_eq!(log.borrow()[1..], want, "cap {cap}");
+    }
+}
+
+/// strLs stored in another order than the rows', and repeated ones, read
+/// the same, and short previews of them read no byte twice.
+#[test]
+fn previews_of_strls_out_of_order_read_each_byte_once() {
+    let n = 2000;
+    let mut texts: Vec<String> = (0..n)
+        .map(|i| match i % 7 {
+            0 if i > 0 => "0é".to_string() + &"y".repeat(5000), // each repeats the first
+            6 => "é".repeat(i % 5),
+            j => format!("{i}é{}", "x".repeat(j * j * 600)),
+        })
+        .collect();
+    let mut file = strls(texts.clone());
+    // Row i's cell to row i * 1201 (coprime with n).
+    let data = file.windows(6).position(|w| w == b"<data>").unwrap() + 6;
+    let cells: Vec<[u8; 8]> = file[data..data + 8 * n].chunks(8).map(|c| c.try_into().unwrap()).collect();
+    for (i, cell) in cells.iter().enumerate() {
+        let to = i * 1201 % n;
+        file[data + 8 * to..][..8].copy_from_slice(cell);
+    }
+    let before = texts.clone();
+    before.into_iter().enumerate().for_each(|(i, text)| texts[i * 1201 % n] = text);
+
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let open = || Reader::open(Logged(Bytes(file.clone()), log.clone()), Options::default()).unwrap();
+    let index = open().strl_index_bytes().unwrap();
+    for adopted in [false, true] {
+        for cap in [0usize, 1, 2, 5, 300, 6000, 100_000] {
+            let mut reader = open();
+            if adopted {
+                reader.adopt_strl_index(&index).unwrap();
+            } else {
+                reader.strl_index_bytes().unwrap();
+            }
+            reader.set_preview(Some(cap));
+            log.borrow_mut().clear();
+            let mut cols = no_strings();
+            reader.read_into(&[0], 0, n as u64, None, &mut cols).unwrap();
+            for (i, text) in texts.iter().enumerate() {
+                let mut cut = cap.min(text.len());
+                while !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                assert_eq!(cols[0].bytes(i), &text.as_bytes()[..cut], "row {i} (adopted {adopted}, cap {cap})");
+                assert_eq!(reader.stored_lengths(0)[i] as usize, text.len(), "row {i} (adopted {adopted}, cap {cap})");
+            }
+            // Past the rows' own read, a read a MiB of the 9 MB of strLs.
+            // Longer previews are read in groups of rows, a MiB shown each.
+            let mut reads = log.borrow()[1..].to_vec();
+            if cap <= 300 {
+                assert!(reads.len() <= 12, "{} reads (adopted {adopted}, cap {cap})", reads.len());
+                reads.sort_unstable();
+                assert!(reads.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0), "a byte read twice (adopted {adopted}, cap {cap})");
             }
         }
     }

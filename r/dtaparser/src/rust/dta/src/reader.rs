@@ -276,6 +276,38 @@ struct Batch {
     used: u64,
 }
 
+/// Parts of strLs a preview needs share a read when they are less than
+/// this apart (`Reader::read_shown`). It is the largest power of two with
+/// which a strL never costs more than two reads of its own, whether the
+/// file is cached (a read is about 1 us, 16 KiB about 1 us) or at 1 ms a
+/// read and 10 MB/s; the longer a read takes to start, the more it saves.
+const PREVIEW_GAP: u64 = 16 << 10;
+
+/// What a preview shows of the strLs of some rows, read together.
+#[derive(Default)]
+struct Shown {
+    /// Each strL and its key, by offset, and where its bytes start in
+    /// `buf`: the first of them, at most the preview's cap, then its last
+    /// one. Through an adopted index, its record's header is before them.
+    strls: Vec<(StrlEntry, u64, usize)>,
+    buf: Vec<u8>,
+    /// The entry after the last one found: rows are read in order, so it
+    /// is usually the next one asked for.
+    next: usize,
+}
+
+impl Shown {
+    /// Where the bytes of the strL at `offset` start in `buf`.
+    fn find(&mut self, offset: u64) -> Option<usize> {
+        let i = match self.strls.get(self.next) {
+            Some((e, ..)) if e.offset == offset => self.next,
+            _ => self.strls.binary_search_by_key(&offset, |(e, ..)| e.offset).ok()?,
+        };
+        self.next = i + 1;
+        Some(self.strls[i].2)
+    }
+}
+
 /// An open `.dta` file. Opening reads only the header and descriptors;
 /// data, value labels, strLs and characteristics are read when asked for.
 pub struct Reader<S: Source> {
@@ -424,8 +456,9 @@ impl<S: Source> Reader<S> {
     /// From now on, keep at most `cap` stored bytes of each string or
     /// strL (`None`: whole values), and record each value's full stored
     /// length for [`Reader::stored_lengths`]. A cut ends on a whole
-    /// character of the file's encoding, and reads no more of a strL's
-    /// payload than `cap` bytes and its last byte. For the wasm module's
+    /// character of the file's encoding. Of a strL's payload it needs
+    /// `cap` bytes and the last byte, and reads up to `PREVIEW_GAP` more
+    /// where that saves a read (`read_shown`). For the wasm module's
     /// previews (plan 0008 M5).
     #[doc(hidden)]
     pub fn set_preview(&mut self, cap: Option<usize>) {
@@ -630,14 +663,116 @@ impl<S: Source> Reader<S> {
         Ok((entry.offset - batch.at) as usize)
     }
 
-    /// `read_payload`, from the batch for a small payload read in full.
-    fn fetch(&mut self, batch: &mut Batch, found: (StrlEntry, u64), n: usize, into: &mut Vec<u8>) -> Result<()> {
-        if found.0.len as usize > BATCH_MAX {
+    /// `read_payload`, from `part` if a preview has read it, or from the
+    /// batch for a small payload read in full.
+    fn fetch(&mut self, batch: &mut Batch, part: Option<&[u8]>, found: (StrlEntry, u64), n: usize, into: &mut Vec<u8>) -> Result<()> {
+        if part.is_none() && found.0.len as usize > BATCH_MAX {
             return self.read_payload(found, n, into);
         }
-        let at = self.batched(batch, found)?;
+        let from = match part {
+            Some(part) => &part[..n],
+            None => {
+                let at = self.batched(batch, found)?;
+                &batch.buf[at..at + n]
+            }
+        };
         into.try_reserve_exact(n).map_err(|_| Error::new("no memory for a strL").of(ErrorKind::TooLarge))?;
-        into.extend_from_slice(&batch.buf[at..at + n]);
+        into.extend_from_slice(from);
+        Ok(())
+    }
+
+    /// What a preview of `cap` bytes needs of strL `found`, from `shown`:
+    /// its first `cap` bytes, or all of a shorter one, then its last byte.
+    /// Reads it first if need be, with that of `rest`.
+    fn preview_part<'a>(
+        &mut self,
+        shown: &'a mut Shown,
+        cap: usize,
+        found: (StrlEntry, u64),
+        rest: impl Iterator<Item = (StrlEntry, u64)>,
+    ) -> Result<Option<&'a [u8]>> {
+        let mut at = shown.find(found.0.offset);
+        if at.is_none() {
+            self.read_shown(shown, cap, rest)?;
+            at = shown.find(found.0.offset);
+        }
+        let Some(at) = at else { return Ok(None) };
+        if self.adopted {
+            self.check_head(&shown.buf[at - self.strl_head_len()..at], found)?;
+        }
+        Ok(Some(&shown.buf[at..=at + cap.min(found.0.len as usize)]))
+    }
+
+    /// Read what a preview of `cap` bytes needs of `strls`, up to about
+    /// 1 MiB of it: the first `cap` bytes of each, or all of a shorter
+    /// one, and a longer text's last byte, to know whether it ends in a
+    /// NUL (and so its stored length). A strL that shows more than
+    /// `BATCH_MAX` bytes is left out.
+    ///
+    /// The parts are read in the file's order, whatever the rows' order,
+    /// so one call reads no byte twice. Parts less than `PREVIEW_GAP` bytes apart
+    /// share a read of at most `BATCH_SPAN` bytes; a longer stretch the
+    /// preview does not need is skipped.
+    fn read_shown(&mut self, shown: &mut Shown, cap: usize, strls: impl Iterator<Item = (StrlEntry, u64)>) -> Result<()> {
+        let no_memory = |_| Error::new("no memory for previews").of(ErrorKind::TooLarge);
+        let head = if self.adopted { self.strl_head_len() } else { 0 };
+        let take = |e: &StrlEntry| cap.min(e.len as usize);
+        let Shown { strls: list, buf, next } = shown;
+        list.clear();
+        let mut size = 0;
+        for (e, key) in strls.filter(|(e, _)| take(e) <= BATCH_MAX) {
+            // With its header, so that neighbours shown whole fit a read.
+            size += self.strl_head_len() + take(&e) + 1;
+            if size > BATCH_SPAN as usize {
+                break;
+            }
+            list.try_reserve(1).map_err(no_memory)?;
+            list.push((e, key, 0));
+        }
+        list.sort_unstable_by_key(|(e, ..)| e.offset);
+        list.dedup_by_key(|(e, ..)| e.offset);
+        size = 0;
+        for (e, _, at) in list.iter_mut() {
+            *at = size + head;
+            size += head + take(e) + 1;
+        }
+        buf.clear();
+        buf.try_reserve_exact(size).map_err(no_memory)?;
+        buf.resize(size, 0);
+        *next = 0;
+        // Where each part is in the file, its length, and its place in `buf`.
+        let mut parts = list
+            .iter()
+            .flat_map(|(e, _, at)| {
+                let n = take(e);
+                let last = usize::from(!e.binary && e.len as usize > n);
+                [(e.offset - head as u64, head + n, at - head), (e.offset + e.len as u64 - last as u64, last, at + n)]
+            })
+            .filter(|&(_, n, _)| n > 0)
+            .peekable();
+        let mut window: Vec<u8> = Vec::new();
+        let mut run = Vec::new();
+        while let Some(part) = parts.next() {
+            let start = part.0;
+            let mut stop = start + part.1 as u64;
+            run.clear();
+            run.push(part);
+            while let Some(part) = parts.next_if(|&(from, n, _)| from < stop + PREVIEW_GAP && from + n as u64 - start <= BATCH_SPAN) {
+                stop = part.0 + part.1 as u64;
+                run.try_reserve(1).map_err(no_memory)?;
+                run.push(part);
+            }
+            let len = (stop - start) as usize;
+            if let Some(more) = len.checked_sub(window.len()) {
+                window.try_reserve_exact(more).map_err(no_memory)?;
+                window.resize(len, 0);
+            }
+            self.source.read_at(start, &mut window[..len])?;
+            for &(from, n, to) in &run {
+                let from = (from - start) as usize;
+                buf[to..to + n].copy_from_slice(&window[from..from + n]);
+            }
+        }
         Ok(())
     }
 
@@ -1048,9 +1183,10 @@ impl<S: Source> Reader<S> {
     ///
     /// Each distinct strL is read once per call: a cell that repeats one
     /// (files point every copy of a value at one record) copies what was
-    /// decoded. `c` is the column's variable. Small payloads are read in batches of neighbours. When
-    /// strLs are identified, a text strL column `k` (by position in the
-    /// read) has given before comes with no bytes (`identify_strls`).
+    /// decoded. `c` is the column's variable. Small payloads are read in
+    /// batches of neighbours, and so is what previews show of any payload.
+    /// When strLs are identified, a text strL column `k` (by position in
+    /// the read) has given before comes with no bytes (`identify_strls`).
     fn resolve_strls(&mut self, k: usize, c: usize, refs: &[[u8; 8]], out: &mut Column, mut stored: Option<Vec<u32>>) -> Result<Option<Vec<u32>>> {
         if self.strls.is_none() {
             self.strls = Some(self.index_strls()?);
@@ -1076,16 +1212,16 @@ impl<S: Source> Reader<S> {
             found_all.push(found);
         }
         let mut batch = Batch { plan: Vec::new(), at: 0, buf: Vec::new(), read: 0, used: 0 };
-        batch.plan.try_reserve_exact(refs.len()).map_err(|_| no_memory())?;
-        // Values read in full only: a preview reads no more of a longer
-        // value than it shows.
-        let cap = self.preview.unwrap_or(usize::MAX);
-        batch.plan.extend(
-            found_all
-                .iter()
-                .zip(&row_ids)
-                .filter_map(|(f, &id)| f.filter(|f| f.0.len as usize <= BATCH_MAX.min(cap) && !skipped(self, f.0, id))),
-        );
+        // A preview that cuts a value reads through `shown` instead; one
+        // that cuts none reads as a full read does.
+        let cuts = self.preview.filter(|&cap| found_all.iter().flatten().any(|(e, _)| e.len as usize > cap));
+        let mut shown = Shown::default();
+        if cuts.is_none() {
+            batch.plan.try_reserve_exact(refs.len()).map_err(|_| no_memory())?;
+            batch.plan.extend(
+                found_all.iter().zip(&row_ids).filter_map(|(f, &id)| f.filter(|f| f.0.len as usize <= BATCH_MAX && !skipped(self, f.0, id))),
+            );
+        }
         if identifying {
             ids.try_reserve(refs.len()).map_err(|_| no_memory())?;
         }
@@ -1096,7 +1232,7 @@ impl<S: Source> Reader<S> {
         let mut done: HashMap<u64, (usize, usize, usize, bool), BuildHasherDefault<IdHasher>> = HashMap::default();
         done.try_reserve(refs.len()).map_err(|_| no_memory())?;
         let mut payload = Vec::new();
-        for (found, id) in found_all.into_iter().zip(row_ids) {
+        for (row, (&found, &id)) in found_all.iter().zip(&row_ids).enumerate() {
             let mut is_binary = false;
             let mut stored_len = 0usize;
             // Given already in this read: the caller has its value.
@@ -1125,20 +1261,39 @@ impl<S: Source> Reader<S> {
                 let len = entry.len as usize;
                 is_binary = entry.binary;
                 stored_len = len;
-                if let Some(cap) = self.preview.filter(|&cap| len > cap) {
+                let part = match cuts {
+                    Some(cap) if len.min(cap) <= BATCH_MAX => {
+                        // This strL and those not met yet of the rows after it.
+                        let rest = found_all[row..].iter().zip(&row_ids[row..]);
+                        let rest = rest.filter_map(|(f, id)| f.filter(|_| !done.contains_key(id)));
+                        self.preview_part(&mut shown, cap, found, rest)?
+                    }
+                    _ => None,
+                };
+                if let Some(cap) = cuts.filter(|&cap| len > cap) {
                     // A preview of a longer value: its first `cap` bytes,
                     // and for text its last byte, to know whether it ends
                     // in a NUL (and so its stored length).
-                    let take = cap.min(len);
-                    payload.clear();
-                    self.read_payload(found, take, &mut payload)?;
+                    let mut last = 0;
+                    let first = match part {
+                        Some(part) => {
+                            last = part[cap];
+                            &part[..cap]
+                        }
+                        None => {
+                            payload.clear();
+                            self.read_payload(found, cap, &mut payload)?;
+                            if !is_binary {
+                                self.source.read_at(entry.offset + len as u64 - 1, std::slice::from_mut(&mut last))?;
+                            }
+                            &payload[..]
+                        }
+                    };
                     if is_binary {
-                        bytes.extend_from_slice(&payload);
+                        bytes.extend_from_slice(first);
                     } else {
-                        let mut last = [0u8];
-                        self.source.read_at(entry.offset + len as u64 - 1, &mut last)?;
-                        stored_len = len - usize::from(last[0] == 0);
-                        let raw = if stored_len > cap { back_up(&payload, enc) } else { &payload[..stored_len] };
+                        stored_len = len - usize::from(last == 0);
+                        let raw = if stored_len > cap { back_up(first, enc) } else { &first[..stored_len] };
                         bytes.try_reserve_exact(enc.decoded_len(raw).saturating_mul(3)).map_err(|_| Error::new("no memory for a preview").of(ErrorKind::TooLarge))?;
                         enc.decode_into(raw, bytes);
                     }
@@ -1161,7 +1316,7 @@ impl<S: Source> Reader<S> {
                         return Err(Error::new(format!("a strL of {len} bytes is longer than one string can be here")).of(ErrorKind::TooLarge));
                     }
                     // Straight into the column: no copy.
-                    self.fetch(&mut batch, found, len, bytes)?;
+                    self.fetch(&mut batch, part, found, len, bytes)?;
                     if !is_binary {
                         // Text strLs end with a NUL.
                         if bytes.last() == Some(&0) && bytes.len() > at {
@@ -1188,7 +1343,7 @@ impl<S: Source> Reader<S> {
                     }
                 } else {
                     payload.clear();
-                    self.fetch(&mut batch, found, len, &mut payload)?;
+                    self.fetch(&mut batch, part, found, len, &mut payload)?;
                     let text = payload.strip_suffix(&[0]).unwrap_or(&payload);
                     stored_len = text.len();
                     // Single-byte (or `Auto`) text: at most one UTF-16 unit a byte.

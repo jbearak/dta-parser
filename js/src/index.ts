@@ -175,9 +175,10 @@ export interface ReadRange {
   strings?: "plain" | "dictionary";
   /**
    * Keep at most this many of each string's stored bytes (cut back to a
-   * whole character), reading no more of a strL than that, and give each
-   * string column `storedBytes` (see `PreviewColumn`). 0 reads lengths
-   * alone. Not with `strings: "dictionary"`.
+   * whole character), and give each string column `storedBytes` (see
+   * `PreviewColumn`). A strL cut by more than 16 KB is read no further
+   * than this, but for its last byte. 0 gives lengths alone. Not with
+   * `strings: "dictionary"`.
    */
   maxStringBytes?: number;
 }

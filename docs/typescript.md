@@ -261,11 +261,10 @@ package makes each repeated value once.
 
 ## Previews of long strings
 
-To show long strings or strLs without reading them whole (a table cell,
+To show long strings or strLs without keeping them whole (a table cell,
 say), pass `maxStringBytes`. Each string keeps at most that many of the
-bytes stored in the file, cut back to a whole character, and a strL is
-read no further than that. Each string column also gets `storedBytes`,
-the full stored length of every value:
+bytes stored in the file, cut back to a whole character. Each string
+column also gets `storedBytes`, the full stored length of every value:
 
 ```ts
 import { openDtaFile } from "@jbearak/dta-parser/node";
@@ -281,6 +280,15 @@ A value was cut exactly when `storedBytes[i] > maxStringBytes`.
 before decoding, so in files before release 118 a cut value's text may
 be longer than `maxStringBytes` bytes as UTF-8. It cannot be combined
 with `strings: "dictionary"`.
+
+A strL cut by more than 16 KB (16,384 bytes) is read no further than
+`maxStringBytes`, but for its last byte, which its stored length depends
+on: a value of many megabytes costs no more to preview than one of
+20 KB. A strL cut by less may be read whole, because strLs near one
+another in the file share a read: it takes in up to 16 KB that the
+preview does not need between two parts that it does. Once the strLs are
+found (see below), previewing 100 neighbouring rows of strLs of a few KB
+takes two reads of the file, one for the rows and one for the strLs.
 
 Rows that repeat a strL share one copy in the file, so a small file can
 hold strings far larger than itself: 4,096 rows of one 20 MB strL come
