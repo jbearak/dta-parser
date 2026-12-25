@@ -584,6 +584,14 @@ df[, nth, by = region] := seq_len(.N)                     # by region: gen nth =
 df$nth                                                    # 1 1 2 1 1 2
 ```
 
+With tens of thousands of groups, how the value is written decides how
+long a line takes. `.N`, `seq_len(.N)`, `x[1]`, `sum(!is_missing(x))`
+and `mean()`, `sum()`, `max()` or `min()` of one numeric column, written
+as above, are computed for all the groups at once, and so is a column
+minus or divided by one of them, such as `w - mean(w)`. Any other value
+is evaluated group by group, at a few to some tens of microseconds
+each.
+
 `rank()`, `pctile()`, `mode()` and `cut()` have no row. Their rules for
 ties and percentiles could not be checked against an open-source
 implementation, so R's `rank()` and `quantile()` may disagree with them.
