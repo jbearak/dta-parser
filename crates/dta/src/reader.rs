@@ -205,7 +205,7 @@ enum Seen {
 }
 
 impl Seen {
-    /// For a file of `strls` strLs and a read of `rows` rows. The bits
+    /// For an index of `strls` strLs and a read of `rows` rows. The bits
     /// are reserved fallibly (wasm traps when out of memory); without
     /// room, a set, which grows only as strLs are met.
     fn new(strls: usize, rows: u64) -> Seen {
@@ -226,10 +226,23 @@ impl Seen {
         }
     }
 
-    fn insert(&mut self, id: u64) {
+    /// Add `id`, given by a call for `rows` rows. The index may have
+    /// grown past the bits since `new`; they grow within the same limit.
+    fn insert(&mut self, id: u64, rows: u64) {
+        let word = (id / 64) as usize;
+        if let Seen::Bits(bits) = self {
+            if word >= bits.len() {
+                if word as u64 <= rows && bits.try_reserve(word + 1 - bits.len()).is_ok() {
+                    bits.resize(word + 1, 0);
+                } else {
+                    let ids = bits.iter().enumerate().flat_map(|(i, w)| (0..64).filter(move |b| w >> b & 1 == 1).map(move |b| i as u64 * 64 + b));
+                    *self = Seen::Ids(ids.collect());
+                }
+            }
+        }
         match self {
             Seen::Bits(bits) => {
-                if let Some(w) = bits.get_mut((id / 64) as usize) {
+                if let Some(w) = bits.get_mut(word) {
                     *w |= 1 << (id % 64);
                 }
             }
@@ -254,8 +267,27 @@ const SKIP_MIN: u32 = 64;
 /// The bits of 2^333.
 const OLD_DOUBLE_MISSING: u64 = (1023 + 333) << 52;
 
-/// The strL section is scanned through a window this large.
+/// The strL section is scanned through a window this large, and the scan
+/// starts with one of `FIRST_WINDOW`: the first rows may need no more.
 const WINDOW: u64 = 1 << 20;
+const FIRST_WINDOW: u64 = 64 << 10;
+
+/// How far the strL section has been scanned, while its index is not
+/// whole (`Reader::scan_strls`).
+struct Scan {
+    /// Where the next record starts.
+    pos: u64,
+    /// The bytes read last, and where they start.
+    window: Vec<u8>,
+    window_at: u64,
+    /// How many to read next.
+    want: u64,
+    /// The last payload was longer than `WINDOW`.
+    small: bool,
+    /// Every record so far comes after the one before it, by observation
+    /// and then variable (`strl_index::by_row`).
+    ordered: bool,
+}
 
 /// strL payloads up to this size are read in batches of neighbours
 /// (`Reader::batched`): records at most `BATCH_GAP` bytes apart share a
@@ -286,7 +318,9 @@ pub struct Reader<S: Source> {
     /// Where each variable starts within a row.
     offsets: Vec<usize>,
     row_len: usize,
+    /// The strLs indexed so far: all of them once `scan` is None.
     strls: Option<StrlIndex>,
+    scan: Option<Scan>,
     /// Whether a 119 file's strL split was chosen (`choose_strl_split`).
     strl_split_known: bool,
     /// The index came from `adopt_strl_index`: check each record's
@@ -332,6 +366,7 @@ impl<S: Source> Reader<S> {
             offsets,
             row_len,
             strls: None,
+            scan: None,
             strl_split_known: false,
             adopted: false,
             preview: None,
@@ -466,7 +501,8 @@ impl<S: Source> Reader<S> {
         self.no_binary = on;
     }
 
-    /// The id of strL `key`: one more than its place in the index, so ids
+    /// The id of strL `key`: one more than its place in the index, which
+    /// stays the same as the index grows (`StrlIndex::position`), so ids
     /// are small, never 0, and not of the file's choosing (sets of them
     /// cannot be made to collide where hashing is not randomised).
     fn strl_id(&self, key: u64) -> u64 {
@@ -496,7 +532,7 @@ impl<S: Source> Reader<S> {
             if seen.len() <= k {
                 seen.resize_with(k + 1, || None);
             }
-            seen[k].get_or_insert_with(|| Seen::new(strls, rows)).insert(id);
+            seen[k].get_or_insert_with(|| Seen::new(strls, rows)).insert(id, rows);
         }
     }
 
@@ -506,12 +542,10 @@ impl<S: Source> Reader<S> {
     /// The strL index as bytes, for another reader of this file (in
     /// another thread or process) to adopt with
     /// [`Reader::adopt_strl_index`] instead of scanning the strL section
-    /// itself (plan 0008 M6). Builds the index if no read has.
+    /// itself (plan 0008 M6). Builds what reads have not of the index.
     #[doc(hidden)]
     pub fn strl_index_bytes(&mut self) -> Result<Vec<u8>> {
-        if self.strls.is_none() {
-            self.strls = Some(self.index_strls()?);
-        }
+        self.scan_strls(None)?;
         let shape = self.shape();
         self.strls.as_ref().map_or(Ok(Vec::new()), |index| index.to_bytes(&shape))
     }
@@ -527,6 +561,7 @@ impl<S: Source> Reader<S> {
         let index = StrlIndex::from_bytes(bytes, &self.shape())?;
         self.choose_strl_split(&index)?;
         self.strls = Some(index);
+        self.scan = None;
         self.adopted = true;
         Ok(())
     }
@@ -726,8 +761,12 @@ impl<S: Source> Reader<S> {
             return Ok(if budget == Some(0) { 0 } else { count as u64 });
         }
         let has_strls = columns.iter().any(|&c| self.meta.variables[c].storage == StorageType::StrL);
-        if has_strls && self.strls.is_none() {
-            self.strls = Some(self.index_strls()?);
+        // A read that reaches the last row indexes every strL first, so a
+        // file is never read to its end with damage in its strLs unseen;
+        // an earlier one goes only as far as its rows need (`index_rows`).
+        // Which way 119 splits its cells takes the whole index.
+        if has_strls && (start + count as u64 == self.meta.nobs || self.layout.release == 119) {
+            self.scan_strls(None)?;
         }
         let (rows_per_chunk, decoded_row) = self.chunk_rows(columns, budget);
         let threads = if into.is_some() { 1 } else { self.threads_for(columns, count as u64, budget) };
@@ -775,6 +814,9 @@ impl<S: Source> Reader<S> {
             let mut n = rows_per_chunk.min(count - done);
             let offset = self.sections.data + (start + done as u64) * self.row_len as u64;
             self.source.read_at(offset, &mut buf[..n * self.row_len])?;
+            if has_strls {
+                self.index_rows(&buf[..n * self.row_len], columns)?;
+            }
             if let Some(budget) = budget {
                 // Stop after the row that reaches the budget; strL
                 // payload sizes come from the index, before reading them.
@@ -793,7 +835,7 @@ impl<S: Source> Reader<S> {
                             StorageType::Str(w) => 3 * w as usize,
                             StorageType::StrL => {
                                 let cell = <[u8; 8]>::try_from(&row[self.offsets[c]..self.offsets[c] + 8]).unwrap_or_default();
-                                let found = self.strl_entry(&cell)?;
+                                let found = self.find_strl(&cell)?;
                                 // A strL given in an earlier call or chunk of
                                 // an identifying read costs nothing; one first
                                 // met in this chunk counts in full each time,
@@ -1052,9 +1094,6 @@ impl<S: Source> Reader<S> {
     /// strLs are identified, a text strL column `k` (by position in the
     /// read) has given before comes with no bytes (`identify_strls`).
     fn resolve_strls(&mut self, k: usize, c: usize, refs: &[[u8; 8]], out: &mut Column, mut stored: Option<Vec<u32>>) -> Result<Option<Vec<u32>>> {
-        if self.strls.is_none() {
-            self.strls = Some(self.index_strls()?);
-        }
         let Column::Strings { bytes, ends, binary, ids } = out else { return Ok(stored) };
         binary.reserve(refs.len());
         let identifying = self.strl_ids.is_some();
@@ -1068,7 +1107,7 @@ impl<S: Source> Reader<S> {
         let mut row_ids = Vec::new();
         row_ids.try_reserve_exact(refs.len()).map_err(|_| no_memory())?;
         for cell in refs {
-            let found = self.strl_entry(cell)?;
+            let found = self.find_strl(cell)?;
             if self.no_binary && found.is_some_and(|(e, _)| e.binary) {
                 return Err(Error::new(format!("{} holds binary strLs, which this reader does not read", self.meta.variables[c].name)));
             }
@@ -1216,34 +1255,115 @@ impl<S: Source> Reader<S> {
         Ok(stored)
     }
 
-    /// One pass over the strL section, through a 1 MiB window,
-    /// recording where each entry's payload is. Payloads themselves are
-    /// read only when asked for.
-    fn index_strls(&mut self) -> Result<StrlIndex> {
-        let (start, end) = self.sections.strls;
+    /// Whether the index holds every strL of the file.
+    fn strls_whole(&self) -> bool {
+        self.strls.is_some() && self.scan.is_none()
+    }
+
+    /// Index the strLs that the cells of `rows`, in `columns`, point to.
+    ///
+    /// Writers store strLs in order of observation, then variable, and a
+    /// cell points to its own row's strL or to an earlier one's, so the
+    /// first rows need only the start of the section (ADR 0064). What is
+    /// not found that way takes the whole scan (`find_strl`).
+    fn index_rows(&mut self, rows: &[u8], columns: &[usize]) -> Result<()> {
+        if self.strls_whole() {
+            return Ok(());
+        }
+        let mut last = None;
+        for &c in columns.iter().filter(|&&c| self.meta.variables[c].storage == StorageType::StrL) {
+            for cell in (Cells { rows, row_len: self.row_len, offset: self.offsets[c] }).iter(8) {
+                let (v, o) = self.strl_key(&<[u8; 8]>::try_from(cell).unwrap_or_default(), self.layout.strl_v_len);
+                last = last.max(strl_index::key(v, o).filter(|&key| key != 0).map(strl_index::by_row));
+            }
+        }
+        if last.is_some() {
+            self.scan_strls(last)?;
+        }
+        Ok(())
+    }
+
+    /// `strl_entry`, after the whole scan if the strLs indexed so far
+    /// lack the one `cell` points to.
+    fn find_strl(&mut self, cell: &[u8; 8]) -> Result<Option<(StrlEntry, u64)>> {
+        let found = self.strl_entry(cell);
+        if found.is_err() && !self.strls_whole() {
+            self.scan_strls(None)?;
+            return self.strl_entry(cell);
+        }
+        found
+    }
+
+    /// Take the scan of the strL section on from where it stopped: to its
+    /// end, or, with `last`, while records come in the order of `by_row`,
+    /// to the first record past `last` in it. That record shows that the
+    /// lengths before it are right.
+    ///
+    /// After a failed read, the next call goes on from there. After any
+    /// other error the next one starts again, and no memory is held.
+    fn scan_strls(&mut self, last: Option<u64>) -> Result<()> {
+        if self.strls_whole() {
+            return Ok(());
+        }
+        let start = self.sections.strls.0;
+        let mut index = self.strls.take().unwrap_or_default();
+        let mut scan = self.scan.take().unwrap_or(Scan {
+            pos: start,
+            window: Vec::new(),
+            window_at: start,
+            want: FIRST_WINDOW,
+            small: false,
+            ordered: true,
+        });
+        let done = self.scan_records(&mut index, &mut scan, last);
+        match &done {
+            Ok(true) => {
+                drop(scan);
+                // Two strLs with one id would show one's text in the
+                // other's cells, so `finish` rejects the file.
+                index.finish(start)?;
+                self.choose_strl_split(&index)?;
+                self.strls = Some(index);
+            }
+            Ok(false) => {
+                index.use_part();
+                (self.strls, self.scan) = (Some(index), Some(scan));
+            }
+            Err(e) if e.kind == ErrorKind::Io => (self.strls, self.scan) = (Some(index), Some(scan)),
+            Err(_) => {}
+        }
+        done.map(|_| ())
+    }
+
+    /// `scan_strls`' pass, through a window of up to 1 MiB, recording
+    /// where each entry's payload is. Payloads themselves are read only
+    /// when asked for. Returns whether it reached the section's end.
+    fn scan_records(&mut self, index: &mut StrlIndex, scan: &mut Scan, last: Option<u64>) -> Result<bool> {
+        let end = self.sections.strls.1;
         let o_len = if self.layout.release == 117 { 4 } else { 8 };
-        let head_len = 3 + 4 + o_len + 1 + 4;
-        let mut index = StrlIndex::default();
-        let mut window: Vec<u8> = Vec::new();
-        let mut window_at = start;
-        let mut pos = start;
-        // After a payload longer than the window, the next entries are
-        // likely large too: read a small window, not a megabyte of
-        // payload, to find each one's header (plan 0008 M5's previews).
-        let mut small = false;
-        while pos < end {
+        let head_len = self.strl_head_len();
+        let mut before = index.last().map(strl_index::by_row);
+        while scan.pos < end {
+            if last.is_some() && before > last && scan.ordered {
+                return Ok(false);
+            }
+            let pos = scan.pos;
             if end - pos < head_len as u64 {
                 return Err(Error::at(pos, "truncated strL entry"));
             }
-            if pos + head_len as u64 > window_at + window.len() as u64 {
-                // The first window is modest too: the first entry may be large.
-                let want = if small { 4096 } else if pos == start { 64 << 10 } else { WINDOW };
-                let len = (end - pos).min(want);
-                window = read_vec(&mut self.source, pos, len)?;
-                window_at = pos;
+            if pos + head_len as u64 > scan.window_at + scan.window.len() as u64 {
+                // After a payload longer than the window, the next entries
+                // are likely large too: read a small window, not a megabyte
+                // of payload, to find each one's header (plan 0008 M5's
+                // previews). The first window is modest too: the first
+                // entry may be large.
+                let want = if scan.small { 4096 } else { scan.want };
+                scan.window = read_vec(&mut self.source, pos, (end - pos).min(want))?;
+                scan.window_at = pos;
+                scan.want = if last.is_some() { (scan.want * 2).min(WINDOW) } else { WINDOW };
             }
-            let at = (pos - window_at) as usize;
-            let mut c = Cursor::new(&window[at..at + head_len], pos, self.meta.byte_order);
+            let at = (pos - scan.window_at) as usize;
+            let mut c = Cursor::new(&scan.window[at..at + head_len], pos, self.meta.byte_order);
             c.tag("GSO")?;
             let v = c.u32()?;
             let o = c.uint(o_len)?;
@@ -1261,15 +1381,14 @@ impl<S: Source> Reader<S> {
             let Some(key) = strl_index::key(v as u64, o) else {
                 return Err(Error::at(pos, format!("strL variable {v} observation {o} is out of range")));
             };
+            let row = Some(strl_index::by_row(key));
+            scan.ordered &= before < row;
+            before = row;
             index.push(key, StrlEntry { offset: payload, len, binary })?;
-            small = len as u64 >= WINDOW;
-            pos = payload + len as u64;
+            scan.small = len as u64 >= WINDOW;
+            scan.pos = payload + len as u64;
         }
-        // Two strLs with one id would show one's text in the other's
-        // cells, so `finish` rejects the file.
-        index.finish(start)?;
-        self.choose_strl_split(&index)?;
-        Ok(index)
+        Ok(true)
     }
 
     /// Release 119 cells split their 8 bytes 3 and 5, but haven 2.5.5
