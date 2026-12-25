@@ -401,9 +401,24 @@ pub extern "C" fn dta_column_part(h: u32, k: usize, part: u32) -> *const u8 {
 
 enum WriteData {
     Numbers(Vec<f64>, Vec<u8>),
-    Strings(Vec<u8>, Vec<u32>),
-    /// strLs: bytes, ends, and per row 1 if binary.
-    StrLs(Vec<u8>, Vec<u32>, Vec<u8>),
+    Strings(Texts),
+    /// strLs, and per text 1 if binary.
+    StrLs(Texts, Vec<u8>),
+}
+
+/// A string column's texts: one per row or, with `codes`, each row's
+/// index among them.
+struct Texts {
+    bytes: Vec<u8>,
+    ends: Vec<u32>,
+    codes: Option<Vec<u32>>,
+}
+
+impl Texts {
+    fn text(&self, i: usize) -> &[u8] {
+        let start = if i == 0 { 0 } else { self.ends[i - 1] as usize };
+        &self.bytes[start..self.ends[i] as usize]
+    }
 }
 
 struct WriteColumn {
@@ -477,14 +492,16 @@ pub unsafe extern "C" fn dta_write_numbers(
     })
 }
 
-/// Add a string column: `bytes` and `nobs` end offsets. With `binary`
+/// Add a string column of `n` texts, their `bytes` and end offsets. With
+/// `codes` null, one per row; otherwise `codes` holds each row's index
+/// among them, so a text many rows hold is sent once. With `binary`
 /// null, the values are UTF-8 text, written as strN or, beyond 2045
-/// bytes, strL. Otherwise the column is strL and `binary` holds `nobs`
+/// bytes, strL. Otherwise the column is strL and `binary` holds `n`
 /// flags: 1 where the value is binary bytes, 0 where it is UTF-8 text.
 ///
 /// # Safety
-/// The pointers hold the stated lengths; `binary` is null or holds
-/// `nobs` bytes.
+/// The pointers hold the stated lengths; `binary` is null or holds `n`
+/// bytes, and `codes` is null or holds `nobs` u32 values.
 #[no_mangle]
 pub unsafe extern "C" fn dta_write_strings(
     meta: *const u8,
@@ -492,21 +509,27 @@ pub unsafe extern "C" fn dta_write_strings(
     bytes: *const u8,
     bytes_len: usize,
     ends: *const u32,
+    n: usize,
     binary: *const u8,
+    codes: *const u32,
 ) -> u32 {
     call(0, |_| {
         let f = fields(&copy(meta, meta_len)?)?;
         WRITE.with(|w| {
             let mut w = w.borrow_mut();
-            let ends = copy(ends, w.nobs)?;
+            let ends = copy(ends, n)?;
             if ends.iter().any(|&e| e as usize > bytes_len) || ends.windows(2).any(|p| p[0] > p[1]) {
                 return Err("string offsets out of order".into());
             }
-            let bytes = copy(bytes, bytes_len)?;
+            let codes = if codes.is_null() { None } else { Some(copy(codes, w.nobs)?) };
+            if codes.as_ref().map_or(n != w.nobs, |c| c.iter().any(|&c| c as usize >= n)) {
+                return Err("a row has no string".into());
+            }
+            let texts = Texts { bytes: copy(bytes, bytes_len)?, ends, codes };
             let (storage, data) = if binary.is_null() {
-                (dta::StorageType::Str(1), WriteData::Strings(bytes, ends))
+                (dta::StorageType::Str(1), WriteData::Strings(texts))
             } else {
-                (dta::StorageType::StrL, WriteData::StrLs(bytes, ends, copy(binary, w.nobs)?))
+                (dta::StorageType::StrL, WriteData::StrLs(texts, copy(binary, n)?))
             };
             let column = column(&f, storage, data)?;
             w.columns.push(column);
@@ -628,14 +651,17 @@ pub unsafe extern "C" fn dta_write_finish(file: u32, info: *const u8, info_len: 
                 value_labels: c.value_labels.clone(),
                 values: match &c.data {
                     WriteData::Numbers(v, m) => dta::Values::numbers_by_row(move |i| (v[i], m[i])),
-                    WriteData::Strings(b, e) => dta::Values::Strings(Box::new(move |i| {
-                        let start = if i == 0 { 0 } else { e[i - 1] as usize };
-                        &b[start..e[i] as usize]
-                    })),
-                    WriteData::StrLs(b, e, binary) => dta::Values::StrLs(Box::new(move |i| {
-                        let start = if i == 0 { 0 } else { e[i - 1] as usize };
-                        (&b[start..e[i] as usize], binary[i] != 0)
-                    })),
+                    WriteData::Strings(t) => dta::Values::Strings(match &t.codes {
+                        None => Box::new(move |row| t.text(row)),
+                        Some(codes) => Box::new(move |row| t.text(codes[row] as usize)),
+                    }),
+                    WriteData::StrLs(t, binary) => {
+                        let get = move |i: usize| (t.text(i), binary[i] != 0);
+                        dta::Values::StrLs(match &t.codes {
+                            None => Box::new(get),
+                            Some(codes) => Box::new(move |row| get(codes[row] as usize)),
+                        })
+                    }
                 },
             })
             .collect();
@@ -648,10 +674,10 @@ pub unsafe extern "C" fn dta_write_finish(file: u32, info: *const u8, info_len: 
             characteristics,
             sort_order: state.sort_order,
         };
-        // The writer's own tables: a row number per strL row, and one
-        // entry per distinct strL.
-        let strls = data.variables.iter().filter(|v| v.storage == StorageType::StrL).count();
-        ensure_room(data.nobs.saturating_mul(strls).saturating_mul(64).saturating_add(4 << 20))?;
+        // The writer's own tables, with an entry per distinct strL, and
+        // 4 MiB more that its tables of recent texts may take.
+        let strls = state.columns.iter().map(|c| if let WriteData::StrLs(t, _) = &c.data { t.ends.len() } else { 0 }).sum::<usize>();
+        ensure_room(strls.saturating_mul(64).saturating_add(8 << 20))?;
         dta::write(&data, HostSink(file))?;
         Ok(1)
     })

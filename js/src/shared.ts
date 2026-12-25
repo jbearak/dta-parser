@@ -30,16 +30,81 @@ export function wellFormed(s: string): boolean {
  * one's end offset. Encoded straight into one buffer, grown as needed: an
  * array per string cost about 100 bytes each, gigabytes for 10M strings.
  */
-export function packTexts(texts: readonly (string | Uint8Array)[], what: string): { bytes: Uint8Array; ends: Uint32Array } {
-  return packTextsBy(texts.length, (i) => texts[i], what);
+export function packTexts(
+  texts: readonly (string | Uint8Array)[],
+  what: string,
+  rowOf?: (i: number) => number,
+): { bytes: Uint8Array; ends: Uint32Array } {
+  return packTextsBy(texts.length, (i) => texts[i], what, rowOf);
 }
+
+/**
+ * The distinct texts of a column, in the order they first appear, and
+ * each row's index among them; undefined for a column whose texts repeat
+ * fewer than `REPEATS` times each on average, which is sent whole.
+ */
+export function codeTexts(texts: readonly (string | Uint8Array)[]): { texts: (string | Uint8Array)[]; codes: Uint32Array } | undefined {
+  const n = texts.length;
+  const most = Math.floor(n / REPEATS);
+  // One row in 32 first, from 256 to 4,096 of them, so that a column of
+  // distinct texts is not looked up only to find that out: runs of
+  // neighbouring rows, at steps of the golden ratio, which no cycle in
+  // the rows keeps pace with. A row with the text of the row before it is not counted:
+  // pairs of rows would look like texts that repeat all over the column.
+  if (n >= 2048) {
+    const runs = Math.min(Math.max(n >> 10, 8), 128);
+    const seen = new Set<string | Uint8Array>();
+    let drawn = 0;
+    for (let k = 0; k < runs; k++) {
+      const from = Math.floor(((k * 0.6180339887498949) % 1) * (n - RUN));
+      for (let i = from; i < from + RUN; i++) {
+        if (i > from && texts[i] === texts[i - 1]) continue;
+        seen.add(texts[i]);
+        drawn++;
+      }
+    }
+    // Rows drawn from `most` texts would show about this many of them,
+    // and fewer from fewer texts. Rows sorted by their text show it by
+    // how few there are to draw.
+    const sorted = (drawn - runs) * REPEATS <= runs * RUN;
+    if (!sorted && seen.size > most * (1 - Math.exp(-drawn / most))) return undefined;
+  }
+  const at = new Map<string | Uint8Array, number>();
+  const distinct: (string | Uint8Array)[] = [];
+  const codes = new Uint32Array(n);
+  let long = 0;
+  for (let i = 0; i < n; i++) {
+    const t = texts[i];
+    let code = at.get(t);
+    if (code === undefined) {
+      code = distinct.length;
+      if (code >= most || (typeof t === "string" && t.length > HASHED && ++long > 256)) return undefined;
+      at.set(t, code);
+      distinct.push(t);
+    }
+    codes[i] = code;
+  }
+  return { texts: distinct, codes };
+}
+/** Rows per distinct text from which a column is sent as codes. */
+const REPEATS = 8;
+/** Neighbouring rows sampled together. */
+const RUN = 32;
+/** V8 hashes a longer string by its length alone, so each lookup compares it with every other of that length. */
+const HASHED = 16383;
 
 /**
  * `packTexts` of the `n` values `get` gives, so a caller need not copy a
  * column into an array first. A string with half a UTF-16 surrogate pair
- * is an error: the encoder would write it as U+FFFD.
+ * is an error, naming row `rowOf(i)` for text `i` where the texts are not
+ * one per row: the encoder would write it as U+FFFD.
  */
-export function packTextsBy(n: number, get: (i: number) => string | Uint8Array, what: string): { bytes: Uint8Array; ends: Uint32Array } {
+export function packTextsBy(
+  n: number,
+  get: (i: number) => string | Uint8Array,
+  what: string,
+  rowOf: (i: number) => number = (i) => i,
+): { bytes: Uint8Array; ends: Uint32Array } {
   let size = 64;
   let strings = true;
   for (let i = 0; i < n; i++) {
@@ -76,7 +141,7 @@ export function packTextsBy(n: number, get: (i: number) => string | Uint8Array, 
         }
         if (j === len) at += len;
         else {
-          if (!wellFormed(t)) throw dtaError("DTA_INVALID", `${what} holds half a UTF-16 surrogate pair in row ${i + 1}`, undefined, TypeError);
+          if (!wellFormed(t)) throw dtaError("DTA_INVALID", `${what} holds half a UTF-16 surrogate pair in row ${rowOf(i) + 1}`, undefined, TypeError);
           // A UTF-16 unit is at most 3 bytes of UTF-8.
           room(3 * len);
           at += encoder.encodeInto(t, bytes.subarray(at)).written;
