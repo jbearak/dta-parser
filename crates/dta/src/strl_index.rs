@@ -1,6 +1,7 @@
 //! Where each strL's payload is (plan 0008 M1): four parallel arrays
 //! sorted by key, about 20 bytes a strL. A `HashMap` took 106 to 130,
-//! so tens of millions of strLs filled wasm's 4 GiB.
+//! so tens of millions of strLs filled wasm's 4 GiB. An index of only a
+//! file's first strLs (ADR 0064) is in the file's order instead.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -15,6 +16,11 @@ const O_BITS: u32 = 40;
 /// The key of strL (`v`, `o`), or None if it does not fit.
 pub(crate) fn key(v: u64, o: u64) -> Option<u64> {
     (v < 1 << V_BITS && o < 1 << O_BITS).then_some((v << O_BITS) | o)
+}
+
+/// Orders keys by observation, then variable: how writers store strLs.
+pub(crate) fn by_row(key: u64) -> u64 {
+    key.rotate_left(V_BITS)
 }
 
 /// One strL's place in the file.
@@ -32,6 +38,12 @@ pub(crate) struct StrlIndex {
     lens: Vec<u32>,
     /// Bit `i` set: entry `i` is binary.
     binary: Vec<u64>,
+    /// Lookups use the index before it holds every strL (`use_part`): the
+    /// entries are in the file's order, and that is by row (`by_row`).
+    part: bool,
+    /// Where each entry was before `finish` sorted them, if lookups had
+    /// begun by then: `position` keeps the answers it gave.
+    places: Vec<u32>,
     /// The entry after the last one found: rows are read in order, so it
     /// is usually the next one asked for.
     cursor: AtomicUsize,
@@ -66,6 +78,7 @@ fn mismatch(what: &str) -> Error {
 
 impl StrlIndex {
     /// Add an entry, in file order. Fails only for lack of memory.
+    #[inline] // once a strL in a scan: 15% of one in R, where it was a call
     pub fn push(&mut self, key: u64, entry: StrlEntry) -> Result<()> {
         let i = self.keys.len();
         if self.keys.try_reserve(1).is_err()
@@ -95,12 +108,26 @@ impl StrlIndex {
         StrlEntry { offset: self.offsets[i], len: self.lens[i], binary: self.is_binary(i) }
     }
 
-    /// Sort by key, if the file did not list strLs in order; then a key
-    /// listed twice is an error (`at` is the strL section's start).
+    /// Look strLs up before every one is added. At each lookup until
+    /// `finish`, each entry must come after the one before it in the
+    /// order of `by_row`.
+    pub fn use_part(&mut self) {
+        self.part = true;
+    }
+
+    /// The key added last, while the entries are in the file's order.
+    pub fn last(&self) -> Option<u64> {
+        self.keys.last().copied()
+    }
+
+    /// The index holds every strL: sort by key, if the file did not list
+    /// strLs in that order; then a key listed twice is an error (`at` is
+    /// the strL section's start).
     pub fn finish(&mut self, at: u64) -> Result<()> {
         if !self.keys.windows(2).all(|w| w[0] <= w[1]) {
             self.sort()?;
         }
+        self.part = false;
         if let Some(w) = self.keys.windows(2).find(|w| w[0] == w[1]) {
             let (v, o) = (w[0] >> O_BITS, w[0] & ((1 << O_BITS) - 1));
             return Err(Error::at(at, format!("two strLs are both variable {v} observation {o}")));
@@ -138,6 +165,9 @@ impl StrlIndex {
             }
         }
         (self.keys, self.offsets, self.lens, self.binary) = (keys, offsets, lens, binary);
+        if self.part {
+            self.places = order;
+        }
         Ok(())
     }
 
@@ -237,14 +267,26 @@ impl StrlIndex {
         Ok(index)
     }
 
-    /// The entry for `key`, if the file has one.
+    /// Which entry `key` is, if it is there; `hint` is a likely one.
+    #[inline]
+    fn find(&self, key: u64, hint: usize) -> Option<usize> {
+        if self.keys.get(hint) == Some(&key) {
+            return Some(hint);
+        }
+        if !self.part {
+            return self.keys.binary_search(&key).ok();
+        }
+        // In the file's order, the row's strLs of other variables may lie
+        // between the hint and `key`: look a few entries on first.
+        match self.keys.iter().skip(hint).take(8).position(|&k| k == key) {
+            Some(i) => Some(hint + i),
+            None => self.keys.binary_search_by_key(&by_row(key), |&k| by_row(k)).ok(),
+        }
+    }
+
+    /// The entry for `key`, if the index has one.
     pub fn get(&self, key: u64) -> Option<StrlEntry> {
-        let hint = self.cursor.load(Ordering::Relaxed);
-        let i = if self.keys.get(hint) == Some(&key) {
-            hint
-        } else {
-            self.keys.binary_search(&key).ok()?
-        };
+        let i = self.find(key, self.cursor.load(Ordering::Relaxed))?;
         self.cursor.store(i + 1, Ordering::Relaxed);
         Some(self.entry(i))
     }
@@ -259,16 +301,14 @@ impl StrlIndex {
         self.keys.len()
     }
 
-    /// Where `key` is among the entries (sorted by key), if it is there:
-    /// usually the entry `get` found last.
+    /// Where `key` is among the entries, if it is there: usually the
+    /// entry `get` found last. The answer stays the same as the index
+    /// grows and when it is finished.
     pub fn position(&self, key: u64) -> Option<usize> {
-        let last = self.cursor.load(Ordering::Relaxed).checked_sub(1);
-        match last.filter(|&i| self.keys.get(i) == Some(&key)) {
-            Some(i) => Some(i),
-            None => self.keys.binary_search(&key).ok(),
-        }
+        let last = self.cursor.load(Ordering::Relaxed).wrapping_sub(1);
+        let i = self.find(key, last)?;
+        Some(self.places.get(i).map_or(i, |&p| p as usize))
     }
-
 }
 
 #[cfg(test)]
@@ -357,6 +397,32 @@ mod tests {
             index.push(k, e(k)).unwrap();
         }
         assert!(index.finish(0).unwrap_err().message.contains("two strLs"));
+    }
+
+    #[test]
+    fn a_part_finds_its_entries_and_keeps_their_places() {
+        // Variables 1 to 12 of each observation, as writers store them.
+        let keys: Vec<u64> = (1..=40).flat_map(|o| (1..=12).map(move |v| key(v, o).unwrap())).collect();
+        let mut index = StrlIndex::default();
+        for (i, &k) in keys.iter().enumerate() {
+            index.push(k, e(i as u64)).unwrap();
+            if i % 100 != 99 && i + 1 < keys.len() {
+                continue;
+            }
+            index.use_part();
+            for v in 1..=12 {
+                for (j, &k) in keys.iter().enumerate().filter(|(_, &k)| k >> O_BITS == v) {
+                    let there = j <= i;
+                    assert_eq!(index.get(k), there.then(|| e(j as u64)));
+                    assert_eq!(index.position(k), there.then_some(j));
+                }
+            }
+        }
+        index.finish(0).unwrap();
+        assert!(index.keys.is_sorted());
+        for (j, &k) in keys.iter().enumerate().rev() {
+            assert_eq!((index.get(k), index.position(k)), (Some(e(j as u64)), Some(j)));
+        }
     }
 
     #[test]
