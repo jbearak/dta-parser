@@ -148,11 +148,23 @@ static int packed_no_na(SEXP x) {
   return PACKED(x) && !HAS_NA(x);
 }
 
+// Whether a plain column's strings are all made, though it is packed.
+static int all_made(SEXP x) {
+  SEXP cache = CACHE(x);
+  if (CODES(x) != R_NilValue || cache == R_NilValue) return 0;
+  const SEXP *s = STRING_PTR_RO(cache);
+  for (R_xlen_t i = 0, n = XLENGTH(cache); i < n; i++) if (s[i] == NA_STRING) return 0;
+  return 1;
+}
+
 // A packed copy shares the packed text and the strings made from it; R
-// copies the attributes. A made column is copied as a plain vector.
+// copies the attributes. A column whose strings are all made, one by one
+// or at once, is copied as a plain vector, which R reads several times
+// faster: match() copies its arguments, then reads each element often.
 static SEXP packed_duplicate(SEXP x, Rboolean deep) {
   (void) deep;
   if (!PACKED(x)) return NULL;
+  if (all_made(x)) return Rf_shallow_duplicate(CACHE(x));
   return R_new_altrep(packed_class, R_altrep_data1(x), R_altrep_data2(x));
 }
 

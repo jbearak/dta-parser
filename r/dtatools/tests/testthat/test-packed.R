@@ -38,9 +38,9 @@ test_that("slicing makes only the strings it keeps and leaves the source packed"
 test_that("a made column answers like a plain one", {
   d <- read_plain(packed_file())
   x <- d$s
-  expect_false(anyNA(x))
   x[1] <- NA
   expect_identical(state(x), -1)
+  expect_false(anyNA(d$s))
   expect_identical(length(x), 6L)
   expect_identical(values(x[1:2]), c(NA, ""))
   expect_true(anyNA(x))
@@ -58,6 +58,7 @@ test_that("copies are independent", {
   expect_identical(state(x), 6)  # still packed, with the strings y made
   expect_identical(values(x), expected)
 
+  x <- read_plain(packed_file())$s
   x[1] <- "alpha"  # an assignment makes x
   expect_identical(state(x), -1)
   z <- x
@@ -91,6 +92,22 @@ test_that("copies share the strings made, whichever makes them", {
   x <- read_plain(packed_file())$s
   expect_true("z" %in% x)
   expect_identical(state(x), 6)
+})
+
+test_that("a copy of a column whose strings are all made is a plain vector", {
+  copy <- function(x) { attr(x, "label") <- "copy"; x }
+  x <- read_plain(packed_file())$s
+  invisible(nchar(x[1:5]))
+  expect_identical(state(copy(x)), 5)
+  invisible(x[[6]])
+  y <- copy(x)
+  expect_identical(c(state(x), state(y)), c(6, -2))
+  expect_identical(values(y), expected)
+  expect_identical(attributes(y), c(attributes(x), label = "copy"))
+  # A dictionary column stays one, for tab() and dta_group_id().
+  x <- read_dta(packed_file())$s
+  invisible(nchar(x))
+  expect_true(has_dictionary(copy(x)))
 })
 
 test_that("an assignment into one copy never shows in another", {
