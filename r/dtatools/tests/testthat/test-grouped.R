@@ -1,6 +1,54 @@
-# `d[, y, by = g] := value`, group by group.
+# `d[, y, by = g] := value`: what the value gives must not depend on
+# whether C computed it for all the groups (FOLDS) or R group by group.
 
 same_bits <- function(a, b) identical(a, b, num.eq = FALSE, single.NA = FALSE)
+
+# A dibble with every kind of number a column can hold, in groups of 1 to
+# many rows, some with only missing values.
+odd_dibble <- function(n = 400) {
+  codes <- unclass(c(.a, .d, .z))
+  x <- c(1e16, 1, -1e16, 1 / 3, 0.1, -0, 0, 5)[sample.int(8, n, TRUE)]
+  x[sample.int(n, n / 5)] <- c(NA, NaN, Inf, -Inf, codes)[sample.int(7, n / 5, TRUE)]
+  y <- c(1.7e308, -1.7e308, 1e308, 2, 3)[sample.int(5, n, TRUE)]
+  g <- sample.int(n / 8, n, TRUE)
+  y[g %in% 1:5] <- codes[[1]]
+  dibble(g = g, h = sample.int(2, n, TRUE), w = runif(n),
+         x = dta_num(x, storage = "byte", label = "X", labels = c(One = 1, DK = .d), format = "%8.0g"), y = y)
+}
+
+test_that("a value C computes for all the groups is the one R gives group by group", {
+  set.seed(66)
+  d <- odd_dibble()
+  values <- list()
+  for (v in c("w", "x", "y")) {
+    one <- list(quote(.N), quote(seq_len(.N)), bquote(.(as.name(v))[1]), bquote(sum(!is_missing(.(as.name(v))))))
+    for (f in c("mean", "sum", "max", "min")) {
+      call <- bquote(.(as.name(f))(.(as.name(v))))
+      skipping <- bquote(.(as.name(f))(.(as.name(v)), na.rm = TRUE))
+      one <- c(one, call, skipping, if (f %in% c("max", "min")) bquote(suppressWarnings(.(skipping))))
+    }
+    values <- c(values, one, lapply(one, function(e) bquote(x - .(e))), lapply(one, function(e) bquote(w / .(e))))
+  }
+  for (value in values) {
+    columns <- column_env(d)
+    expect_false(is.null(known_fold(value, columns$cols, environment())), label = deparse1(value))
+    for (lines in list(expression(d[, z, by = g] := V, d[, z, by = g] := (V)),
+                       expression(d[w > 0.3, z, by = .(g, h)] := V, d[w > 0.3, z, by = .(g, h)] := (V)),
+                       expression(d[w > 0.3, x, by = g] := V, d[w > 0.3, x, by = g] := (V)))) {
+      # The parentheses keep a value from C, and change nothing else.
+      out <- lapply(lines, function(line) {
+        warned <- character()
+        got <- withCallingHandlers(eval(call("recoded", do.call(substitute, list(line, list(V = value))))),
+                                   warning = function(w) {
+                                     warned <<- c(warned, conditionMessage(w))
+                                     invokeRestart("muffleWarning")
+                                   })
+        list(got, warned)
+      })
+      expect_true(same_bits(out[[1]], out[[2]]), label = deparse1(value))
+    }
+  }
+})
 
 test_that("grouped values are right, letters and labels included", {
   d <- dibble(g = c(1, 2, 1, 2, 3), x = dta_num(c(1, .d, 3, 5, NA), storage = "int", label = "X", labels = c(DK = .d)), w = c(2, 4, 6, 8, 10))
@@ -22,7 +70,7 @@ test_that("grouped values are right, letters and labels included", {
   expect_identical(storage(quote(recoded(d[, y, by = g] := .N > 1))), "byte")
 })
 
-test_that("a grouped line runs none of dta_num's methods per group", {
+test_that("a line evaluates a common value once, and others without dta_num's methods per group", {
   counts <- function(groups, value) {
     d <- dibble(g = rep(seq_len(groups), 2), w = as.double(seq_len(2 * groups)), s = "a")
     evaluated <- restored <- 0
@@ -34,6 +82,9 @@ test_that("a grouped line runs none of dta_num's methods per group", {
     )
     eval(bquote(d[, y, by = g] := .(value)))
     c(evaluated, restored)
+  }
+  for (value in list(quote(.N), quote(mean(w, na.rm = TRUE)), quote(w - mean(w)), quote(w / sum(w)), quote(w[1]))) {
+    expect_identical(counts(300, value)[[1]], 1, label = deparse1(value))
   }
   for (value in list(quote(w), quote(.N * 2), quote(median(as.double(w))), quote(s))) {
     few <- counts(10, value)
@@ -167,11 +218,16 @@ test_that("the C code for groups is safe under garbage collection, and checks it
   strings <- list("a", NA_character_, "b")
   numbers <- list(c(1, NaN), 2L, NA)
   run <- function() {
-    list(.Call(C_dta_slice, d$x, c(4L, 2L)), .Call(C_dta_combine, strings, groups, 4L), .Call(C_dta_combine, numbers, groups, 4L))
+    list(.Call(C_dta_slice, d$x, c(4L, 2L)), .Call(C_dta_combine, strings, groups, 4L), .Call(C_dta_combine, numbers, groups, 4L),
+         .Call(C_dta_fold, "mean", TRUE, d$x, "-", d$x, groups, NULL, 4L), .Call(C_dta_fold, "index", FALSE, NULL, NULL, NULL, groups, NULL, 4L),
+         .Call(C_dta_fold, "sum", FALSE, d$x, NULL, NULL, list(1L, 2L), c(4L, 2L), 2L))
   }
   want <- run()
   expect_identical(want[[2]][[1]], c("a", "a", "", "b"))
   expect_identical(want[[3]], list(c(1, NA, 2, NA), 1L, c(FALSE, FALSE, TRUE, FALSE, TRUE)))
+  # The first group's rows are R's to fill.
+  expect_identical(want[[4]], list(c(NA, NA, 0, 0), 1L))
+  expect_identical(want[[6]][[2]], 1:2)
   gctorture(TRUE)
   on.exit(gctorture(FALSE))
   got <- run()
@@ -183,4 +239,10 @@ test_that("the C code for groups is safe under garbage collection, and checks it
   expect_error(.Call(C_dta_combine, list(1, 1, 1), groups, 3L), "a row the column does not")
   expect_error(.Call(C_dta_combine, list(1), groups, 4L), "a value for each group")
   expect_error(.Call(C_dta_combine, list(1:3, 1, 1), groups, 4L), "does not fit its rows")
+  expect_error(.Call(C_dta_fold, "mean", TRUE, d$x, NULL, NULL, list(1L, 5L), NULL, 4L), "a row the column does not")
+  expect_error(.Call(C_dta_fold, "mean", TRUE, d$x, NULL, NULL, list(1L, 2L), c(1L, 9L), 2L), "a row the column does not")
+  expect_error(.Call(C_dta_fold, "mean", TRUE, d$x, "-", 1, groups, NULL, 4L), "a row the column does not")
+  expect_error(.Call(C_dta_fold, "mean", TRUE, d$x, "-", "a", groups, NULL, 4L), "not a value for groups")
+  expect_error(.Call(C_dta_fold, "median", TRUE, d$x, NULL, NULL, groups, NULL, 4L), "not a value for groups")
+  expect_error(.Call(C_dta_fold, "mean", TRUE, d$s, NULL, NULL, groups, NULL, 4L), "not a value for groups")
 })

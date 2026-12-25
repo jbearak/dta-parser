@@ -281,7 +281,7 @@ assign_lines <- function(target, rows, expr, by) {
 
 # One step's values for the `groups` of `rows` (NULL for all; `m` of them),
 # as one dibble column over those rows. Each group's value is evaluated on
-# its own rows.
+# its own rows, but for the FOLDS, which C gives for nearly all of them.
 grouped <- function(step, columns, rows, groups, m, env) {
   values <- function(groups) {
     lapply(groups, function(loc) {
@@ -289,7 +289,87 @@ grouped <- function(step, columns, rows, groups, m, env) {
       if (is.null(value) || .Call(C_dta_plain, value, length(loc))) value else group_value(value, step, length(loc))
     })
   }
-  combined(values(groups), groups, m, step)
+  fold <- known_fold(step$value, columns$cols, env)
+  if (is.null(fold)) return(combined(values(groups), groups, m, step))
+  folded <- .Call(C_dta_fold, fold$kind, fold$skip, fold$x, fold$op, fold$of, groups, rows, m)
+  # C leaves the first group, whose value has the column's attributes, and
+  # those where R's answer is not a plain number.
+  left <- groups[folded[[2]]]
+  rest <- combined(values(left), left, m, step)
+  if (length(left) == length(groups)) return(rest)
+  out <- folded[[1]]
+  at <- unlist(left)
+  out[at] <- numbers(rest)[at]
+  restore(out, rest)
+}
+
+# The values C computes for all the groups at once, as docs/r.md writes
+# them for a numeric column `x`; `.rm` marks those with na.rm = TRUE.
+FOLDS <- list(
+  n = quote(.N),
+  index = quote(seq_len(.N)),
+  first = quote(x[1]),
+  count = quote(sum(!is_missing(x))),
+  mean = quote(mean(x)),
+  mean.rm = quote(mean(x, na.rm = TRUE)),
+  sum = quote(sum(x)),
+  sum.rm = quote(sum(x, na.rm = TRUE)),
+  max = quote(max(x)),
+  max.rm = quote(max(x, na.rm = TRUE)),
+  max.rm = quote(suppressWarnings(max(x, na.rm = TRUE))),
+  min = quote(min(x)),
+  min.rm = quote(min(x, na.rm = TRUE)),
+  min.rm = quote(suppressWarnings(min(x, na.rm = TRUE)))
+)
+
+# How C can compute `expr` for all the groups at once: as one of FOLDS
+# with its column `x`, or as a column `of` minus or divided by (`op`) one,
+# such as `w - mean(w)`. NULL if it cannot, or if R would call any
+# function for `expr` but base R's and dtatools' own.
+known_fold <- function(expr, cols, env) {
+  column <- function(name) {
+    # .N, .data and rlang's own names hide columns of those names.
+    if (startsWith(name, ".") || !exists(name, cols, inherits = FALSE)) return(NULL)
+    x <- cols[[name]]
+    if (is.double(x) && identical(class(x), "dta_num")) x
+  }
+  x <- of <- op <- NULL
+  if (is.call(expr) && length(expr) == 3 && is.name(expr[[2]]) &&
+      (identical(expr[[1]], quote(`-`)) || identical(expr[[1]], quote(`/`)))) {
+    op <- as.character(expr[[1]])
+    if (is.null(of <- column(as.character(expr[[2]])))) return(NULL)
+    expr <- expr[[3]]
+  }
+  name <- setdiff(all.vars(expr), ".N")
+  if (length(name)) {
+    if (length(name) > 1 || is.null(x <- column(name))) return(NULL)
+    expr <- do.call(substitute, list(expr, stats::setNames(list(quote(x)), name)))
+  }
+  at <- which(vapply(FOLDS, identical, NA, expr))
+  if (!length(at)) return(NULL)
+  kind <- names(FOLDS)[[at]]
+  # An R built without long double sums in double, which C here does not.
+  if (.Machine$sizeof.longdouble == 0 && grepl("^(sum|mean)", kind)) return(NULL)
+  own <- function(f) identical(get0(f, env, mode = "function"), get(f, topenv(), mode = "function"))
+  functions <- c(op, setdiff(all.names(FOLDS[[at]]), c("x", ".N")))
+  if (!all(vapply(functions, own, NA)) || !own_methods(env)) return(NULL)
+  list(kind = sub(".rm", "", kind, fixed = TRUE), skip = endsWith(kind, ".rm"), x = x, op = op, of = of)
+}
+
+# Whether the methods R would call on a dta_num for the FOLDS are base R's
+# and dtatools' own. R looks for them in the caller, in the global
+# environment (from base R's functions) and among those registered.
+own_methods <- function(env) {
+  own <- list("[.dta_num" = `[.dta_num`, mean.default = base::mean.default, Ops.dta_num = Ops.dta_num)
+  registered <- get(".__S3MethodsTable__.", baseenv())
+  generics <- c("[", "is.na", "is.numeric", "mean", "Summary", "sum", "max", "min", "Ops", "-", "/")
+  for (method in c("mean.default", paste0(generics, ".dta_num"))) {
+    for (found in list(get0(method, env, mode = "function"), get0(method, globalenv(), mode = "function"),
+                       get0(method, registered, mode = "function", inherits = FALSE))) {
+      if (!is.null(found) && !identical(found, own[[method]])) return(FALSE)
+    }
+  }
+  TRUE
 }
 
 # The groups' values as one column over the `m` selected rows, with the

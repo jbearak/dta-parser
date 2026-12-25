@@ -1,6 +1,8 @@
 // What `:=` does for every group (R/assign.R): a column's values at the
-// group's rows, and the groups' values put together as one column.
+// group's rows, the groups' values put together as one column, and the
+// commonest values (FOLDS) computed for all the groups at once.
 
+#include <float.h>
 #include <math.h>
 #include <string.h>
 #include <R.h>
@@ -131,5 +133,86 @@ SEXP dtatools_combine(SEXP values, SEXP groups, SEXP m_) {
   SEXP storages = SET_VECTOR_ELT(out, 2, Rf_allocVector(LGLSXP, 5));
   memcpy(LOGICAL(storages), seen, sizeof seen);
   UNPROTECT(1);
+  return out;
+}
+
+// One of the FOLDS of R/assign.R for every group of the `m` selected rows
+// (`rows`, NULL for all) of the numbers `x`, as R gives it; `skip` is
+// na.rm. With `op`, "-" or "/", the numbers `of` minus or divided by it,
+// as Ops.dta_num gives them. Gives one plain column and the numbers of the groups left for R
+// to evaluate: the first, whose value has the column's attributes; those
+// with no number, or a missing value that is not skipped; and those whose
+// value or sum is past the largest double, where R's mean() starts again
+// in smaller terms.
+SEXP dtatools_fold(SEXP kind, SEXP skip_, SEXP x, SEXP op, SEXP of, SEXP groups, SEXP rows, SEXP m_) {
+  static const char *const kinds[] = {"n", "index", "first", "count", "sum", "mean", "max", "min"};
+  enum { N, INDEX, FIRST, COUNT, SUM, MEAN, MAX, MIN, NONE };
+  int fold = N, skip = Rf_asLogical(skip_);
+  while (fold < NONE && strcmp(CHAR(Rf_asChar(kind)), kinds[fold])) fold++;
+  if (fold == NONE || TYPEOF(groups) != VECSXP || (fold > INDEX && TYPEOF(x) != REALSXP) ||
+      (op != R_NilValue && TYPEOF(of) != REALSXP))
+    Rf_error("dtatools: not a value for groups");
+  R_xlen_t G = XLENGTH(groups), m = Rf_asInteger(m_), lefts = 0;
+  const double *v = fold > INDEX ? REAL_RO(x) : NULL, *a = op != R_NilValue ? REAL_RO(of) : NULL;
+  int minus = a && !strcmp(CHAR(Rf_asChar(op)), "-");
+  const int *selected = rows == R_NilValue ? NULL : INTEGER_RO(rows);
+  SEXP column = PROTECT(Rf_allocVector(REALSXP, m));
+  double *o = REAL(column);
+  int *left = (int *) R_alloc(G, sizeof(int));
+  for (R_xlen_t i = 0; i < m; i++) o[i] = NA_REAL;
+  for (R_xlen_t g = 0; g < G; g++) {
+    SEXP loc = VECTOR_ELT(groups, g);
+    R_xlen_t size = XLENGTH(loc), numbers = 0;
+    const int *r = INTEGER_RO(loc);
+    int leave = g == 0;
+    if (leave) left[lefts++] = 1;
+    if (leave || !size) continue;
+#define AT(i, column) (selected ? row_at(selected, row_at(r, i, m), XLENGTH(column)) : row_at(r, i, XLENGTH(column)))
+#define VALUE(i) v[AT(i, x)]
+    double value = (double) size, max = R_NegInf, min = R_PosInf;
+    long double sum = 0;
+    if (fold == FIRST) {
+      value = VALUE(0);
+    } else if (fold > FIRST) {
+      for (R_xlen_t i = 0; i < size; i++) {
+        double one = VALUE(i);
+        if (ISNAN(one)) {
+          if (skip || fold == COUNT) continue;
+          numbers = 0;
+          break;
+        }
+        numbers++;
+        sum += one;
+        if (one > max) max = one;
+        if (one < min) min = one;
+      }
+      if (fold == COUNT) value = (double) numbers;
+      else if (!numbers || !(fabsl(sum) <= DBL_MAX)) leave = 1;
+      else if (fold == MAX) value = max;
+      else if (fold == MIN) value = min;
+      else if (fold == SUM) value = (double) sum;
+      else {
+        long double mean = sum / numbers, rest = 0;
+        for (R_xlen_t i = 0; i < size; i++) if (!ISNAN(VALUE(i))) rest += VALUE(i) - mean;
+        value = (double) (mean + rest / numbers);
+      }
+    }
+    if (leave || isinf(value)) {
+      left[lefts++] = (int) g + 1;
+      continue;
+    }
+    for (R_xlen_t i = 0; i < size; i++) {
+      double one = fold == INDEX ? (double) (i + 1) : value;
+      if (a) one = minus ? a[AT(i, of)] - one : a[AT(i, of)] / one;
+      o[row_at(r, i, m)] = a && ISNAN(one) ? NA_REAL : held(one);
+    }
+#undef VALUE
+#undef AT
+  }
+  SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(out, 0, column);
+  SEXP numbers = SET_VECTOR_ELT(out, 1, Rf_allocVector(INTSXP, lefts));
+  if (lefts) memcpy(INTEGER(numbers), left, lefts * sizeof(int));
+  UNPROTECT(2);
   return out;
 }
