@@ -79,7 +79,8 @@ test_that("assignment and copies", {
   y <- x
   y[1] <- "q"
   expect_identical(values(y), c("q", dict_expected[-1]))
-  expect_identical(state(x), 0)
+  expect_identical(state(y), -1)
+  expect_identical(state(x), 4)  # still packed, with the strings y made
   expect_identical(values(x), dict_expected)
 
   x[4] <- NA

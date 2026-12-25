@@ -7,19 +7,26 @@
 //
 // A column is an ALTREP character vector in one of two states:
 //
-// - packed: data1 is list(bytes, ends, codes). bytes is a raw vector of
-//   text and ends a double vector of each value's end offset. With codes
-//   R_NilValue they hold every row's value; with codes an integer vector
-//   (0-based, one per row) they hold a dictionary of the distinct values,
-//   so R makes one string per distinct value, not per row. data2 is
-//   R_NilValue or a cache, a character vector with a slot per value in
+// - packed: data1 is list(text, codes, has_na), and text is
+//   list(bytes, ends, cache). bytes is a raw vector of text and ends a
+//   double vector of each value's end offset. With codes R_NilValue they
+//   hold every row's value; with codes an integer vector (0-based, one
+//   per row) they hold a dictionary of the distinct values, so R makes
+//   one string per distinct value, not per row. A row whose code is
+//   NA_INTEGER is NA (Stata strings are never NA, but the format allows
+//   it), and has_na, a logical, says whether any code is.
+//   cache is R_NilValue or a character vector with a slot per value in
 //   bytes holding the strings made so far, and NA_STRING where none is
-//   made yet. A row whose code is NA_INTEGER is NA (Stata
-//   strings are never NA, but the format allows it), and data1's fourth element, a logical,
-//   says whether any code is.
+//   made yet. data2 is R_NilValue or that same cache, one step nearer.
 // - made: data1 is R_NilValue and data2 holds every string; the column is
 //   an ordinary character vector behind one indirection. It may hold NAs
 //   assigned since.
+//
+// Copies of a packed column share its text, cache included, so a string
+// made through one is made for all (ADR 0065). Nothing shared is ever
+// changed but the cache, and that only by filling a slot with the one
+// string it can hold; a column gets a vector of its own when it is made,
+// before anything can be assigned into it.
 //
 // Written from R's R_ext/Altrep.h; R's deferred strings, vroom and arrow
 // informed the design.
@@ -32,25 +39,31 @@
 static R_altrep_class_t packed_class;
 
 #define PACKED(x) (R_altrep_data1(x) != R_NilValue)
-#define BYTES(x) VECTOR_ELT(R_altrep_data1(x), 0)
-#define ENDS(x) VECTOR_ELT(R_altrep_data1(x), 1)
-#define CODES(x) VECTOR_ELT(R_altrep_data1(x), 2)
-#define HAS_NA(x) (LOGICAL(VECTOR_ELT(R_altrep_data1(x), 3))[0])
+#define TEXT(x) VECTOR_ELT(R_altrep_data1(x), 0)
+#define BYTES(x) VECTOR_ELT(TEXT(x), 0)
+#define ENDS(x) VECTOR_ELT(TEXT(x), 1)
+#define CACHE(x) VECTOR_ELT(TEXT(x), 2)
+#define CODES(x) VECTOR_ELT(R_altrep_data1(x), 1)
+#define HAS_NA(x) (LOGICAL(VECTOR_ELT(R_altrep_data1(x), 2))[0])
 
 static R_xlen_t packed_length(SEXP x) {
   if (!PACKED(x)) return XLENGTH(R_altrep_data2(x));
   return CODES(x) != R_NilValue ? XLENGTH(CODES(x)) : XLENGTH(ENDS(x));
 }
 
-// The cache, allocated and attached on first use.
+// The cache, allocated on first use by any column sharing the text.
 static SEXP cache_of(SEXP x) {
   SEXP cache = R_altrep_data2(x);
   if (cache != R_NilValue) return cache;
-  R_xlen_t n = XLENGTH(ENDS(x));
-  cache = PROTECT(Rf_allocVector(STRSXP, n));
-  for (R_xlen_t i = 0; i < n; i++) SET_STRING_ELT(cache, i, NA_STRING);
+  cache = CACHE(x);
+  if (cache == R_NilValue) {
+    R_xlen_t n = XLENGTH(ENDS(x));
+    cache = PROTECT(Rf_allocVector(STRSXP, n));
+    for (R_xlen_t i = 0; i < n; i++) SET_STRING_ELT(cache, i, NA_STRING);
+    SET_VECTOR_ELT(TEXT(x), 2, cache);
+    UNPROTECT(1);
+  }
   R_set_altrep_data2(x, cache);
-  UNPROTECT(1);
   return cache;
 }
 
@@ -74,7 +87,7 @@ static SEXP packed_elt(SEXP x, R_xlen_t i) {
   SEXP data = R_altrep_data1(x);
   SEXP cache = R_altrep_data2(x);
   if (data == R_NilValue) return STRING_ELT(cache, i);
-  SEXP codes = VECTOR_ELT(data, 2);
+  SEXP codes = VECTOR_ELT(data, 1);
   R_xlen_t slot = codes == R_NilValue ? i : ((const int *) DATAPTR_RO(codes))[i];
   if (slot == NA_INTEGER) return NA_STRING;
   if (cache != R_NilValue) {
@@ -84,7 +97,8 @@ static SEXP packed_elt(SEXP x, R_xlen_t i) {
   return packed_make(x, cache_of(x), slot);
 }
 
-// Make every string, then drop the packed text.
+// Make every string, then let go of the packed text. The vector returned
+// is this column's alone, as a caller may write through the pointer.
 static void *packed_dataptr(SEXP x, Rboolean writeable) {
   (void) writeable;
   if (PACKED(x)) {
@@ -103,6 +117,9 @@ static void *packed_dataptr(SEXP x, Rboolean writeable) {
         SET_STRING_ELT(full, i, code[i] == NA_INTEGER ? NA_STRING : STRING_ELT(cache, code[i]));
       R_set_altrep_data2(x, full);
       UNPROTECT(1);
+    } else if (MAYBE_SHARED(R_altrep_data1(x))) {
+      // Another column may still use the cache: leave it that one.
+      R_set_altrep_data2(x, Rf_shallow_duplicate(cache));
     }
     R_set_altrep_data1(x, R_NilValue);
   }
@@ -124,12 +141,12 @@ static int packed_no_na(SEXP x) {
   return PACKED(x) && !HAS_NA(x);
 }
 
-// A packed copy shares the packed text, which is never modified; R copies
-// the attributes. A made column is copied as a plain vector.
+// A packed copy shares the packed text and the strings made from it; R
+// copies the attributes. A made column is copied as a plain vector.
 static SEXP packed_duplicate(SEXP x, Rboolean deep) {
   (void) deep;
   if (!PACKED(x)) return NULL;
-  return R_new_altrep(packed_class, R_altrep_data1(x), R_NilValue);
+  return R_new_altrep(packed_class, R_altrep_data1(x), R_altrep_data2(x));
 }
 
 // A new packed column of n values and nbytes bytes of text, stored as
@@ -139,11 +156,12 @@ static SEXP packed_duplicate(SEXP x, Rboolean deep) {
 // rows < 0, *codes is R_NilValue.
 SEXP dtaparser_new_packed(SEXP parent, R_xlen_t i, R_xlen_t nbytes, R_xlen_t n, R_xlen_t rows, int has_na,
                          SEXP *bytes, SEXP *ends, SEXP *codes) {
-  SEXP data = PROTECT(Rf_allocVector(VECSXP, 4));
-  *bytes = SET_VECTOR_ELT(data, 0, Rf_allocVector(RAWSXP, nbytes));
-  *ends = SET_VECTOR_ELT(data, 1, Rf_allocVector(REALSXP, n));
-  *codes = rows < 0 ? R_NilValue : SET_VECTOR_ELT(data, 2, Rf_allocVector(INTSXP, rows));
-  SET_VECTOR_ELT(data, 3, Rf_ScalarLogical(rows >= 0 && has_na));
+  SEXP data = PROTECT(Rf_allocVector(VECSXP, 3));
+  SEXP text = SET_VECTOR_ELT(data, 0, Rf_allocVector(VECSXP, 3));
+  *bytes = SET_VECTOR_ELT(text, 0, Rf_allocVector(RAWSXP, nbytes));
+  *ends = SET_VECTOR_ELT(text, 1, Rf_allocVector(REALSXP, n));
+  *codes = rows < 0 ? R_NilValue : SET_VECTOR_ELT(data, 1, Rf_allocVector(INTSXP, rows));
+  SET_VECTOR_ELT(data, 2, Rf_ScalarLogical(rows >= 0 && has_na));
   SEXP x = SET_VECTOR_ELT(parent, i, R_new_altrep(packed_class, data, R_NilValue));
   UNPROTECT(1);
   return x;
@@ -167,7 +185,7 @@ SEXP dtaparser_dictionary(SEXP x) {
 }
 
 // The parts of a column the writer can read without making R strings:
-// 1 for a packed column, with *bytes, *ends and *codes as in data1 (the
+// 1 for a packed column, with *bytes, *ends and *codes as above (the
 // codes R_NilValue without a dictionary, NA_INTEGER for NA); 2 for a made one, with its
 // ordinary character vector in *bytes; 0 for any other vector. Calls no
 // R function that allocates or raises an error.
@@ -185,8 +203,8 @@ int dtaparser_packed_parts(SEXP x, SEXP *bytes, SEXP *ends, SEXP *codes) {
 
 // For the tests: c(state, dictionary). state is -2 for a vector that is
 // not a packed column, -1 for a made one, and for a packed one the number
-// of cache slots made so far; dictionary is 1 for a packed column with a
-// dictionary, else 0.
+// of cache slots made so far, by it or a column sharing its text;
+// dictionary is 1 for a packed column with a dictionary, else 0.
 SEXP dtaparser_packed_state(SEXP x) {
   SEXP out = PROTECT(Rf_allocVector(REALSXP, 2));
   double *o = REAL(out);
@@ -195,7 +213,7 @@ SEXP dtaparser_packed_state(SEXP x) {
   if (ALTREP(x) && R_altrep_inherits(x, packed_class)) {
     o[0] = -1;
     if (PACKED(x)) {
-      SEXP cache = R_altrep_data2(x);
+      SEXP cache = CACHE(x);
       o[0] = 0;
       if (cache != R_NilValue)
         for (R_xlen_t i = 0; i < XLENGTH(cache); i++) o[0] += STRING_ELT(cache, i) != NA_STRING;
