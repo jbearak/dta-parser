@@ -3,7 +3,11 @@
 # are those Rust's standard library needs on Windows.
 TARGET = x86_64-pc-windows-gnu
 LIBDIR = rust/target/$(TARGET)/release
-PKG_LIBS = -L$(LIBDIR) -ldtaparser -lws2_32 -ladvapi32 -luserenv -lbcrypt -lntdll -lsynchronization
+# Link with the LLD that comes with rustc, not Rtools' ld: from 1.101,
+# Rust needs GNU ld 2.44 or later, and with Rtools45's 2.43.1 the DLL
+# crashes R when used (docs/adr/0067 in the dta-parser repository).
+LLD = -fuse-ld=lld -B"`rustc --print target-libdir`/../bin/gcc-ld"
+PKG_LIBS = $(LLD) -L$(LIBDIR) -ldtaparser -lws2_32 -ladvapi32 -luserenv -lbcrypt -lntdll -lsynchronization
 
 all: $(SHLIB)
 

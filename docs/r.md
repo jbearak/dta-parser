@@ -86,6 +86,10 @@ R CMD INSTALL dta-parser/r/dtaparser
 R CMD INSTALL dta-parser/r/dtatools
 ```
 
+On Windows, also install Rtools, run
+`rustup target add x86_64-pc-windows-gnu`, and use rustup's Rust: the
+build links with the LLD that comes with it.
+
 This way, install rlang, tibble, tidyselect and vctrs first if R reports
 one missing. After reinstalling dtaparser, restart R before using
 dtatools. Check the install:
