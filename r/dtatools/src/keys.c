@@ -10,7 +10,7 @@
 #include <Rinternals.h>
 
 // 0 for a number, 1 for `.` (NA, or any other NaN), 2 to 27 for `.a` to `.z`.
-int dtatools_code_of(double x) {
+static int code_of(double x) {
   if (!ISNAN(x)) return 0;
   uint64_t bits;
   memcpy(&bits, &x, sizeof bits);
@@ -19,10 +19,14 @@ int dtatools_code_of(double x) {
   return 1;
 }
 
+// For combine.c. The loops here call code_of, which a compiler can put
+// in line: not so a function other files see, in a shared library.
+int dtatools_code_of(double x) { return code_of(x); }
+
 // The code of element i of a numeric, integer or logical vector.
 static int code_at(SEXP x, R_xlen_t i) {
   switch (TYPEOF(x)) {
-  case REALSXP: return dtatools_code_of(REAL(x)[i]);
+  case REALSXP: return code_of(REAL(x)[i]);
   case INTSXP: return INTEGER(x)[i] == NA_INTEGER;
   case LGLSXP: return LOGICAL(x)[i] == NA_LOGICAL;
   default: return 0;
