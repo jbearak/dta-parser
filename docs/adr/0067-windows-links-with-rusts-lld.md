@@ -29,8 +29,9 @@ dtaparser's DLL, linked each way, on R 4.6 and R 4.5 alike:
 `Makevars.win` has gcc link with the LLD in rustc's own directory
 (`-fuse-ld=lld -B...`), for every Rust version. rustup installs it with
 rustc, so there is nothing more to install, and the linker is always
-one that Rust version supports. If it is missing, gcc stops with
-"cannot find 'ld'" rather than using Rtools' ld.
+one that Rust version supports. If it is missing, gcc uses another LLD
+if there is one on the path, which is as good, or stops with "cannot
+find 'ld'"; it never uses Rtools' ld.
 
 ## Not done
 

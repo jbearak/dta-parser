@@ -86,7 +86,7 @@ R CMD INSTALL dta-parser/r/dtaparser
 R CMD INSTALL dta-parser/r/dtatools
 ```
 
-On Windows, also install Rtools, run
+On Windows (R for x86-64), also install Rtools, run
 `rustup target add x86_64-pc-windows-gnu`, and use rustup's Rust: the
 build links with the LLD that comes with it.
 
