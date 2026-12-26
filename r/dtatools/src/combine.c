@@ -36,8 +36,11 @@ static SEXP set_attributes(SEXP x, const SEXP *values) {
 // caller's own argument holds it.
 SEXP dtatools_restore(SEXP x, SEXP from) {
   SEXP values[N_ATTRIBUTES];
+  PROTECT(x);  // from the C callers, and a name's first use allocates
   for (int i = 0; i < N_ATTRIBUTES; i++) values[i] = attribute(from, i);
-  return set_attributes(MAYBE_SHARED(x) ? Rf_shallow_duplicate(x) : x, values);
+  SEXP out = set_attributes(MAYBE_SHARED(x) ? Rf_shallow_duplicate(x) : x, values);
+  UNPROTECT(1);
+  return out;
 }
 
 // Equal to the bit in type, values and attributes, in the same order.
