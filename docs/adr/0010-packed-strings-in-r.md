@@ -41,5 +41,9 @@ Considered and rejected:
 `save_dta` still reads a packed column through its strings, making them.
 Writing the packed bytes directly is possible if a workload needs it.
 
+Since ADR 0065, copies share the strings made, and a large subset
+shares the packed text. (`save_dta` has written packed columns from
+their bytes since plan 0007.)
+
 Since ADR 0016, the bridge and the packed string columns live in
 dtaparser, which dtatools imports.

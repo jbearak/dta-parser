@@ -124,8 +124,10 @@ lose it in \code{bind_rows()}, \code{if_else()}, \code{case_when()} and base
 
 String columns come back packed: R makes each string when it is
 first used, so reading is fast and the first operation over every
-value of a column pays the cost instead. A column with few distinct
-values is kept as those values and a code per row.
+value of a column pays the cost instead. The column and its copies
+keep the strings made. Filtering or sorting the rows of a column not
+used yet leaves it packed, unless few rows are kept. A column with few
+distinct values is kept as those values and a code per row.
 
 haven differs in a few places: it reads every number as a double,
 gives labelled columns class \code{haven_labelled},

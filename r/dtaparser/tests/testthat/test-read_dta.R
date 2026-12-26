@@ -366,3 +366,17 @@ test_that("skip and n_max take whole numbers, as npm's start and count do", {
     expect_error(dtatools::read_dta(p, skip = 0.9), "skip must be a whole number")
   }
 })
+
+test_that("a data frame dropped after a read is collected, its last column too", {
+  path <- tempfile(fileext = ".dta")
+  save_dta(data.frame(s = sprintf("a string of row %06d", 1:50000)), path)
+  invisible(nchar(read_dta(path)$s))
+  vcells <- function() gc()[2, 1]
+  before <- vcells()
+  x <- read_dta(path)
+  invisible(nchar(x$s))
+  held <- vcells() - before
+  expect_gt(held, 2e5)  # its text, the offsets and pointers to 50,000 strings
+  x <- NULL
+  expect_lt(vcells() - before, held / 10)
+})
