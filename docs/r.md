@@ -86,6 +86,10 @@ R CMD INSTALL dta-parser/r/dtaparser
 R CMD INSTALL dta-parser/r/dtatools
 ```
 
+On Windows (R for x86-64), also install Rtools, run
+`rustup target add x86_64-pc-windows-gnu`, and use rustup's Rust: the
+build links with the LLD that comes with it.
+
 This way, install rlang, tibble, tidyselect and vctrs first if R reports
 one missing. After reinstalling dtaparser, restart R before using
 dtatools. Check the install:
@@ -583,6 +587,14 @@ df$both                                                   # 2134 51 1879 62 45 3
 df[, nth, by = region] := seq_len(.N)                     # by region: gen nth = _n
 df$nth                                                    # 1 1 2 1 1 2
 ```
+
+With tens of thousands of groups, how the value is written decides how
+long a line takes. `.N`, `seq_len(.N)`, `x[1]`, `sum(!is_missing(x))`
+and `mean()`, `sum()`, `max()` or `min()` of one numeric column, written
+as above, are computed for all the groups at once, and so is a column
+minus or divided by one of them, such as `w - mean(w)`. Any other value
+is evaluated group by group, at a few to some tens of microseconds
+each.
 
 `rank()`, `pctile()`, `mode()` and `cut()` have no row. Their rules for
 ties and percentiles could not be checked against an open-source
