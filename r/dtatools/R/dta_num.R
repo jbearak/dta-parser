@@ -219,6 +219,34 @@ rep.dta_num <- function(x, ...) restore(NextMethod(), x)
 #' @export
 `[[<-.dta_num` <- `[<-.dta_num`
 
+# As base R's method, so that ave(x, g) is fast: a loop over the groups,
+# but on the plain numbers, since each `[<-.dta_num` copies all of x. The
+# groups' values mostly share one label set, so it is checked once.
+#' @export
+`split<-.dta_num` <- function(x, f, drop = FALSE, ..., value) {
+  attrs <- attributes(x)
+  labels <- attr(x, "labels", exact = TRUE)
+  checked <- NULL
+  rows <- split(seq_along(x), f, drop = drop, ...)
+  x <- unclass(x)
+  n <- length(value)
+  j <- 0
+  for (i in rows) {
+    j <- j %% n + 1  # values are reused in turn, as in base R
+    v <- value[[j]]
+    plain_or_dta(v, "cannot assign to a dta_num a ")
+    if (inherits(v, "dta_num")) {
+      set <- attr(v, "labels", exact = TRUE)
+      # single.NA = FALSE, or `.a` and `.b` would be the same.
+      if (!identical(set, checked, single.NA = FALSE)) merged_labels(list(labels, set))
+      checked <- set
+    }
+    x[i] <- v
+  }
+  attributes(x) <- attrs
+  x
+}
+
 # NULL, a dta_num, or plain numbers or logicals; anything else is an
 # error starting `what`. A factor's numbers are its levels' positions, a
 # Date's are days from 1970, and a list or string would become text.
