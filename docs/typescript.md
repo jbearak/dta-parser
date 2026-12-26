@@ -287,8 +287,11 @@ on: a value of many megabytes costs no more to preview than one of
 20 KB. A strL cut by less may be read whole, because strLs near one
 another in the file share a read: it takes in up to 16 KB that the
 preview does not need between two parts that it does. Once the strLs are
-found (see below), previewing 100 neighbouring rows of strLs of a few KB
-takes two reads of the file, one for the rows and one for the strLs.
+found (see below), previewing 100 neighbouring rows of strLs of a few KB,
+stored one after another, takes two reads of the file: one for the rows
+and one for the strLs. It takes more where other variables' long strLs
+lie between them. If a file stores its strLs in another order than its
+rows, a long preview may read parts of it more than once.
 
 Rows that repeat a strL share one copy in the file, so a small file can
 hold strings far larger than itself: 4,096 rows of one 20 MB strL come
