@@ -49,23 +49,34 @@ read_meta <- function(file, encoding = NULL) {
   file <- normalizePath(file, mustWork = TRUE)
   meta <- .Call(C_dta_meta, file, encoding)
   chars <- meta$characteristics
-  note <- chars$variable == "_dta" & grepl("^note(0|[1-9][0-9]*)$", chars$name)
+  keep <- !(chars$variable == "_dta" & grepl("^note(0|[1-9][0-9]*)$", chars$name))
+  # new_tibble() rather than tibble(), whose checks and recycling took
+  # most of the time on a small file. It does not check that columns are
+  # of one length, but these are: the bridge makes the five from one list
+  # of variables and the three from one list of characteristics.
   list(
     release = as.integer(meta$release),
     nobs = meta$nobs,
     label = meta$label,
     timestamp = meta$timestamp,
-    variables = tibble::tibble(
-      name = meta$names,
-      storage = meta$storage,
-      format = meta$formats,
-      label = meta$var_labels,
-      label_set = meta$label_sets
+    variables = tibble::new_tibble(
+      list(
+        name = meta$names,
+        storage = meta$storage,
+        format = meta$formats,
+        label = meta$var_labels,
+        label_set = meta$label_sets
+      ),
+      nrow = length(meta$names)
     ),
     sort_order = meta$names[meta$sort_order],
-    value_labels = lapply(meta$value_labels, function(set) stats::setNames(set$codes, set$texts)),
+    # `names<-` itself: a file may hold thousands of sets, and through
+    # stats::setNames() this loop took twice as long.
+    value_labels = lapply(meta$value_labels, function(set) `names<-`(set$codes, set$texts)),
     notes = meta$notes,
-    characteristics = tibble::tibble(variable = chars$variable[!note], name = chars$name[!note],
-                                     value = chars$value[!note])
+    characteristics = tibble::new_tibble(
+      list(variable = chars$variable[keep], name = chars$name[keep], value = chars$value[keep]),
+      nrow = sum(keep)
+    )
   )
 }
