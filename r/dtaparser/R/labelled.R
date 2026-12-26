@@ -193,6 +193,20 @@ format.dtaparser_labelled <- function(x, ...) {
   ifelse(is.na(text), shown, paste0(shown, " [", text, "]"))
 }
 
+# vctrs' method makes the text of every value, though print() shows only
+# the first max.print of them, and one more rather than omit one. Here
+# the rest stay "", for R to count in its line on what it omitted.
+#' @export
+obj_print_data.dtaparser_labelled <- function(x, ...) {
+  most <- getOption("max.print") + 1
+  if (length(x) <= most) return(NextMethod())
+  text <- character(length(x))
+  text[seq_len(most)] <- format(x[seq_len(most)])
+  names(text) <- names(x)
+  print(text, quote = FALSE)
+  invisible(x)
+}
+
 #' @export
 as.character.dtaparser_labelled <- function(x, ...) {
   codes <- vctrs::vec_data(x)
