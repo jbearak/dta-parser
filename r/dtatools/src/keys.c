@@ -19,10 +19,9 @@ static int code_of(double x) {
   return 1;
 }
 
-// The code of element i of a numeric, integer or logical vector.
+// The code and the value of element i of an integer or logical vector.
 static int code_at(SEXP x, R_xlen_t i) {
   switch (TYPEOF(x)) {
-  case REALSXP: return code_of(REAL(x)[i]);
   case INTSXP: return INTEGER(x)[i] == NA_INTEGER;
   case LGLSXP: return LOGICAL(x)[i] == NA_LOGICAL;
   default: return 0;
@@ -31,7 +30,6 @@ static int code_at(SEXP x, R_xlen_t i) {
 
 static double value_at(SEXP x, R_xlen_t i) {
   switch (TYPEOF(x)) {
-  case REALSXP: return REAL(x)[i];
   case INTSXP: return INTEGER(x)[i];
   case LGLSXP: return LOGICAL(x)[i];
   default: return 0;
