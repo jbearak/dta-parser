@@ -39,6 +39,10 @@ The scan never starts over for these: it goes on to the end.
 checked before (each record's tag, type, id and length) for the records
 it passes, and it passes one record more than the rows need. A wrong
 length gives a wrong text, and what shows it is that no record follows.
+(One case gets past that: a strL that holds what looks like records, as
+a stored `.dta` file does, with a wrong length that ends just where one
+of those begins. The first rows then give the shortened value, and a
+read that goes further the error.)
 
 An id listed twice is an error only once the scan has reached the
 second record: 100 rows of such a file now read, where every read of a

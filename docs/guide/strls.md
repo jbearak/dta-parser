@@ -26,11 +26,11 @@ To find each value, a read of a strL column scans the strL section. A
 read of some rows scans only as far as those rows' values: the first
 rows of a large file need only the start of the section, and rows near
 its end need nearly all of it. In TypeScript a reader keeps what it has
-found, so its later reads go on from there. A read that includes the
-last row scans the whole section, as does a file whose values are not
-stored in order of rows (dta-parser, haven, pandas and readstata13 all
-store them so). If you select no strL column, the section is not read
-at all.
+found, so its later reads go on from there. A read scans the whole
+section if it includes the last row, if the file is release 119, or if
+it meets a value stored out of order of rows (dta-parser, haven, pandas
+and readstata13 all store them in order). If you select no strL column,
+the section is not read at all.
 
 A damaged value in a part of the section that a read did not need gives
 no error until a read needs it.
