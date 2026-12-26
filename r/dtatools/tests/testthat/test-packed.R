@@ -211,6 +211,11 @@ test_that("a subset does not keep much more text than its strings are worth", {
   expect_identical(values(x[-1]), s[-1])
   # Many rows of few values.
   expect_identical(state(x[rep(2:9, 100)]), -2)
+  # Many empty values, which are one string in R.
+  x <- read_plain(packed_file(c(long_expected, rep("", 200))))$s
+  expect_identical(state(x[1:200]), 0)
+  expect_identical(state(x[201:400]), -2)
+  x <- read_plain(packed_file(s))$s
   # The long value repeated counts once: it is one string.
   expect_identical(state(x[c(1, 1, 2)]), -2)
   expect_identical(state(read_plain(packed_file(s))$s[1:100]), 0)

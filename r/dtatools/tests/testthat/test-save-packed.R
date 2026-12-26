@@ -33,7 +33,7 @@ test_that("packed plain, packed dictionary, partly made and made columns write a
   cases <- list(
     "packed plain" = function() read_plain(path),
     "packed dictionary" = function() read_dta(path),
-    "a subset, packed plain" = function() read_plain(path)[c(40:7, 3, 3), ],
+    "a subset, packed plain" = function() read_plain(path)[c(40:1, 3, 3), ],
     "a subset, packed dictionary" = function() read_dta(path)[c(40:7, 3, 3), ],
     "a subset with an NA" = function() data.frame(lapply(read_plain(path), function(x) x[c(NA, 40:2)])),
     "partly made" = function() {

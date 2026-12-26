@@ -54,7 +54,7 @@ not keep a large column alive. A subset shares them only if
 
 - they, with their offsets and the cache, take at most **twice** the memory
   of the strings kept as a plain vector (8 bytes a row, and for each
-  distinct value kept 56 bytes and its text), and
+  distinct value kept, but the empty one, 56 bytes and its text), and
 - it keeps at least one row for every **eight** values, checked first and
   without reading the text, so that many small subsets of a long column
   cost what they did, and

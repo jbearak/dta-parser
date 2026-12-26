@@ -222,8 +222,8 @@ static SEXP packed_extract(SEXP x, SEXP index, SEXP call) {
     if (values > 0) memset(seen, 0, values);
     // Half the text's memory (its bytes, and an end and a cache slot per
     // value), less what a plain vector would take: a pointer per row, and
-    // for each distinct string about 56 bytes and its text. Values are
-    // looked at only until it is paid off.
+    // for each distinct string about 56 bytes and its text (R keeps one
+    // "" for all). Values are looked at only until it is paid off.
     double owed = ((double) XLENGTH(BYTES(x)) + 16.0 * (double) values) / 2 - 8.0 * (double) n;
     for (R_xlen_t i = 0; i < n; i++) {
       R_xlen_t slot = slot_at(ints, reals, i, rows, from);
@@ -232,7 +232,8 @@ static SEXP packed_extract(SEXP x, SEXP index, SEXP call) {
         flags[0] = 1;
       } else if (owed > 0 && !seen[slot]) {
         seen[slot] = 1;
-        owed -= 56 + ends[slot] - (slot == 0 ? 0 : ends[slot - 1]);
+        double length = ends[slot] - (slot == 0 ? 0 : ends[slot - 1]);
+        if (length > 0) owed -= 56 + length;
       }
     }
     SEXP out = owed > 0 ? R_NilValue : R_new_altrep(packed_class, data, R_NilValue);
