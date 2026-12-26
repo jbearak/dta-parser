@@ -39,4 +39,7 @@ Kept as R's, and so not Stata's:
 The rules are general knowledge of Stata's missing values; no Stata
 output or documentation was used. The least certain is that a function
 of `.a` gives `.` rather than `.a`; dtatools follows what arithmetic does.
-Each result costs one extra vectorised pass in R.
+Each result costs one extra vectorised pass in R. The usual cases (`+`,
+`-`, `*`, `/`, comparisons and logic on plain vectors of one length, or
+with one value) are one loop in C, `r/dtatools/src/ops.c`; the R code
+keeps the rest and is what the C must agree with.
