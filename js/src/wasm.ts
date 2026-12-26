@@ -24,7 +24,7 @@ interface Exports extends CoreExports {
   dta_column_part(handle: number, k: number, part: number): number;
   dta_write_begin(nobs: number): void;
   dta_write_numbers(meta: number, metaLen: number, storage: number, values: number, missing: number): number;
-  dta_write_strings(meta: number, metaLen: number, bytes: number, bytesLen: number, ends: number, binary: number): number;
+  dta_write_strings(meta: number, metaLen: number, bytes: number, bytesLen: number, ends: number, n: number, binary: number, codes: number): number;
   dta_write_labels(
     name: number,
     nameLen: number,
@@ -195,7 +195,8 @@ export type WritePart =
   // module, so the codes come from the same values as the file.
   | { kind: "numbers"; meta: string; storage: number; values: Float64Array; missing: Uint8Array | ((copied: Float64Array) => Uint8Array) }
   // `binary` makes the column strL: 1 where a value is binary bytes.
-  | { kind: "strings"; meta: string; bytes: Uint8Array; ends: Uint32Array; binary?: Uint8Array }
+  // One text per row, or with `codes` any number, and each row's index among them.
+  | { kind: "strings"; meta: string; bytes: Uint8Array; ends: Uint32Array; binary?: Uint8Array; codes?: Uint32Array }
   | { kind: "labels"; name: string; values: Float64Array; missing: Uint8Array; texts: Uint8Array; ends: Uint32Array }
   // NUL-separated variable, name and value of each characteristic.
   | { kind: "characteristics"; text: string }
@@ -241,9 +242,10 @@ function writeParts(nobs: number, parts: WritePart[], info: string[], sink: (byt
       owned.push([ptr, bytes.length]);
       return ptr;
     };
-    const rows: (Float64Array | Uint32Array | Uint8Array)[] = part.kind === "numbers" ? [part.values] : part.kind === "strings" ? [part.ends, part.binary ?? part.ends] : [];
+    const rows: (Float64Array | Uint32Array | Uint8Array)[] = part.kind === "numbers" ? [part.values] : part.kind === "strings" ? [part.codes ?? part.ends] : [];
     if (part.kind === "numbers" && typeof part.missing !== "function") rows.push(part.missing);
     if (rows.some((a) => typedLength(a) !== nobs)) throw changed();
+    if (part.kind === "strings" && part.binary && typedLength(part.binary) !== typedLength(part.ends)) throw changed();
     let ok: number;
     try {
       if (part.kind === "numbers") {
@@ -260,7 +262,8 @@ function writeParts(nobs: number, parts: WritePart[], info: string[], sink: (byt
       } else if (part.kind === "strings") {
         const meta = utf8Encoder.encode(part.meta);
         const binary = part.binary ? own(part.binary) : 0;
-        ok = core.exports.dta_write_strings(own(meta), meta.length, own(part.bytes), part.bytes.length, own(part.ends), binary);
+        const codes = part.codes ? own(part.codes) : 0;
+        ok = core.exports.dta_write_strings(own(meta), meta.length, own(part.bytes), part.bytes.length, own(part.ends), part.ends.length, binary, codes);
       } else if (part.kind === "characteristics") {
         const text = utf8Encoder.encode(part.text);
         ok = core.exports.dta_write_characteristics(own(text), text.length);

@@ -804,3 +804,85 @@ test("a column resized by a patched Uint8Array set during the copy is not seen b
     }
   }
 });
+
+test("strLs that repeat write as those sent whole do, in every form a column takes", () => {
+  // Rows of a few texts go into the module as codes. Each column here
+  // has the same rows with every text its own beside it, sent whole.
+  const long = "y".repeat(2100);
+  const n = 5000;
+  const pools = {
+    text: ["", "a", "é€😀", "\uFEFFb", "a ", ...Array.from({ length: 40 }, (_, i) => `${i} ${long}`)],
+    // V8 hashes strings this long by their lengths, which are the same.
+    longest: Array.from({ length: 5 }, (_, i) => i + "z".repeat(17_000)),
+    binary: [Uint8Array.of(97), "a", Uint8Array.of(), "", Uint8Array.of(0, 1)],
+  };
+  for (const [what, pool] of Object.entries(pools)) {
+    for (const at of [(i) => (i * 7919) % pool.length, (i) => Math.floor((i * pool.length) / n), (i) => (i < 4990 ? 0 : i % pool.length)]) {
+      const codes = Uint32Array.from({ length: n }, (_, i) => at(i));
+      const values = Array.from(codes, (c) => pool[c]);
+      const forms = [values, { kind: "string", values }, { kind: "dictionary", codes, values: [...pool, "in no row", "half \uD800"] }];
+      for (const type of what === "text" ? ["strL", undefined] : ["strL"]) {
+        const files = forms.map((form) => Buffer.from(writeDta({ timestamp: "", variables: [{ name: "s", type, values: form }] })));
+        assert.ok(files[0].equals(files[1]) && files[0].equals(files[2]), what);
+        const r = openDta(files[0]);
+        const used = new Set(codes);
+        // Rows holding the same texts share a strL; all but one text here does.
+        assert.equal(files[0].toString("latin1").split("GSO").length - 1, used.size, what);
+        const [s] = r.readColumns(["s"], { strings: "plain" });
+        assert.ok(s.values.every((v, i) => (typeof v === "string" ? v === values[i] : Buffer.compare(v, values[i]) === 0)), what);
+        r.close();
+      }
+    }
+  }
+});
+
+test("an error in a strL column that repeats names its first row", () => {
+  const rows = (...bad) => Array.from({ length: 4000 }, (_, i) => (i > 2500 && i % 50 === 7 ? bad[i % bad.length] : `text ${i % 40}`));
+  const write = (values) => () => writeDta({ variables: [{ name: "s", type: "strL", values }] });
+  assert.throws(write(rows("half \uD800")), (e) => e.code === "DTA_INVALID" && e instanceof TypeError && /s holds half a UTF-16 surrogate pair in row 2508$/.test(e.message));
+  assert.throws(write(rows("a\0b")), (e) => e.code === "DTA_INVALID" && /s row 2508 is not UTF-8 text without NULs/.test(e.message));
+  assert.throws(write(rows(1)), (e) => e.code === "DTA_INVALID" && /mixes strings and numbers/.test(e.message));
+  const dictionary = { kind: "dictionary", codes: Uint32Array.from({ length: 4000 }, (_, i) => (i === 3000 ? 9 : i % 2)), values: ["a", "b"] };
+  assert.throws(write(dictionary), (e) => e.code === "DTA_INVALID");
+});
+
+test("strLs repeated too few times to be coded, or too long to look up, still read back", () => {
+  const n = 4096;
+  const columns = {
+    distinct: (i) => `row ${i}`,
+    twice: (i) => `row ${i >> 1}`,
+    // Repeats among the rows sampled first, then none.
+    late: (i) => (i % 64 < 48 ? "same" : `row ${i}`),
+    // 512 texts of one length, past what V8 hashes: more than are looked up.
+    long: (i) => String(i % 512).padStart(16_400, "x"),
+  };
+  for (const [name, row] of Object.entries(columns)) {
+    const values = Array.from({ length: n }, (_, i) => row(i));
+    const r = openDta(writeDta({ variables: [{ name, type: "strL", values }] }));
+    const [got] = r.readColumns([name], { strings: "plain" });
+    assert.ok(got.values.every((v, i) => v === values[i]), name);
+    r.close();
+  }
+});
+
+test("long texts are joined a bounded block at a time, so no block outgrows a string", () => {
+  // 65,536 rows were joined whatever their lengths: at 8,200 characters
+  // each that is past the longest string V8 makes, an uncoded RangeError.
+  const values = [...Array.from("abcdefg", (c) => c.repeat(10_000_000)), "é", "h"];
+  const join = Array.prototype.join;
+  let longest = 0;
+  let bytes;
+  Array.prototype.join = function (...args) {
+    const joined = join.apply(this, args);
+    longest = Math.max(longest, joined.length);
+    return joined;
+  };
+  try {
+    bytes = writeDta({ variables: [{ name: "s", values }] });
+  } finally {
+    Array.prototype.join = join;
+  }
+  assert.ok(longest >= 10_000_000 && longest <= 1 << 26, `${longest} characters joined`);
+  const [s] = openDta(bytes).readColumns(["s"], { strings: "plain" });
+  assert.ok(s.values.length === values.length && s.values.every((v, i) => v === values[i]));
+});

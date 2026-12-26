@@ -249,6 +249,50 @@ fn two_strls_with_one_id_are_an_error() {
     assert!(err.message.contains("two strLs"), "{err}");
 }
 
+/// Rows that share a text's address are written as rows that each hold a
+/// copy are, also where one address has texts of several lengths, or a
+/// text and binary bytes.
+#[test]
+fn strls_sharing_an_address_are_written_as_copies_are() {
+    let bytes: Vec<u8> = (0..60_000).map(|i| b'a' + (i / 7 % 26) as u8).collect();
+    let row = |r: usize| {
+        let k = r * 7919 % 9000;
+        let at = k / 6 * 40;
+        (&bytes[at..at + 10 + k % 3], k % 6 > 2)
+    };
+    let copies: Vec<(Vec<u8>, bool)> = (0..40_000).map(row).map(|(s, b)| (s.to_vec(), b)).collect();
+    let file = |values: Values| {
+        let variable = WriteVariable {
+            name: "s".into(),
+            storage: StorageType::StrL,
+            format: String::new(),
+            label: String::new(),
+            value_labels: String::new(),
+            values,
+        };
+        let data = Dataset {
+            nobs: copies.len(),
+            label: String::new(),
+            timestamp: String::new(),
+            variables: vec![variable],
+            value_labels: vec![],
+            characteristics: vec![],
+            sort_order: vec![],
+        };
+        let mut out = Vec::new();
+        write(&data, &mut out).unwrap();
+        out
+    };
+    let shared = file(Values::StrLs(Box::new(row)));
+    assert!(shared == file(Values::StrLs(Box::new(|r| (copies[r].0.as_slice(), copies[r].1)))));
+    let mut reader = Reader::open(Bytes(shared), Options::default()).unwrap();
+    let column = &reader.read(&[0], 0, copies.len() as u64).unwrap()[0];
+    let Column::Strings { binary, .. } = column else { panic!("not strings") };
+    for (r, (text, is_binary)) in copies.iter().enumerate() {
+        assert_eq!((column.bytes(r), binary[r]), (text.as_slice(), *is_binary), "row {r}");
+    }
+}
+
 fn strls(values: Vec<String>) -> Vec<u8> {
     let n = values.len();
     let values: &'static [String] = values.leak();
