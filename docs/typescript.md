@@ -599,6 +599,32 @@ console.log(back.valueLabels("yesno"));                  // Map(3) { 0 => 'No', 
 back.close();
 ```
 
+### Write to your own sink
+
+`writeDtaTo(dataset, sink)` calls `sink` with each piece of the file, in
+order. The sink must take the whole piece: what it returns is ignored,
+since a sink such as `(bytes) => chunks.push(bytes)` returns a number
+that is no byte count. `fs.writeSync` may write only part of a piece
+(on a disk about to fill, or to a pipe) and return how much, so call it
+until the piece is done, or the file loses the rest with no error:
+
+```ts
+import { closeSync, openSync, writeSync } from "node:fs";
+import { writeDtaTo } from "@jbearak/dta-parser";
+
+const fd = openSync("ids.dta", "w");
+try {
+  writeDtaTo({ variables: [{ name: "id", values: [1, 2, 3] }] }, (bytes) => {
+    let done = 0;
+    while (done < bytes.length) done += writeSync(fd, bytes, done);
+  });
+} finally {
+  closeSync(fd);
+}
+```
+
+`writeDtaFile` does this for you.
+
 ### The dataset and its variables
 
 `writeDtaFile(path, dataset)` streams a release 118 file to disk;
@@ -771,7 +797,7 @@ went wrong without matching its message:
 |---|---|---|
 | `DTA_CORRUPT` | the file is damaged, or is not a .dta file | `Error` |
 | `DTA_TOO_LARGE` | the file is fine, but a value or read does not fit in memory | `Error` |
-| `DTA_IO` | reading the file, or writing the output, failed; `cause` holds what your `ReadAt` or sink threw | `Error` |
+| `DTA_IO` | reading the file, or writing the output, failed; `cause` holds what your `ReadAt` or sink threw, or says what count your `ReadAt` returned | `Error` |
 | `DTA_INVALID` | an argument is wrong: an unknown encoding, or data that cannot be written | `TypeError` or `RangeError` |
 | `DTA_OUT_OF_RANGE` | a variable or rows the file does not have | `RangeError` |
 | `DTA_CLOSED` | the reader was closed | `Error` |
@@ -843,8 +869,10 @@ From `@jbearak/dta-parser`:
 
 - `openDta(bytes, options?)`: open a file held in a `Uint8Array`.
 - `class DtaReader`: an open file. `new DtaReader(read, length, options?)`
-  opens any source given a `ReadAt` function `(into, offset) => void`
-  that fills `into` from byte `offset`. Members: `info`, `variables`,
+  opens any source given a `ReadAt` function `(into, offset) => number | void`
+  that fills `into` from byte `offset`. If it returns a number, as
+  `fs.readSync` does, that is how many bytes it read, and it is called
+  again for the rest; 0 before the end is a `DTA_IO` error. Members: `info`, `variables`,
   `readColumns(columns, range?)` (`range` is a `ReadRange`: `start`,
   `count`, `strings: "dictionary"` for `DictionaryColumn`s, and
   `maxStringBytes` for `PreviewColumn`s), `readRows(start, count, columns?)`,
@@ -853,6 +881,8 @@ From `@jbearak/dta-parser`:
   `characteristics()`, `strlIndex()`, `close()`, and
   `[Symbol.dispose]()` (so `using` closes it).
 - `writeDta(dataset)`, `writeDtaTo(dataset, sink)`: write release 118.
+  The sink must take each piece whole
+  ([Write to your own sink](#write-to-your-own-sink)).
 - `MISSING`, `missingValue(code)`, `isMissing(cell)`: missing values.
   `MISSING`'s objects are shared by every copy of the package in a
   JavaScript realm (dta-parser 1.2 or later; a worker or a `vm` context

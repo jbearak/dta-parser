@@ -394,6 +394,174 @@ static SEXP missing_rank(SEXP x) {
   return out;
 }
 
+// Where code a comes beside code b in a set of value labels: numbers
+// ascending, then .a to .z (in_code_order in labelled.R). 0 for one code.
+static int code_order(double a, double b) {
+  char x = letter_of(a), y = letter_of(b);
+  if (x || y) return x - y;
+  return (a > b) - (a < b);
+}
+
+// Whether a set of value labels is as read_dta and with_labels make it:
+// doubles with a text each, in code order, no code twice, no plain NA.
+static int in_code_order(SEXP labels, SEXP text) {
+  R_xlen_t n = XLENGTH(labels);
+  if (TYPEOF(text) != STRSXP || XLENGTH(text) != n) return 0;
+  const double *p = REAL_RO(labels);
+  for (R_xlen_t i = 0; i < n; i++) {
+    if (ISNAN(p[i]) && !letter_of(p[i])) return 0;
+    if (i > 0 && code_order(p[i - 1], p[i]) >= 0) return 0;
+  }
+  return 1;
+}
+
+// `out` with x's attributes. On an empty `out` this compares or copies a
+// column's attributes without touching its values.
+static SEXP with_attributes_of(SEXP out, SEXP x) {
+  PROTECT(out);
+  SHALLOW_DUPLICATE_ATTRIB(out, x);
+  UNPROTECT(1);
+  return out;
+}
+
+// Equal to the bit, attributes in the same order.
+static int same_bits(SEXP x, SEXP y) {
+  return R_compute_identical(x, y, 1 | 2 | 4);  // IDENT_NUM_AS_BITS, IDENT_NA_AS_BITS, IDENT_ATTR_BY_ORDER
+}
+
+// The union of two sets of value labels in code order: `a` itself when b
+// adds no code to it. NULL when the R code must find it, or its error: a
+// set that is empty or out of order, a code with another text in b (or
+// the same in another encoding), an `a` with attributes besides names,
+// which the union drops.
+static SEXP union_labels(SEXP a, SEXP b) {
+  if (TYPEOF(a) != REALSXP || TYPEOF(b) != REALSXP || XLENGTH(a) == 0 || XLENGTH(b) == 0) return R_NilValue;
+  SEXP atext = PROTECT(Rf_getAttrib(a, R_NamesSymbol)), btext = PROTECT(Rf_getAttrib(b, R_NamesSymbol));
+  if (!in_code_order(a, atext) || (a != b && !in_code_order(b, btext))) {
+    UNPROTECT(2);
+    return R_NilValue;
+  }
+  R_xlen_t n = XLENGTH(a), m = XLENGTH(b), i = 0, j = 0, added = 0;
+  const double *p = REAL_RO(a), *q = REAL_RO(b);
+  while (a != b && j < m) {
+    int c = i < n ? code_order(p[i], q[j]) : 1;
+    // R keeps one copy of each string, so equal texts are one pointer.
+    if (c == 0 && STRING_ELT(atext, i) != STRING_ELT(btext, j)) {
+      UNPROTECT(2);
+      return R_NilValue;
+    }
+    added += c > 0;
+    i += c <= 0;
+    j += c >= 0;
+  }
+  if (added == 0) {
+    SEXP plain = PROTECT(Rf_allocVector(REALSXP, 0)), rest = PROTECT(with_attributes_of(Rf_allocVector(REALSXP, 0), a));
+    Rf_setAttrib(rest, R_NamesSymbol, R_NilValue);
+    SEXP out = same_bits(rest, plain) ? a : R_NilValue;
+    UNPROTECT(4);
+    return out;
+  }
+  SEXP out = PROTECT(Rf_allocVector(REALSXP, n + added)), text = PROTECT(Rf_allocVector(STRSXP, n + added));
+  double *o = REAL(out);
+  i = j = 0;
+  for (R_xlen_t k = 0; k < n + added; k++) {
+    int c = i == n ? 1 : j == m ? -1 : code_order(p[i], q[j]);
+    o[k] = c <= 0 ? p[i] : q[j];
+    SET_STRING_ELT(text, k, c <= 0 ? STRING_ELT(atext, i) : STRING_ELT(btext, j));
+    i += c <= 0;
+    j += c >= 0;
+  }
+  Rf_setAttrib(out, R_NamesSymbol, text);
+  UNPROTECT(4);
+  return out;
+}
+
+// An empty dtaparser_labelled with these labels, and the variable label
+// and display format of x, or of y where x has none; as new_labelled()
+// in labelled.R makes it, attributes in its order.
+static SEXP empty_labelled(SEXPTYPE type, SEXP labels, SEXP x, SEXP y) {
+  static const char *const names[] = {"label", "format"};
+  PROTECT(labels);
+  SEXP out = PROTECT(Rf_allocVector(type, 0));
+  Rf_setAttrib(out, Rf_install("labels"), labels);
+  for (int i = 0; i < 2; i++) {
+    SEXP name = Rf_install(names[i]), value = Rf_getAttrib(x, name);
+    if (value == R_NilValue) value = Rf_getAttrib(y, name);
+    if (value != R_NilValue) Rf_setAttrib(out, name, value);
+  }
+  SEXP class = PROTECT(Rf_allocVector(STRSXP, 2));
+  SET_STRING_ELT(class, 0, Rf_mkChar("dtaparser_labelled"));
+  SET_STRING_ELT(class, 1, Rf_mkChar("vctrs_vctr"));
+  Rf_setAttrib(out, R_ClassSymbol, class);
+  UNPROTECT(3);
+  return out;
+}
+
+static int is_codes(SEXP x) {
+  return TYPEOF(x) == INTSXP || TYPEOF(x) == REALSXP;
+}
+
+// The three functions below are the usual cases of dtaparser_labelled's
+// vctrs methods (labelled.R), which run once or more for each column of
+// each file combined. Each gives what the method's R code gives, or NULL
+// for that code to run.
+
+// vec_ptype(x): no values, all attributes.
+static SEXP labelled_ptype(SEXP x) {
+  if (XLENGTH(x) == 0) return x;
+  if (!is_codes(x) || Rf_getAttrib(x, R_NamesSymbol) != R_NilValue || Rf_getAttrib(x, R_DimSymbol) != R_NilValue)
+    return R_NilValue;
+  return with_attributes_of(Rf_allocVector(TYPEOF(x), 0), x);
+}
+
+// vec_ptype2(x, y): the type that holds both.
+static SEXP labelled_ptype2(SEXP x, SEXP y) {
+  if (!is_codes(x) || !is_codes(y)) return R_NilValue;
+  SEXP name = Rf_install("labels");
+  SEXP labels = PROTECT(union_labels(Rf_getAttrib(x, name), Rf_getAttrib(y, name)));
+  SEXPTYPE type = TYPEOF(x) == INTSXP && TYPEOF(y) == INTSXP ? INTSXP : REALSXP;
+  SEXP out = labels == R_NilValue ? R_NilValue : empty_labelled(type, labels, x, y);
+  UNPROTECT(1);
+  return out;
+}
+
+// vec_cast(x, to), when `to` labels every code x labels: x itself when it
+// is of the type already, else a copy that is. When only the attributes
+// of 64 or more values differ, this gives an empty column with those to
+// set, as R does that without copying the data and C code cannot. Every
+// column of every file is held until all are combined.
+static SEXP labelled_cast(SEXP x, SEXP to) {
+  if (!is_codes(x) || !is_codes(to) || (TYPEOF(x) == REALSXP && TYPEOF(to) == INTSXP)) return R_NilValue;
+  SEXP name = Rf_install("labels"), labels = Rf_getAttrib(to, name);
+  SEXP both = PROTECT(union_labels(labels, Rf_getAttrib(x, name)));
+  UNPROTECT(1);  // only compared below; `labels` is held by `to`
+  if (both == R_NilValue || both != labels) return R_NilValue;
+  SEXP type = PROTECT(empty_labelled(TYPEOF(to), labels, to, to));
+  R_xlen_t n = XLENGTH(x);
+  if (TYPEOF(x) == TYPEOF(to)) {
+    SEXP mine = PROTECT(with_attributes_of(Rf_allocVector(TYPEOF(x), 0), x));
+    int same = same_bits(mine, type);
+    UNPROTECT(1);
+    if (same || n >= 64) {
+      UNPROTECT(1);
+      return same ? x : type;
+    }
+  }
+  SEXP out = PROTECT(Rf_allocVector(TYPEOF(to), n));
+  if (TYPEOF(to) == INTSXP) {
+    if (n) memcpy(INTEGER(out), INTEGER_RO(x), n * sizeof(int));
+  } else if (TYPEOF(x) == REALSXP) {
+    if (n) memcpy(REAL(out), REAL_RO(x), n * sizeof(double));
+  } else {
+    const int *p = INTEGER_RO(x);
+    double *o = REAL(out);
+    for (R_xlen_t i = 0; i < n; i++) o[i] = p[i] == NA_INTEGER ? NA_REAL : p[i];
+  }
+  with_attributes_of(out, type);
+  UNPROTECT(2);
+  return out;
+}
+
 SEXP dtaparser_packed_state(SEXP x);
 SEXP dtaparser_dictionary(SEXP x);
 void dtaparser_init_packed(DllInfo *dll);
@@ -408,6 +576,9 @@ static const R_CallMethodDef routines[] = {
   {"dta_int_past", (DL_FUNC) &int_past, 2},
   {"dta_na_tag", (DL_FUNC) &na_tag, 1},
   {"dta_missing_rank", (DL_FUNC) &missing_rank, 1},
+  {"dta_labelled_ptype", (DL_FUNC) &labelled_ptype, 1},
+  {"dta_labelled_ptype2", (DL_FUNC) &labelled_ptype2, 2},
+  {"dta_labelled_cast", (DL_FUNC) &labelled_cast, 2},
   {NULL, NULL, 0}
 };
 

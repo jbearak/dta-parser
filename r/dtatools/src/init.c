@@ -49,18 +49,36 @@ static SEXP dictionary(SEXP x) {
   return dictionary_fn(x);
 }
 
+SEXP dtatools_bind_columns(SEXP env, SEXP columns, SEXP binding);
 SEXP dtatools_codes(SEXP x);
+SEXP dtatools_combine(SEXP values, SEXP groups, SEXP m);
+SEXP dtatools_fold(SEXP kind, SEXP skip, SEXP x, SEXP op, SEXP of, SEXP groups, SEXP rows, SEXP m);
 SEXP dtatools_keys(SEXP x, SEXP keep_na);
 SEXP dtatools_missing(SEXP codes);
 SEXP dtatools_ops(SEXP x, SEXP y, SEXP generic);
 SEXP dtatools_is_missing(SEXP x);
+SEXP dtatools_restore(SEXP x, SEXP from);
+SEXP dtatools_ptype(SEXP x);
+SEXP dtatools_ptype2(SEXP x, SEXP y);
+SEXP dtatools_cast(SEXP x, SEXP to);
+SEXP dtatools_plain(SEXP value, SEXP n);
+SEXP dtatools_slice(SEXP x, SEXP rows);
 
 static const R_CallMethodDef routines[] = {
+  {"dta_bind_columns", (DL_FUNC) &dtatools_bind_columns, 3},
   {"dta_codes", (DL_FUNC) &dtatools_codes, 1},
+  {"dta_combine", (DL_FUNC) &dtatools_combine, 3},
+  {"dta_fold", (DL_FUNC) &dtatools_fold, 8},
   {"dta_keys", (DL_FUNC) &dtatools_keys, 2},
   {"dta_missing", (DL_FUNC) &dtatools_missing, 1},
   {"dta_ops", (DL_FUNC) &dtatools_ops, 3},
   {"dta_is_missing", (DL_FUNC) &dtatools_is_missing, 1},
+  {"dta_restore", (DL_FUNC) &dtatools_restore, 2},
+  {"dta_ptype", (DL_FUNC) &dtatools_ptype, 1},
+  {"dta_ptype2", (DL_FUNC) &dtatools_ptype2, 2},
+  {"dta_cast", (DL_FUNC) &dtatools_cast, 2},
+  {"dta_plain", (DL_FUNC) &dtatools_plain, 2},
+  {"dta_slice", (DL_FUNC) &dtatools_slice, 2},
   {"dta_link", (DL_FUNC) &link, 0},
   {"dta_dictionary", (DL_FUNC) &dictionary, 1},
   {"dta_meta", (DL_FUNC) &meta, 2},

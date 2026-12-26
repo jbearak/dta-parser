@@ -19,6 +19,10 @@ static int code_of(double x) {
   return 1;
 }
 
+// For combine.c. The loops here call code_of, which a compiler can put
+// in line: not so a function other files see, in a shared library.
+int dtatools_code_of(double x) { return code_of(x); }
+
 // The code and the value of element i of an integer or logical vector.
 static int code_at(SEXP x, R_xlen_t i) {
   switch (TYPEOF(x)) {

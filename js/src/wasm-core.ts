@@ -41,8 +41,12 @@ export interface CoreExports {
   dta_result_len(): number;
 }
 
-/** Fills `into` with the file's bytes starting at `offset`. */
-export type ReadAt = (into: Uint8Array, offset: number) => void;
+/**
+ * Fills `into` with the file's bytes starting at `offset`. One that
+ * returns a number, as `fs.readSync` does, says how many bytes it read:
+ * after fewer than `into` holds it is called again for the rest.
+ */
+export type ReadAt = (into: Uint8Array, offset: number) => number | void;
 
 /** The codes of `dta_error_kind`'s kinds, 1 to 7. */
 const CODES: ErrorCode[] = ["DTA_CORRUPT", "DTA_TOO_LARGE", "DTA_IO", "DTA_INVALID", "DTA_OUT_OF_RANGE", "DTA_INTERNAL", "DTA_CLOSED"];
@@ -109,7 +113,7 @@ export function makeCore<E extends CoreExports>(embedded: Uint8Array<ArrayBuffer
     env: {
       host_read(file: number, ptr: number, len: number, offset: number): number {
         try {
-          files.get(file)!(new Uint8Array(wasm.memory.buffer, ptr >>> 0, len >>> 0), offset);
+          fill(files.get(file)!, ptr >>> 0, len >>> 0, offset);
           return 0;
         } catch (e) {
           hostError = e;
@@ -128,6 +132,22 @@ export function makeCore<E extends CoreExports>(embedded: Uint8Array<ArrayBuffer
     },
   };
   let wasm = new WebAssembly.Instance(module, imports).exports as unknown as E;
+
+  /** Fill `len` bytes of module memory at `ptr` with what `read` gives from `offset`. */
+  function fill(read: ReadAt, ptr: number, len: number, offset: number): void {
+    let done = 0;
+    while (done < len) {
+      const n = read(new Uint8Array(wasm.memory.buffer, ptr + done, len - done), offset + done);
+      // No count, or one as large as what was asked: `into` is filled.
+      if (typeof n !== "number" || n >= len - done) return;
+      // 0 is the end of the file. The rest would hold whatever the
+      // memory did, and be read as values.
+      if (!(Number.isInteger(n) && n > 0)) {
+        throw new RangeError(`ReadAt returned ${n} when asked for ${len - done} bytes from byte ${offset + done}`);
+      }
+      done += n;
+    }
+  }
 
   // We replace an instance when a trap (a bug: damaged files give
   // errors, not traps) leaves it unusable, and to give memory back (wasm
