@@ -49,11 +49,13 @@ static SEXP dictionary(SEXP x) {
   return dictionary_fn(x);
 }
 
+SEXP dtatools_bind_columns(SEXP env, SEXP columns, SEXP binding);
 SEXP dtatools_codes(SEXP x);
 SEXP dtatools_keys(SEXP x, SEXP keep_na);
 SEXP dtatools_missing(SEXP codes);
 
 static const R_CallMethodDef routines[] = {
+  {"dta_bind_columns", (DL_FUNC) &dtatools_bind_columns, 3},
   {"dta_codes", (DL_FUNC) &dtatools_codes, 1},
   {"dta_keys", (DL_FUNC) &dtatools_keys, 2},
   {"dta_missing", (DL_FUNC) &dtatools_missing, 1},

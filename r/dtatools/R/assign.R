@@ -348,20 +348,15 @@ assign_rows <- function(i, n) {
 # active binding that gives it at the current rows (all rows until
 # set), slicing it on first use, so an expression pays only for the
 # columns it uses, however it finds them (a name, `.data[[v]]`, `get()`).
-# Made once per step; each group only sets the rows.
+# Made once per step; each group only sets the rows. A line on a frame of
+# thousands of columns makes them all, twice, so C makes the bindings:
+# each is `binding` with its own `name` and `col` in front.
 column_env <- function(x) {
   state <- new.env(parent = emptyenv())
   state$rows <- NULL
   state$sliced <- new.env(parent = emptyenv())
-  cols <- new.env(parent = emptyenv())
-  for (name in names(x)) bind_column(cols, state, name, x[[name]])
-  list(cols = cols, state = state, pronoun = rlang::as_data_pronoun(cols), n = nrow(x))
-}
-
-bind_column <- function(cols, state, name, col) {
-  force(name)  # else each binding would see the caller's last column
-  force(col)
-  makeActiveBinding(name, function(value) {
+  name <- col <- NULL
+  binding <- function(value) {
     if (!missing(value)) stop("dibble: cannot assign to column ", name, " inside :=; use another name", call. = FALSE)
     if (is.null(state$rows)) return(col)
     sliced <- state$sliced[[name]]
@@ -370,7 +365,10 @@ bind_column <- function(cols, state, name, col) {
       assign(name, sliced, envir = state$sliced)
     }
     sliced
-  }, cols)
+  }
+  cols <- new.env(parent = emptyenv(), size = length(x))
+  .Call(C_dta_bind_columns, cols, unclass(x), binding)
+  list(cols = cols, state = state, pronoun = rlang::as_data_pronoun(cols), n = nrow(x))
 }
 
 # `expr` evaluated among the columns at `rows` (all rows if NULL), with
