@@ -83,3 +83,36 @@ test("an index from another file of the same size and layout is caught reading t
   assert.throws(() => r.readColumns(["l"]), corrupt);
   r.close();
 });
+
+test("a page reads only as many strLs as it needs, and strlIndex() still gives them all", () => {
+  const n = 20_000;
+  const long = Array.from({ length: n }, (_, i) => `${i} ${"y".repeat(200)}`);
+  const site = Array.from({ length: n }, (_, i) => (i % 3 ? "" : `site ${i % 50} ${"z".repeat(80)}`));
+  const data = writeDta({ variables: [{ name: "l", type: "strL", values: long }, { name: "s", type: "strL", values: site }] });
+  const whole = openDta(data).strlIndex();
+  const { reader, reads } = counting(data);
+  reads.bytes = 0;
+  for (const start of [0, 100, 5000]) {
+    const [l, s] = reader.readColumns(["l", "s"], { start, count: 100 });
+    assert.deepEqual([l.values, s.values], [long.slice(start, start + 100), site.slice(start, start + 100)]);
+    if (start === 0) assert.ok(reads.bytes < 200_000, `${reads.bytes} bytes read of ${data.length} for 100 rows`);
+  }
+  // One read of several calls, whose later calls index more.
+  assert.deepEqual(reader.readRowsAt([5, 6000, 5, 19_998, n - 1, 6000], ["l"]).map(([v]) => v), [5, 6000, 5, 19_998, n - 1, 6000].map((i) => long[i]));
+  reader.close();
+  const paged = openDta(data);
+  paged.readColumns(["l"], { count: 10 });
+  assert.deepEqual(paged.strlIndex(), whole);
+  paged.close();
+});
+
+test("a strL listed twice is DTA_CORRUPT for the rows that need the file that far", () => {
+  const data = writeDta({ variables: [{ name: "l", type: "strL", values: ["one", "two", "three", "four"] }] });
+  // The third record takes the first one's observation.
+  const at = Buffer.from(data.buffer, data.byteOffset, data.length).indexOf("GSO\u0001\0\0\0\u0003", 0, "latin1");
+  data[at + 7] = 1;
+  const r = openDta(data);
+  assert.deepEqual(r.readColumns(["l"], { count: 1 })[0].values, ["one"]);
+  for (const read of [() => r.readColumns(["l"], { start: 1, count: 1 }), () => r.readColumns(["l"]), () => r.strlIndex()]) assert.throws(read, corrupt);
+  r.close();
+});

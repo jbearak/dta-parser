@@ -237,6 +237,42 @@ test_that("rows repeating strLs are coded by strL, not given a copy each", {
   expect_identical(dict[[2]], c(0L, 0L, 1L, 1L, 0L, 1L))
 })
 
+test_that("a window of rows of strLs is that window of the whole", {
+  # A window indexes the file's strLs only as far as its rows need
+  # (ADR 0064); rows repeating a strL point back to an earlier one.
+  n <- 3000
+  data <- data.frame(
+    a = ifelse(seq_len(n) %% 7 == 0, "", paste(seq_len(n), strrep("x", seq_len(n) %% 200))),
+    n = seq_len(n) + 0,
+    b = rep(c(strrep("p", 2100), "short", strrep("q", 90), "", strrep("r", 70)), length.out = n)
+  )
+  data$a[1] <- strrep("w", 2100)
+  path <- tempfile(fileext = ".dta")
+  save_dta(data, path)
+  expect_identical(read_meta(path)$variables$storage[c(1, 3)], c("strL", "strL"))
+  whole <- read_dta(path)
+  for (w in list(c(0, 1), c(0, 100), c(1500, 700), c(10, n - 11), c(n - 1, 1), c(n - 50, 50))) {
+    rows <- w[[1]] + seq_len(w[[2]])
+    part <- read_dta(path, skip = w[[1]], n_max = w[[2]])
+    expect_identical(part$a[seq_along(rows)], data$a[rows])
+    expect_identical(part$b[seq_along(rows)], data$b[rows])
+    expect_identical(part$n, whole$n[rows], ignore_attr = TRUE)
+  }
+})
+
+test_that("a strL listed twice is an error once a read needs the file that far", {
+  path <- tempfile(fileext = ".dta")
+  save_dta(data.frame(s = c(strrep("a", 2100), "bb", "cc", "dd")), path)
+  raw <- readBin(path, "raw", file.size(path))
+  # The third record's observation becomes the first's.
+  at <- grepRaw(as.raw(c(0x47, 0x53, 0x4f, 1, 0, 0, 0, 3)), raw, fixed = TRUE)
+  raw[at + 7] <- as.raw(1)
+  writeBin(raw, path)
+  expect_identical(read_dta(path, n_max = 1)$s[1], strrep("a", 2100))
+  expect_error(read_dta(path, skip = 1, n_max = 1), "two strLs")
+  expect_error(read_dta(path), "two strLs")
+})
+
 test_that("a long of -2,147,483,648 is read as that number, not NA", {
   # Stata's longs stop at -2,147,483,647, but a file can hold the number
   # below, which is R's integer NA; haven reads it as the number, as

@@ -101,7 +101,12 @@ test("a strL index too large is DTA_TOO_LARGE", { skip }, () => {
   const rows = 3_000_000;
   const bytes = ordinary.writeDta({ variables: [{ name: "l", type: "strL", values: Array.from({ length: rows }, (_, i) => `${i}`) }] });
   const r = capped.openDta(bytes);
-  assert.throws(() => r.readColumns(["l"], { count: 1 }), tooLarge);
+  // Rows near the start index only the strLs before them (ADR 0064); one
+  // at the end, or the index itself, needs them all.
+  for (const all of [() => r.readColumns(["l"], { start: rows - 1 }), () => r.readColumns(["l"], { start: rows - 2, count: 1 }), () => r.strlIndex()]) {
+    assert.throws(all, tooLarge);
+    assert.deepEqual(r.readColumns(["l"], { start: 1000, count: 2 })[0].values, ["1000", "1001"]);
+  }
   r.close();
   survivorReads();
 });
