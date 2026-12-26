@@ -613,11 +613,14 @@ import { closeSync, openSync, writeSync } from "node:fs";
 import { writeDtaTo } from "@jbearak/dta-parser";
 
 const fd = openSync("ids.dta", "w");
-writeDtaTo({ variables: [{ name: "id", values: [1, 2, 3] }] }, (bytes) => {
-  let done = 0;
-  while (done < bytes.length) done += writeSync(fd, bytes, done);
-});
-closeSync(fd);
+try {
+  writeDtaTo({ variables: [{ name: "id", values: [1, 2, 3] }] }, (bytes) => {
+    let done = 0;
+    while (done < bytes.length) done += writeSync(fd, bytes, done);
+  });
+} finally {
+  closeSync(fd);
+}
 ```
 
 `writeDtaFile` does this for you.
