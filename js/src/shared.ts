@@ -48,15 +48,19 @@ export function codeTexts(texts: readonly (string | Uint8Array)[]): { texts: (st
   const most = Math.floor(n / REPEATS);
   // One row in 32 first, from 256 to 4,096 of them, so that a column of
   // distinct texts is not looked up only to find that out: runs of
-  // neighbouring rows, at steps of the golden ratio, which no cycle in
-  // the rows keeps pace with. A row with the text of the row before it is not counted:
-  // pairs of rows would look like texts that repeat all over the column.
+  // neighbouring rows, at random places (the same ones every time). Runs
+  // evenly spread would keep out of each other's way in texts that come
+  // round in a cycle, and hardly meet one twice. A row with the text of
+  // the row before it is not counted: pairs of rows would look like texts
+  // that repeat all over the column.
   if (n >= 2048) {
     const runs = Math.min(Math.max(n >> 10, 8), 128);
     const seen = new Set<string | Uint8Array>();
     let drawn = 0;
+    let random = 1;
     for (let k = 0; k < runs; k++) {
-      const from = Math.floor(((k * 0.6180339887498949) % 1) * (n - RUN));
+      random = (random * 48271) % 2147483647; // Park and Miller's generator
+      const from = Math.floor((random / 2147483647) * (n - RUN));
       for (let i = from; i < from + RUN; i++) {
         if (i > from && texts[i] === texts[i - 1]) continue;
         seen.add(texts[i]);

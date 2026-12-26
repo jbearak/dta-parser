@@ -387,13 +387,14 @@ test("a read's parts are given without taking the reserve back, which could deta
 test("a strL column takes module memory for its distinct texts, not for every row's", { skip }, () => {
   // Each row's text was copied into the module, twice: 40,000 rows of 50
   // texts of 2,100 characters did not fit in 64 MiB, or 2.5 million in 4 GB.
-  const texts = Array.from({ length: 50 }, (_, i) => `${i} `.padEnd(2100, "y"));
-  const values = Array.from({ length: 40_000 }, (_, i) => texts[i % 50]);
-  for (const type of ["strL", undefined]) {
-    const data = { timestamp: "", variables: [{ name: "l", type, values }] };
+  // Nor did 3,000 texts that come round 20 times, as in a panel's waves,
+  // which a sample of rows evenly spread takes for distinct ones.
+  for (const [rows, distinct, type] of [[40_000, 50, "strL"], [40_000, 50, undefined], [60_000, 3_000, "strL"]]) {
+    const texts = Array.from({ length: distinct }, (_, i) => `${i} `.padEnd(2100, "y"));
+    const data = { timestamp: "", variables: [{ name: "l", type, values: Array.from({ length: rows }, (_, i) => texts[i % distinct]) }] };
     const bytes = capped.writeDta(data);
     assert.ok(Buffer.from(bytes).equals(Buffer.from(ordinary.writeDta(data))));
-    assert.ok(bytes.length < 1 << 20);
+    assert.ok(bytes.length < distinct * 2200 + 700_000);
   }
   survivorReads();
 });
